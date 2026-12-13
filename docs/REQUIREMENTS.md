@@ -341,3 +341,5 @@ Do not resolve any `OPEN-*` item by an unsupported assumption. For each closure,
 ---
 
 **Baseline summary:** Deliver a **small, secure, provider-neutral library and runnable server** with one working **Voice** module; verify it with synthetic bidirectional streaming before attempting a real Verimor integration. Maintain explicit separation between reusable Gateway transport concerns, Kaiwen Agent intelligence, and the consuming application's legal/business authority.
+
+> **Proposed Future Scope Note (Not Accepted):** Frozen planning feature groups `G01`–`G24` for a potential future Rust transition (`GW0`–`GW8`) are documented separately in [`docs/planning/FEATURE_GROUPS_G01_G24.md`](planning/FEATURE_GROUPS_G01_G24.md). They do not modify accepted V1, Events (`E1`–`E4`), or Notifications (`N0`–`N4`) requirements or release gates until explicitly approved.
