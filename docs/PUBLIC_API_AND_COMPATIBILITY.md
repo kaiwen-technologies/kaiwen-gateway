@@ -17,15 +17,18 @@ Kaiwen Gateway is currently in **Beta (`Development Status :: 4 - Beta`)** for t
 
 ---
 
-## 2. Three Distinct Version Dimensions
+## 2. Independent Version Dimensions
 
-Kaiwen Gateway separates three independent version identifiers so package releases, module contracts, and wire protocols do not conflate:
+Kaiwen Gateway separates independent version identifiers so package releases, module contracts, and wire protocols do not conflate (see also proposed compatibility strategy [`ADR-0012`](decisions/0012-python-rust-compatibility-and-ffi-migration.md), `Proposed` / not yet accepted):
 
 | Dimension | Identifier | Current Value | Scope |
 |---|---|---|---|
 | **Python Package Version** | `kaiwen_gateway.__version__` | `0.1.0b2` | Distribution releases on PyPI / GitHub Releases (intends SemVer post-1.0). |
 | **Core Module Contract Version** | `kaiwen_gateway.core.CORE_CONTRACT_VERSION` | `"1.0"` | Compatibility of `GatewayModule` / `ModuleDescriptor` contracts enforced by `ModuleRegistry`. |
+| **Voice Semantic Contract Version** | `kaiwen_gateway.modules.voice.SEMANTIC_CONTRACT_VERSION` | `"1.0"` | Provider-neutral semantic/tool-result side channel (`ADR-0008`, Proposed on `main`). |
 | **Synthetic WebSocket Protocol Versions** | `SYNTHETIC_PROTOCOL_VERSION` / `SYNTHETIC_MEDIA_PROTOCOL_VERSION` | `"v1"` | Wire framing for `/ws/synthetic/v1` (control) and `/ws/synthetic-media/v1` (binary media). |
+| **Events Wire Protocol Version** | `EVENTS_PROTOCOL_VERSION` / `EVENTS_WS_PROTOCOL_VERSION` | `"v1"` | `EventEnvelope` and `/ws/events/v1` authenticated WebSocket framing. |
+| **Notifications Schema Version** | `NOTIFICATIONS_SCHEMA_VERSION` | `"notifications.v1"` | `NotificationEnvelope` inner schema version wrapped in `EventEnvelope`. |
 
 ---
 

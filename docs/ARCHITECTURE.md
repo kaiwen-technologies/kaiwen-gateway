@@ -439,6 +439,8 @@ The initial three V1 architecture decision records under [`decisions/`](decision
 
 Future ADRs only when justified: audio bypasses general event bus; verified identity versus provider metadata; deployment model changes; persistent stores; additional providers. An ADR records accepted rationale and its alternatives, not an agent's unfiltered internal deliberations.
 
+> **Proposed Future Planning (Not Implemented / Not Accepted):** A proposed phased Rust core transition architecture and associated `Proposed` ADRs ([`ADR-0011`](decisions/0011-rust-core-substrate-and-workspace.md), [`ADR-0012`](decisions/0012-python-rust-compatibility-and-ffi-migration.md), [`ADR-0013`](decisions/0013-cryptographic-policy-and-pqc-readiness.md)) are staged under [`docs/planning/RUST_ARCHITECTURE_PROPOSAL.md`](planning/RUST_ARCHITECTURE_PROPOSAL.md). They do not alter the active Python `v0.1.0b2` architecture baseline unless explicitly accepted by maintainers.
+
 ## 12. Open architecture questions and decisions needed before pilot
 
 | ID | Unresolved contract/decision | Consequence |
