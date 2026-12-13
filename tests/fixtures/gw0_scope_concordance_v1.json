@@ -1,0 +1,49 @@
+{
+  "concordance_schema_version": "gw0.scope_concordance.v1",
+  "original_notebook_sha256": "12b0305be2ce27ae22b141646f621b3984ac919065f41d050cc4f362450f8af6",
+  "original_notebook_date": "2026-12-10",
+  "features": [
+    {"id": "G01", "priority": "P0", "anchor_terms": ["Core Rust types", "module registry", "lifecycle", "typed config"]},
+    {"id": "G02", "priority": "P0/P1", "anchor_terms": ["Identity", "security ports", "OAuth/OIDC", "WS tickets"]},
+    {"id": "G03", "priority": "P0", "anchor_terms": ["Admission", "byte-bounded queues", "quota", "graceful drain"]},
+    {"id": "G04", "priority": "P0/P1/P2", "anchor_terms": ["HTTP/1.1/2", "WebSocket", "SSE", "binary frames"]},
+    {"id": "G05", "priority": "P1/P2", "anchor_terms": ["reverse proxy", "declarative routes", "circuit breaker"]},
+    {"id": "G06", "priority": "P0/P1", "anchor_terms": ["Events", "pub/sub", "consumer groups", "DLQ"]},
+    {"id": "G07", "priority": "P1/P2", "anchor_terms": ["Broker adapters", "Redis Pub/Sub/Streams", "NATS JetStream"]},
+    {"id": "G08", "priority": "P1", "anchor_terms": ["Realtime SDK", "jittered reconnect", "cursor/gap recovery"]},
+    {"id": "G09", "priority": "P1", "anchor_terms": ["Webhook ingress/egress", "HMAC", "SSRF"]},
+    {"id": "G10", "priority": "P1/P2", "anchor_terms": ["Notification", "APNs/FCM", "preferences/quiet hours"]},
+    {"id": "G11", "priority": "P0/P1", "anchor_terms": ["Voice binary hot path", "interruption", "turn fencing"]},
+    {"id": "G12", "priority": "P1/P2", "anchor_terms": ["WebRTC/SIP", "LiveKit", "no bespoke SFU/PBX"]},
+    {"id": "G13", "priority": "P1", "anchor_terms": ["AI provider transport gateway", "normalized text/stream/embedding/realtime"]},
+    {"id": "G14", "priority": "P1/P2", "anchor_terms": ["Agent streaming bridge", "MCP/A2A/ACP", "no automatic tool execution"]},
+    {"id": "G15", "priority": "P0/P1", "anchor_terms": ["Gateway hooks/middleware", "veto only tighter"]},
+    {"id": "G16", "priority": "P0/P1", "anchor_terms": ["Interoperability", "CloudEvents", "OpenAPI/AsyncAPI", "golden fixtures"]},
+    {"id": "G17", "priority": "P0/P1", "anchor_terms": ["Observability", "health/readiness", "Prometheus/OpenTelemetry"]},
+    {"id": "G18", "priority": "P0 Rust/Python, P1 TS/client, P2 other native", "anchor_terms": ["Rust library", "Python native binding", "C ABI"]},
+    {"id": "G19", "priority": "P1/P2", "anchor_terms": ["Deploy profiles", "Docker OCI", "Kubernetes/Helm"]},
+    {"id": "G20", "priority": "P0/P1", "anchor_terms": ["Security/reliability acceptance", "fuzz protocol parser", "Linux SIGTERM", "SBOM"]},
+    {"id": "G21", "priority": "P0/P1/P2", "anchor_terms": ["Cryptographic policy", "key management", "X25519MLKEM768", "no custom crypto"]},
+    {"id": "G22", "priority": "P0/P1", "anchor_terms": ["Zero trust", "abuse resistance", "privacy", "SSRF"]},
+    {"id": "G23", "priority": "P0/P1/P2", "anchor_terms": ["Evolvability", "extensibility", "feature flags", "C ABI"]},
+    {"id": "G24", "priority": "P0/P1", "anchor_terms": ["Security verification", "supply chain", "cargo-audit", "parser fuzzing"]}
+  ],
+  "phases": [
+    {"id": "GW0", "anchor_terms": ["Baseline", "documentation", "ADRs", "benchmarks", "threat model"]},
+    {"id": "GW1", "anchor_terms": ["Rust Core pilot", "G01", "G02", "G03", "G15", "G16", "G17", "fake transport"]},
+    {"id": "GW2", "anchor_terms": ["Transport and Python migration", "Axum/Tower", "Python facade/FFI"]},
+    {"id": "GW3", "anchor_terms": ["Events, Notifications, brokers and realtime recovery", "cursor recovery"]},
+    {"id": "GW4", "anchor_terms": ["Voice and media parity/integration", "binary framing", "LiveKit"]},
+    {"id": "GW5", "anchor_terms": ["Authentication, API Gateway, reverse proxy and webhooks", "OIDC"]},
+    {"id": "GW6", "anchor_terms": ["AI provider and Agent protocol adapters", "MCP/A2A"]},
+    {"id": "GW7", "anchor_terms": ["SDK, CLI, bindings and deployment", "C ABI", "OCI"]},
+    {"id": "GW8", "anchor_terms": ["Production qualification and release governance", "Linux `SIGTERM`", "SBOM"]}
+  ],
+  "external_reference_counts": {
+    "total": 22,
+    "Architectural inspiration": 8,
+    "Dependency candidate": 5,
+    "Service adapter": 5,
+    "Deferred technology": 4
+  }
+}

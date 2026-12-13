@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +70,8 @@ from kaiwen_gateway.transports.synthetic.protocol import (
 )
 
 GOLDEN_FIXTURE_PATH = Path(__file__).parent / "fixtures" / "gw0_golden_v1.json"
+SCOPE_CONCORDANCE_PATH = Path(__file__).parent / "fixtures" / "gw0_scope_concordance_v1.json"
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _load_golden() -> dict[str, Any]:
@@ -298,3 +301,67 @@ def test_gw0_golden_voice_events_and_notifications_contracts() -> None:
         created_at="2026-12-13T00:00:00Z",
     )
     assert notif.schema_version == "notifications.v1"
+
+
+def test_gw0_frozen_scope_concordance_fidelity() -> None:
+    """Verify 24/24 G01-G24 identities, 9/9 GW0-GW8 phases, and 22 external-ref counts."""
+    concordance = json.loads(SCOPE_CONCORDANCE_PATH.read_text(encoding="utf-8"))
+    assert concordance["concordance_schema_version"] == "gw0.scope_concordance.v1"
+    assert (
+        concordance["original_notebook_sha256"]
+        == "12b0305be2ce27ae22b141646f621b3984ac919065f41d050cc4f362450f8af6"
+    )
+
+    features_md = (REPO_ROOT / "docs" / "planning" / "FEATURE_GROUPS_G01_G24.md").read_text(
+        encoding="utf-8"
+    )
+    feature_rows = re.findall(r"^\|\s*\*\*(G\d{2})\*\*\s*\|(.+)$", features_md, flags=re.MULTILINE)
+    expected_features: list[dict[str, Any]] = concordance["features"]
+    assert [gid for gid, _ in feature_rows] == [f["id"] for f in expected_features]
+    assert len(feature_rows) == 24
+
+    for (gid, row_rest), expected in zip(feature_rows, expected_features, strict=True):
+        assert f"`{expected['priority']}`" in row_rest, f"Priority drift in {gid}"
+        for term in expected["anchor_terms"]:
+            assert term in row_rest, f"Missing frozen anchor term {term!r} in {gid}"
+
+    roadmap_md = (REPO_ROOT / "docs" / "planning" / "ROADMAP_GW0_GW8.md").read_text(
+        encoding="utf-8"
+    )
+    phase_section = roadmap_md.split("## 2. Cross-Cutting Security Rollout")[0]
+    phase_rows = re.findall(r"^\|\s*\*\*(GW\d)\*\*\s*\|(.+)$", phase_section, flags=re.MULTILINE)
+    expected_phases: list[dict[str, Any]] = concordance["phases"]
+    assert [pid for pid, _ in phase_rows] == [p["id"] for p in expected_phases]
+    assert len(phase_rows) == 9
+
+    for (pid, row_rest), expected in zip(phase_rows, expected_phases, strict=True):
+        for term in expected["anchor_terms"]:
+            assert term in row_rest, f"Missing frozen phase anchor {term!r} in {pid}"
+
+    ext_md = (REPO_ROOT / "docs" / "planning" / "EXTERNAL_REFERENCE_REGISTER.md").read_text(
+        encoding="utf-8"
+    )
+    ext_rows = re.findall(
+        r"^\|\s*\*\*[^|]+\*\*\s*\|\s*`[^`]+`\s*\|[^|]+\|[^|]+\|[^|]+\|\s*`([^`]+)`\s*\|([^|]+)\|[^|]+\|\s*\*\*([A-Z]+)\*\*\s*\|$",
+        ext_md,
+        flags=re.MULTILINE,
+    )
+    counts = concordance["external_reference_counts"]
+    assert len(ext_rows) == counts["total"] == 22
+
+    observed_classes: dict[str, int] = {}
+    valid_gids = {f["id"] for f in expected_features}
+    for classification, groups_cell, authorized in ext_rows:
+        observed_classes[classification] = observed_classes.get(classification, 0) + 1
+        assert authorized == "NO", "External reuse must remain unauthorized in GW0"
+        referenced_gids = re.findall(r"G\d{2}", groups_cell)
+        assert referenced_gids, f"Missing frozen Gxx mapping in row: {groups_cell}"
+        assert set(referenced_gids).issubset(valid_gids)
+
+    for cls_name in (
+        "Architectural inspiration",
+        "Dependency candidate",
+        "Service adapter",
+        "Deferred technology",
+    ):
+        assert observed_classes.get(cls_name, 0) == counts[cls_name]

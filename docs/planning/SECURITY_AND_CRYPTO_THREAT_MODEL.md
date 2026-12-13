@@ -5,7 +5,7 @@
 > **Related Proposed ADR:** [`ADR-0013`](../decisions/0013-cryptographic-policy-and-pqc-readiness.md)
 > **Source:** Original Development Notebook (`2026-12-10`, SHA-256 `12b0305be2ce27ae22b141646f621b3984ac919065f41d050cc4f362450f8af6`, §9–§10)
 
-This document defines the **proposed** security and cryptography threat model for the `G21`–`G24` scope. It does **not** claim that any proposed control is already implemented, audited, or FIPS/KVKK/GDPR certified.
+This document defines the **proposed** security and cryptography threat model preserving the exact frozen **`G21`–`G24`** identities from notebook §9. It does **not** claim that any proposed control is already implemented, audited, or FIPS/KVKK/GDPR certified.
 
 ---
 
@@ -20,51 +20,41 @@ This document defines the **proposed** security and cryptography threat model fo
 
 ---
 
-## 2. Cryptographic Candidate Profiles (`G21`–`G23`)
+## 2. `G21` — Cryptographic Policy & Key Management
 
 All cryptographic operations MUST use reviewed, maintained libraries — **never homemade primitives or custom ratchets**.
 
-### 2.1 Transport Security & Hybrid Post-Quantum Readiness (`G21`)
-- **Baseline:** TLS 1.3 by default where supported; scoped TLS 1.2 fallback only with a documented client-compatibility requirement. Optional mTLS / SPIFFE service identity for selected distributed east-west hops.
-- **Candidate Hybrid Key Agreement:** `rustls` with `aws-lc-rs` provider supporting `X25519MLKEM768` (X25519 + ML-KEM-768, aligned with NIST FIPS 203).
-- **Mandatory Non-Claims:**
-  1. Hybrid key exchange (`X25519MLKEM768`) protects confidentiality of key agreement against harvest-now-decrypt-later; it is **NOT** post-quantum authentication (signatures), **NOT** end-to-end encryption (E2EE), and **NOT** plaintext protection across TLS-terminating proxies or AI inference boundaries.
-  2. Choosing `aws-lc-rs` does **NOT** establish FIPS 140-3 certification.
-  3. An explicit `PQ-required` profile MUST **fail closed** if hybrid negotiation is unsupported — never silently downgrade.
-- **Verification Gate:** Actual target-OS builds and client/proxy interop tests are mandatory before documenting hybrid PQ as supported.
-
-### 2.2 Authenticated Encryption & Message Integrity (`G22`)
-- **AEAD Candidates:** AES-256-GCM or ChaCha20-Poly1305 for justified application-storage or sensitive envelope payloads, requiring:
-  - Strict unique-nonce policy (never reuse `(key, nonce)`),
-  - Authenticated Associated Data (AAD) binding schema version, tenant/scope metadata, and `key_id`,
-  - Key rotation support without silent downgrade.
-- **Webhook Signatures:** Constant-time HMAC-SHA256 verification (aligned with Standard Webhooks where applicable), mandatory timestamp tolerance, bounded replay window, and dual-key rotation.
-- **Hashing Boundary:** Plain SHA-256 checksums verify file/payload integrity only; they are **not** authentication. Password hashing (Argon2id) belongs strictly to an external IdP, never a new Gateway login database.
-
-### 2.3 Envelope Encryption & Optional KMS (`G23`)
-- **Envelope Pattern:** Separate Key Encryption Keys (KEK) from Data Encryption Keys (DEK) with explicit rotation, rewrap, and backup/restore drills.
-- **Optional Providers:** Local OS keystore adapters (Windows DPAPI/Credential Manager, macOS Keychain, Linux Secret Service where available) or optional external KMS (e.g., OpenBao Transit).
-- **Zero Mandatory Local Infra:** OpenBao or managed KMS MUST remain **optional**; local unit tests and core library usage must never require a running vault.
-- **E2EE Boundary:** True client-to-client E2EE is a future messaging proposal not satisfied by TLS. Server-side AI inference inherently requires authorized plaintext at the inference boundary.
+- **Transport Security (`GW2`):** TLS 1.3 default where supported; scoped TLS 1.2 fallback only with a documented client-compatibility requirement. Optional mTLS / service identity for distributed profiles.
+- **Candidate Hybrid Post-Quantum KEX (`GW2`):** `rustls` with `aws-lc-rs` provider supporting `X25519MLKEM768` (aligned with NIST FIPS 203), subject to live target-OS build and client/proxy interop testing.
+  - **Mandatory Non-Claims:** Hybrid KEX is **NOT** post-quantum authentication (signatures), **NOT** end-to-end encryption (E2EE), **NOT** plaintext protection across TLS-terminating proxies or AI inference boundaries, and **NOT** FIPS 140-3 certification.
+  - **Fail-Closed `PQ-required`:** If an operator configures a `PQ-required` profile and the peer cannot negotiate hybrid KEX, the handshake MUST fail closed with explicit downgrade telemetry.
+- **AEAD & Integrity (`GW3`/`GW5`):** AES-256-GCM or ChaCha20-Poly1305 for justified application-storage/message protection (unique nonce per key, AAD binding schema version, tenant/scope metadata, and `key_id`). Avoid double-encrypting every live audio frame (`GW4`). Constant-time HMAC-SHA256 with timestamp & replay window for provider webhooks (`G09`/`GW5`). Plain SHA-256 checksums are not authentication; Argon2id belongs strictly to an external IdP.
+- **Key Lifecycle, Envelope Encryption & Optional KMS (`GW1`/`GW5`):** Local OS keystore abstraction (Windows DPAPI/Credential Manager, Apple Keychain, Linux Secret Service where available) with fail-closed behavior if unavailable. Optional external OpenBao Transit / managed KMS (`KEK` wraps per-object/per-tenant `DEK`, rotation, rewrap, backup/restore drills) — **never mandatory for local dev/testing**.
+- **True E2EE Boundary:** Optional future messaging module only using a vetted protocol (e.g., Signal PQXDH/MLS references, no invented ratchet); server-side AI inference inherently requires authorized plaintext at the inference boundary.
 
 ---
 
-## 3. Abuse Controls, Reliability & Supply-Chain Security (`G24`)
+## 3. `G22` — Zero Trust, Abuse Resistance & Privacy
 
-1. **Token & Scope Discipline:** Strictly distinguish OAuth access tokens from OIDC ID tokens (never accept an ID token as an access token); handle JWKS rotation fail-closed; enforce tenant/recipient/topic authorization at the authoritative boundary (host hooks may veto/tighten, never weaken).
-2. **Resource Budgets:** Enforce CPU, byte, connection, subscription, and queue budgets (`1 MiB`/conn, `32 MiB` global baseline), bounded timeouts, bounded retries with jitter, and no unbounded error/frame logging.
-3. **Negative Verification Matrix (Mandatory in `GW1`–`GW5`):**
-   - Token rotation, rejected `alg` (`none`, symmetric/asymmetric confusion), expired/replayed tickets, cross-tenant & cross-recipient access, wildcard escalation.
-   - Redis broker outage & reconnect without weakening auth.
-   - Crash recovery with duplicate at-least-once delivery.
-   - Key rotation, key loss, and backup-restore failure modes.
-4. **Rust & Python Supply-Chain Gates:**
-   - Python: existing `uv lock --check`, `uv audit --locked`, SHA-pinned GitHub Actions, OIDC Trusted Publishing with `PYPI_PUBLISH_AUTHORIZED=false` default.
-   - Rust (when `GW1` begins): `cargo-audit`, `cargo-deny` (licenses + advisories + duplicate-crate checks), CycloneDX/SPDX SBOM generation, parser fuzz/property tests (`cargo-fuzz` / `proptest`), and candidate signed provenance.
-   - **Honesty rule:** Passing automated scans is evidence of executed checks, never a guarantee of zero vulnerabilities.
+- **Strict Token & Scope Discipline (`GW1`/`GW5`):** Verify issuer, audience, expiry, algorithm (`none`/confusion rejected), scopes, and bounded JWKS refresh; **never accept an OIDC ID token as an access token**. Short-lived scoped WS tickets + `Origin` checks for browsers.
+- **Authoritative Isolation (`GW1`/`GW3`/`GW6`):** Enforce tenant, topic, and recipient isolation at the authoritative boundary (`NotificationsTopicAuthorizer`). Gateway hooks (`G15`) may tighten or veto policy, **never weaken mandatory gates**.
+- **Abuse & Egress Budgets (`GW1`/`GW5`):** Enforce rate, byte, connection, subscription, and CPU budgets (`1 MiB`/conn, `32 MiB` global baseline), load shedding, bounded timeouts, egress allowlists, and SSRF / DNS-rebinding protection.
+- **Optional Distributed Identity:** External IdP (e.g., Keycloak) and optional workload identity (`SPIFFE`/`SPIRE`) for multi-service deployments — never embed an account/login database in Gateway Core.
+- **Agent Boundary (`GW6`):** Encryption does not prevent prompt injection or an authenticated attacker; Agent independently authorizes tools, approvals, sandboxes, and model data egress.
 
 ---
 
-## 4. Organization Handbook Dependency
+## 4. `G23` — Evolvability & Extensibility
 
-An organization-wide security and cryptography standard should be drafted **separately** in the company Handbook. Do **not** create a new `kaiwen-security` or `kaiwen-crypto` repository now; extract a shared Rust crate only if repeated stable code, at least two independent consumers, and explicit security/maintenance ownership justify it.
+- **Small Stable Core:** Opt-in modules via feature flags and typed ports; compile-time/static registration first.
+- **Independent Versioning & Contracts:** Keep Python/Rust package versions, Core contract versions, and wire schema versions independent, backed by versioned golden fixtures (`G16`) and explicit deprecation policy.
+- **Safe Extension Boundary:** Prefer host-managed process/network adapters (MCP/HTTP/gRPC) over arbitrary native shared-library plugin loading.
+- **Organization Handbook Standard:** Draft an organization-wide security/cryptography standard **separately** in the company Handbook. Do **not** create a `kaiwen-security` or `kaiwen-crypto` repository now; extract a shared Rust crate only if repeated stable code, at least two independent consumers, and explicit maintenance/security ownership justify it.
+
+---
+
+## 5. `G24` — Security Verification & Supply Chain
+
+- **Pre-Implementation & CI Gates:** Threat model, data classification, and cryptographic inventory first (`GW0`). Existing Python controls (`uv lock --check`, `uv audit --locked`, SHA-pinned Actions, OIDC Trusted Publishing with `PYPI_PUBLISH_AUTHORIZED=false`) plus Rust gates (`cargo-audit`, `cargo-deny`, CycloneDX/SPDX SBOM, `cargo-fuzz`/property tests, candidate Sigstore signed provenance) starting in `GW1`/`GW8`.
+- **Negative & Resilience Matrix (`GW1`–`GW8`):** Token rotation, rejected algorithms, replay, cross-tenant/cross-recipient leakage, malformed packet/SSRF/DoS, broker outage & reconnect, crash recovery with duplicate at-least-once delivery, TLS resumption replay policy (no early data for non-idempotent actions), KMS latency/outage, and key rotation/loss/restore drills.
+- **Honesty Rule:** Passing automated scans and reviews is evidence of executed checks, never a guarantee of zero vulnerabilities.

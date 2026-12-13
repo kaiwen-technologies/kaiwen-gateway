@@ -1,54 +1,70 @@
 # Kaiwen Gateway — Proposed Transition Roadmap (`GW0`–`GW8`) & `GW1` Pilot Proposal
 
-> **Status:** `PROPOSED — PLANNING ONLY` (Requires explicit maintainer acceptance per phase)
+> **Status:** `PROPOSED — PLANNING SEQUENCE FROZEN (NOT ACCEPTED OR IMPLEMENTED)`
 > **Authoritative Runtime Baseline:** Python `kaiwen-gateway==0.1.0b2` (`MAINTENANCE — INTEGRATION PENDING`)
-> **Source:** Original Development Notebook (`2026-12-10`, SHA-256 `12b0305be2ce27ae22b141646f621b3984ac919065f41d050cc4f362450f8af6`, §6)
+> **Authoritative Frozen Source:** Original Development Notebook (`2026-12-10`, SHA-256 `12b0305be2ce27ae22b141646f621b3984ac919065f41d050cc4f362450f8af6`, §6 & §9)
 
-This roadmap defines the proposed **GW0–GW8** phased transition from the current pure-Python `v0.1.0b2` baseline to an optional/progressive Rust core substrate. **Completing a phase never automatically authorizes starting the next phase.**
-
----
-
-## 1. Phase Overview (`GW0`–`GW8`)
-
-| Phase | Scope | Status | Primary `Gxx` Coverage | Mandatory Exit Gate |
-| --- | --- | --- | --- | --- |
-| **GW0** | Documentation reconciliation, live baseline audit, compatibility contract inventory, threat model, reference register, Proposed ADRs (`0011`–`0013`), and GW1 pilot plan | `Ready for Maintainer Review` *(docs & evidence only)* | G01–G24 planning, G20, G24 | Exact `main` SHA & tests verified; contradiction table & public API inventory complete; `ADR-0011`..`0013` drafted as `Proposed`; zero runtime/dependency/release changes. |
-| **GW1** | Bounded Rust Core Pilot: minimal workspace (`kaiwen-core` + optional FFI spike), Core config/identity/admission/drain parity, fake transport contract, golden-fixture parity harness | `Not started` *(requires `ADR-0011` & `ADR-0012` acceptance)* | G01, G03, G04, G13, G14, G15, G17, G20 | Python baseline untouched & default; Rust core passes identical golden & negative-security fixtures; zero regressions on Python 3.11–3.13 CI; clean rollback verified. |
-| **GW2** | Voice Media Plane Parity: binary PCM16LE framing, bidirectional pumps, turn fencing, interruption, synthetic media WS & OpenAI adapter parity/conformance | `Not started` | G05, G16, G19 | Passes `RealtimeAdapterConformanceSuite` + 20 ms paced multi-session + in-flight interruption; apples-to-apples Python vs Rust benchmark on identical hardware. |
-| **GW3** | Events & Notifications Parity: `/ws/events/v1`, `InMemoryEventBroker`, optional Redis Pub/Sub & Streams, recipient isolation, durable worker & crash recovery | `Not started` | G02, G06, G07, G11, G12 | Two-OS-process live Redis integration, competing workers, `XPENDING`/`XAUTOCLAIM`, DLQ quarantine, mandatory recipient isolation parity, and Redis outage isolation. |
-| **GW4** | Security, Cryptography & ABI Hardening: TLS 1.3 / candidate hybrid PQ interop matrix (`ADR-0013`), AEAD/HMAC primitives, optional KMS/keystore boundary, Python wheel/ABI policy | `Not started` | G04, G08, G14, G15, G21–G24 | Interop & `PQ-required` fail-closed tests; `cargo-audit` / `cargo-deny` / SBOM / fuzzing green; zero secret leakage; explicit wheel/fallback decision executed. |
-| **GW5** | Combined Multi-Process Qualification & Reliability Closure: mixed Voice+Events+Notifications soak, Linux `SIGTERM` active-workload shutdown (`#75`), `#76` readiness decision, Python vs Rust comparative report | `Not started` | G12, G13, G16, G17, G20, G21–G24 | Apples-to-apples latency/RSS/jitter/recovery report; zero unresolved P0/P1 findings; rollback drill verified under load. |
-| **GW6** | Operations & Cross-Product Integration Pilots (A/B/C), Webhooks, Client Sync/Resync, Agent/MCP Proposal Boundary | `Not started` | G02, G08, G09, G10, G11, G18 | Pilots A (Workspace note sync), B (Agent -> Dashboard notification), C (Voice + isolated Redis outage) pass with disconnect/duplicate/missing-cursor/cross-tenant negative tests. |
-| **GW7** | Conditional External Integrations & Additional SDKs: Verimor (if `OPEN-001`/`002` resolved), SIP/WebRTC adapters, external notification channels (if approved), TS/mobile clients | `Not started` | G07, G09, G10, G14, G23 | Each external integration gated by authoritative provider spec, license audit, security review, and dedicated ADR. |
-| **GW8** | Production-Readiness Qualification & Release Governance (`Gate D` equivalent) | `Not started` | G16, G20, G24 | Separate deployment-specific SLO, legal/privacy (KVKK/GDPR), incident-response, key-rotation, and signed-artifact supply-chain sign-off. |
+This roadmap preserves the **exact frozen `GW0`–`GW8` phase sequence** from the `2026-12-10` development notebook. **Completing a phase never automatically authorizes starting the next phase.**
 
 ---
 
-## 2. Rollback & Coexistence Invariants
+## 1. Frozen Phase Sequence (`GW0`–`GW8`, Notebook §6)
 
-Across `GW1`–`GW5`, the following guardrails are mandatory:
+| Phase | Frozen Phase Identity & Scope (Notebook §6) | Status | Primary `Gxx` Coverage | Mandatory Exit Gate & Rollback Rule |
+| --- | --- | --- | :---: | --- |
+| **GW0** | **Baseline, documentation, ADRs, benchmarks, threat model and external review:** freeze Python baseline; reconcile docs/ADRs/feature matrix; run Python tests; inventory public symbols/fixtures; benchmark reproducibly; threat model; audit external source/license & dependency DAG; triage `#68`/`#75`/`#76` | `Ready for Maintainer Review` *(docs, fixtures & evidence only)* | `G01`–`G24` planning, `G16`, `G24` | Verified `main` SHA & CI; `__all__`/endpoint/CLI snapshots; versioned golden fixtures; reproducible Python baseline; 22-repo audit (`Reuse Authorized: NO`); `ADR-0011`–`0013` `Proposed`; **zero Rust behavior change**. |
+| **GW1** | **Rust Core pilot:** `G01`/`G02`/`G03`/`G15`/`G16`/`G17` with fake transport; test lifecycle, scopes, limits, cancellation, wire compatibility, and zero mandatory infra | `Not started` *(requires `ADR-0011` acceptance)* | `G01`, `G02`, `G03`, `G15`, `G16`, `G17` | Deterministic lifecycle/tenant policy/quota/cancellation/drain & golden fixture parity; zero mandatory services; Rust isolated behind feature flag/test harness while **Python remains default**. |
+| **GW2** | **Transport and Python migration:** Axum/Tower HTTP+WS server, existing endpoints, CLI (`check-config`/`demo`, conditional `doctor`), Python facade/FFI compatibility and wheel CI | `Not started` *(requires `ADR-0012` acceptance)* | `G04`, `G18` | Existing route/protocol parity (`/health`, `/ready`, `/ws/synthetic/v1`, `/ws/synthetic-media/v1`, `/ws/events/v1`), Python 3.11–3.13 wheel CI, ABI/FFI ownership; keep pure-Python package & verified rollback path until accepted. |
+| **GW3** | **Events, Notifications, brokers and realtime recovery:** local/Redis, multi-process live tests, recipient isolation, no false client receipt, reconnect and cursor recovery, Gateway-side Agent event bridge | `Not started` | `G06`, `G07`, `G08`, `G10` | Multi-process live Redis Pub/Sub & Streams parity, mandatory recipient isolation, `XPENDING`/`XAUTOCLAIM`/DLQ, WS cursor/gap recovery; preserve `v0.1.0b2` semantics with feature-flagged fallback. |
+| **GW4** | **Voice and media parity/integration:** binary framing, interruption, turn fencing, mixed workloads, live approved providers and Speech/Agent integration, optional LiveKit bridge; no invented Verimor spec | `Not started` | `G11`, `G12` | Passes `RealtimeAdapterConformanceSuite`, 20 ms paced PCM16LE + in-flight interruption + mixed Voice+Events workloads; zero event-bus/JSON on hot path; keep Python adapters until real parity. |
+| **GW5** | **Authentication, API Gateway, reverse proxy and webhooks:** OIDC resource-server validation, provider-specific auth, signed webhooks/retry/recovery, safe reverse proxy and routing, policy gates; optional external IdP (no login DB built in) | `Not started` | `G02`, `G05`, `G09` | OIDC/JWKS rejection & rotation tests, constant-time HMAC webhook/replay/SSRF tests, bounded idempotent retries, declarative route rollback; no custom login DB or forced proxy deployment. |
+| **GW6** | **AI provider and Agent protocol adapters:** normalized provider streaming, rate/usage, optional MCP/A2A proxy, no Agent execution duplication; reference app integration | `Not started` | `G13`, `G14` | Provider capability negotiation, streaming cancellation/usage isolation, MCP/A2A auth & audit boundary, host approval delegation; zero Agent loop/task-state duplication. |
+| **GW7** | **SDK, CLI, bindings and deployment:** TS browser/server, native Python parity, C ABI pilot then .NET/C++, mobile network SDK, OCI/self-hosted deploy, docs and examples; native mobile/other languages only on demonstrated demand | `Not started` | `G18`, `G19` | Cross-language conformance, C ABI ownership/cancellation tests (if requested), platform wheel/binary matrix, OCI health/drain demos. |
+| **GW8** | **Production qualification and release governance:** reproducible p50/p95/p99, throughput, CPU/RSS, allocations, mixed media/events under fault, sustained load, cross-tenant/auth negative tests, crash/retry/drain/restore, Linux `SIGTERM` (`#75`), dependency/license/SBOM, independent audit | `Not started` | `G20` + `G21`–`G24` | Apples-to-apples Python vs Rust report, parser fuzzing, SBOM, Linux `SIGTERM` closure, proven rollback/restore, independent security review; **production-ready only after explicit Gate D sign-off**. |
+
+---
+
+## 2. Cross-Cutting Security Rollout (`G21`–`G24`, Notebook §9)
+
+Security and cryptography requirements (`G21`–`G24`) integrate across `GW0`–`GW8` without altering phase identities:
+
+| Phase | Cross-Cutting `G21`–`G24` Security Milestone (Notebook §9) |
+| --- | --- |
+| **GW0** | Threat model, data classification, cryptographic inventory, public schema/FFI compatibility inventory, and acceptance targets. |
+| **GW1** | Cryptographic policy, identity, and secret-provider port traits (`G21`/`G22`/`G23`). |
+| **GW2** | TLS 1.3 transport profile, candidate `rustls`/`aws-lc-rs` `X25519MLKEM768` interop & `PQ-required` fail-closed testing, and Python compatibility (`G21`/`G23`). |
+| **GW3** | Selective encryption & recovery for justified sensitive durable records (preserving at-least-once delivery semantics; zero unconsented payload broadcast) (`G21`/`G22`). |
+| **GW4** | Media hot-path safety, zero raw-audio persistence default (`SEC-006`), no double-encryption per frame (`G21`/`G22`). |
+| **GW5** | OIDC/JWKS validation, constant-time webhook HMAC/replay/SSRF, optional external KMS/OpenBao adapter (`G21`/`G22`). |
+| **GW6** | AI data-egress controls and Agent tool-proposal vs authorization boundary (`G22`). |
+| **GW7** | SDK conformance, C ABI memory/cancellation safety, and artifact signing/provenance candidates (`G23`/`G24`). |
+| **GW8** | Independent security verification, parser fuzzing, SBOM/license audit, TLS/KMS failure & rotation drills (`G24`). |
+
+---
+
+## 3. Rollback & Coexistence Invariants
+
 1. **Python stays the default runtime** until a phase passes both functional parity and apples-to-apples performance/reliability gates.
-2. **Feature-flagged / shadow execution:** Rust components are introduced behind explicit opt-in configuration flags so any regression reverts instantaneously to the verified Python implementation.
-3. **Zero silent wire or API drift:** Package version (`0.1.0b2`), `CORE_CONTRACT_VERSION` (`"1.0"`), `SEMANTIC_CONTRACT_VERSION` (`"1.0"`), and WebSocket wire versions (`/ws/synthetic-media/v1`, `/ws/events/v1`, `notifications.v1`) remain independent and unchanged unless explicitly updated by accepted ADR.
-4. **No premature crates or services:** Do not scaffold speculative crates (`kaiwen-sip`, `kaiwen-kms`, `kaiwen-crypto`, etc.) before their owning phase is authorized.
+2. **Feature-flagged / shadow execution:** Rust components enter behind explicit opt-in flags so any regression reverts immediately to Python `v0.1.0b2`.
+3. **Zero silent wire or API drift:** Package version (`0.1.0b2`), `CORE_CONTRACT_VERSION` (`"1.0"`), `SEMANTIC_CONTRACT_VERSION` (`"1.0"`), and WebSocket wire versions (`/ws/synthetic/v1`, `/ws/synthetic-media/v1`, `/ws/events/v1`, `notifications.v1`) remain independent and unchanged unless explicitly updated by accepted ADR.
+4. **No premature scaffolding:** Do not create empty speculative crates before their owning phase is authorized.
 
 ---
 
-## 3. Bounded `GW1` Rust Core Pilot Proposal (For Maintainer Approval)
+## 4. Bounded `GW1` Rust Core Pilot Proposal (`G01`/`G02`/`G03`/`G15`/`G16`/`G17` + Fake Transport)
 
-**Prerequisite decisions before starting `GW1`:** Maintainer acceptance of [`ADR-0011`](../decisions/0011-rust-core-substrate-and-workspace.md) and [`ADR-0012`](../decisions/0012-python-rust-compatibility-and-ffi-migration.md) (specifically Open Decisions `D01`–`D05` in [`GW0_BASELINE_AND_EVIDENCE_REPORT.md`](GW0_BASELINE_AND_EVIDENCE_REPORT.md)).
+**Prerequisite decisions before starting `GW1`:** Maintainer acceptance of [`ADR-0011`](../decisions/0011-rust-core-substrate-and-workspace.md) (and `D01`, `D03`, `D04`, `D05`). Python FFI binding and Axum HTTP/WS migration belong strictly in **`GW2`** (requiring `ADR-0012` / `D02`).
 
-### Proposed Issue / PR Decomposition
-
-| Slice | Title | Bounded Scope | Acceptance Criteria |
+| Slice | Title | Bounded Scope (Strictly Within Frozen `GW1`) | Acceptance Criteria |
 | --- | --- | --- | --- |
-| **GW1.1** | Rust Workspace & CI Hygiene | Add `Cargo.toml` workspace root, `crates/kaiwen-core`, `rust-toolchain.toml`, `cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo-audit`, `cargo-deny` as an **additive** CI job (never weakening existing Python 3.11–3.13 jobs). | Zero changes to `pyproject.toml` `dependencies = []`; existing Python CI 4/4 stays green; Rust checks pass on Linux & Windows. |
-| **GW1.2** | Core Domain, Config & Identity Parity | Port `CoreConfig` validation (fail-closed defaults) and immutable identity/binding/scope types (`ProviderId`, `TenantId`, `ConnectionId`, `CallId`, `PrincipalId`, `PermissionScope`, `VerifiedConnectionContext`, `VerifiedPrincipalContext`) to `crates/kaiwen-core` (keeping transport-layer synthetic HMAC bearer token signing in the transport/adapter layer, not Core). | Passes shared JSON golden fixture suite (valid + control-char/invalid-scope/cross-tenant negative vectors) with 100% parity against Python `tests/test_core_identity.py` and `tests/test_core_composition.py`. |
-| **GW1.3** | Admission, Connection State Machine & Drain Parity | Port `AdmissionController` (global/per-tenant atomic ceilings, duplicate rejection, idempotent release), `ConnectionSupervisor` state transitions, and `InstanceDrainCoordinator` (`DrainReport`) to `crates/kaiwen-core`. | Passes concurrency, over-capacity, double-release, and drain-race property/unit tests matching Python `tests/test_core_admission.py`, `test_core_lifecycle.py`, `test_core_draining.py`. |
-| **GW1.4** | Optional FFI Bridge Spike (`crates/kaiwen-py`) & Parity Harness | Minimal `PyO3` / `maturin` spike exposing selected Core primitives behind an opt-in experimental flag/extra, plus a comparative parity & overhead micro-benchmark harness. | Pure-Python default path works with **zero** Rust toolchain or native wheel installed; FFI error mapping, GIL release, and cancellation behavior verified; overhead measured honestly. |
+| **GW1.1** | Rust Workspace & CI Hygiene (`G01`, `G24`) | Add `Cargo.toml` workspace root, `crates/kaiwen-core`, `rust-toolchain.toml`, and additive CI (`cargo fmt --check`, `cargo clippy -- -D warnings`, `cargo test`, `cargo-audit`, `cargo-deny`). | Zero changes to `pyproject.toml` `dependencies = []`; existing Python 3.11–3.13 CI 4/4 stays green; Rust checks pass on Linux & Windows. |
+| **GW1.2** | Core Domain, Config & Identity/Secret Ports (`G01`, `G02`, `G16`) | Port `CoreConfig` fail-closed validation, immutable identity/scope/binding types (`ProviderId`, `TenantId`, `ConnectionId`, `CallId`, `PrincipalId`, `PermissionScope`, `VerifiedConnectionContext`, `VerifiedPrincipalContext`), and secret/crypto policy port traits to `crates/kaiwen-core` (keeping transport-layer synthetic HMAC bearer token signing out of Core). | Passes shared `tests/fixtures/gw0_golden_v1.json` negative & positive vectors with 100% parity against `tests/test_core_identity.py` and `tests/test_core_composition.py`. |
+| **GW1.3** | Admission, Lifecycle State Machine & Drain (`G03`, `G17`) | Port `AdmissionController` (atomic global/per-tenant ceilings, duplicate rejection, idempotent release), `ConnectionSupervisor` state transitions, `InstanceDrainCoordinator` (`DrainReport`), and bounded-cardinality telemetry/readiness traits to `crates/kaiwen-core`. | Passes concurrency, over-capacity, double-release, cancellation, and drain-race tests matching `tests/test_core_admission.py`, `test_core_lifecycle.py`, and `test_core_draining.py`. |
+| **GW1.4** | Veto-Only Hooks & Fake Transport Harness (`G15`, `G16`) | Implement typed, bounded, veto-only lifecycle hooks (`before/after connect`, `authorize`, `disconnect`) and an in-process fake transport harness validating `GW1` contracts with zero mandatory external services. | Veto-only negative tests confirm hooks can never weaken mandatory auth; fake transport exercises full connect -> active -> cancel/drain lifecycle with zero leaked leases or tasks. |
 
 ### Explicit `GW1` Non-Goals
-- No Voice media pumps or OpenAI adapters (deferred to `GW2`).
-- No `/ws/events/v1`, Redis Pub/Sub/Streams, or Notifications workers (deferred to `GW3`).
-- No TLS/PQ termination or KMS integration (deferred to `GW4`).
+- No Axum/Tower HTTP/WS server or `PyO3`/`maturin` Python FFI bridge (deferred to **`GW2`**).
+- No Events/Notifications brokers or Redis adapters (deferred to **`GW3`**).
+- No Voice binary media pumps or OpenAI/LiveKit adapters (deferred to **`GW4`**).
+- No OIDC/reverse proxy/webhooks (deferred to **`GW5`**).
 - No PyPI release, version bump, or replacement of the default Python runtime.

@@ -20,7 +20,7 @@ Before drafting planning documents, the live `kaiwen-technologies/kaiwen-gateway
 | 2 | **ADR Numbering & `ADR-0004`/`0008`/`0009`/`0010`** | Transfer bundle anticipated `ADR-0008`/`0009` on `main` and suggested starting new Rust ADRs at `0010` | `main` has `Accepted` `ADR-0001`–`0003` and `ADR-0005`–`0007`, plus `Proposed` (implemented on `main`) `ADR-0004`, `ADR-0008` (PR `#82`), and `ADR-0009` (PR `#83`). Open Draft PR `#84` (`feat/conversation-guidance`) **already uses `docs/decisions/0010-mid-session-conversation-guidance.md` (`ADR-0010`, Proposed)** | Preserved exact ADR statuses per `AGENTS.md` §3.1; reserved `ADR-0010` for open Draft PR `#84`; numbered Rust transition Proposed ADRs as **`ADR-0011`**, **`ADR-0012`**, **`ADR-0013`**. |
 | 3 | **Documentation Map ADR Range** | `README.md` Documentation Map still lists `ADR-0001` through `ADR-0007` | `docs/decisions/` now contains `0001`–`0009` on `main` | Updated `README.md` Documentation Map factually without relabeling `0008`/`0009` or `0011`–`0013` as `Accepted`. |
 | 4 | **Version Dimensions in `PUBLIC_API_AND_COMPATIBILITY.md`** | §2 table lists 3 version dimensions (package, Core contract, synthetic WS) | Live code exposes **8** version constants across package, Core (`1.0`), Semantic (`1.0`), Synthetic WS (`v1`), Events (`v1`), and Notifications (`notifications.v1`) | Updated `docs/PUBLIC_API_AND_COMPATIBILITY.md` §2 table to document all live version constants accurately. |
-| 5 | **CLI Subcommands** | Notebook mentions a potential `doctor` CLI command | Live CLI exposes `serve`, `check-config`, `demo` (`--media`), `--version`, `--help` — **no `doctor` command exists** | Recorded exact live CLI surface; kept `doctor` as a conditional `G15` proposal only. |
+| 5 | **CLI Subcommands** | Notebook mentions a potential `doctor` CLI command (`G18` / `GW2`) | Live CLI exposes `serve`, `check-config`, `demo` (`--media`), `--version`, `--help` — **no `doctor` command exists** | Recorded exact live CLI surface; kept `doctor` as a conditional `G18` / `GW2` proposal only. |
 | 6 | **Published Beta vs Unreleased `main`** | `v0.1.0b2` was published at `6865d29` | `main` (`c72296e`) has 4 commits ahead of `v0.1.0b2` (`#78` docs, `#82` `ADR-0008` semantic side channel, `#83` `ADR-0009` GPT-Live Responses delegation, `#89` canonical org URLs) | Explicitly distinguished published `v0.1.0b2` from unreleased `main` (`ADR-0008`/`0009` mock-verified only). |
 
 ---
@@ -46,6 +46,8 @@ Before drafting planning documents, the live `kaiwen-technologies/kaiwen-gateway
 | `kaiwen_gateway.modules.notifications.NOTIFICATIONS_SCHEMA_VERSION` | `"notifications.v1"` |
 
 ### 2.3 Public `__all__` Symbol Inventory (`432` Total Symbols Across 11 Public Modules)
+
+> **Scope caveat:** Enumerating all `432` public `__all__` symbols verifies **symbol-surface presence** only; it does **not** by itself prove complete behavioral compatibility. Behavioral parity requires golden fixture replay, negative security vectors, state-machine tests, and adapter conformance suites.
 | Module | `__all__` Count |
 | --- | :---: |
 | `kaiwen_gateway` | 1 |
@@ -82,8 +84,8 @@ Before drafting planning documents, the live `kaiwen-technologies/kaiwen-gateway
 
 To establish a machine-checkable parity contract before any Rust implementation (`GW1`+), GW0-R1 adds versioned, sanitized golden compatibility fixtures and a deterministic replay suite:
 
-- **Fixture File:** [`tests/fixtures/gw0_golden_v1.json`](../../tests/fixtures/gw0_golden_v1.json) (`fixture_schema_version = "gw0.golden.v1"`, `17,432` bytes, zero secrets or customer data)
-- **Verification Suite:** [`tests/test_gw0_golden_compatibility.py`](../../tests/test_gw0_golden_compatibility.py) (`6` deterministic tests)
+- **Fixture Files:** [`tests/fixtures/gw0_golden_v1.json`](../../tests/fixtures/gw0_golden_v1.json) (`fixture_schema_version = "gw0.golden.v1"`, `17,432` bytes) and [`tests/fixtures/gw0_scope_concordance_v1.json`](../../tests/fixtures/gw0_scope_concordance_v1.json) (`concordance_schema_version = "gw0.scope_concordance.v1"`, verifying 24/24 `G01`–`G24` identities, 9/9 `GW0`–`GW8` phases, and `8/5/5/4 = 22` external-reference counts against the `2026-12-10` notebook SHA-256)
+- **Verification Suite:** [`tests/test_gw0_golden_compatibility.py`](../../tests/test_gw0_golden_compatibility.py) (`7` deterministic tests)
 - **Covered Surfaces:**
   1. All 9 version keys (8 scalar version constants plus `supported_contract_versions`) and all 5 HTTP/WebSocket endpoint paths (`/health`, `/ready`, `/ws/synthetic/v1`, `/ws/synthetic-media/v1`, `/ws/events/v1`).
   2. Exact `432`-symbol `__all__` parity across all 11 public modules.
@@ -124,8 +126,8 @@ To establish a machine-checkable parity contract before any Rust implementation 
 | Ruff lint | `uv run --no-sync ruff check .` | **PASS** | `All checks passed!` |
 | Ruff format | `uv run --no-sync ruff format --check .` | **PASS** | All files formatted |
 | Strict mypy | `uv run --no-sync mypy src tests tools` | **PASS** | Zero issues across `src`, `tests`, `tools` (including `test_gw0_golden_compatibility.py` & `benchmark_gw0_baseline.py`) |
-| GW0 golden compatibility suite | `uv run --no-sync pytest -q tests/test_gw0_golden_compatibility.py` | **PASS** | `6 passed` |
-| Offline full pytest | `uv run --no-sync pytest -q` | **PASS** | `1241 passed, 24 skipped` (`1235` baseline + `6` new GW0 golden tests; 22 opt-in `KAIWEN_TEST_REDIS_URL` skips + 2 synthetic echo failure-hook skips) |
+| GW0 golden compatibility suite | `uv run --no-sync pytest -q tests/test_gw0_golden_compatibility.py` | **PASS** | `7 passed` (6 compatibility/contract tests + 1 frozen `G01`–`G24`/`GW0`–`GW8` concordance test) |
+| Offline full pytest | `uv run --no-sync pytest -q` | **PASS** | `1242 passed, 24 skipped` (`1235` baseline + `7` GW0 tests; 22 opt-in `KAIWEN_TEST_REDIS_URL` skips + 2 synthetic echo failure-hook skips) |
 | Wheel & sdist build | `uv build --out-dir <scratch>/gw0_dist` | **PASS** | Built `kaiwen_gateway-0.1.0b2.tar.gz` and `kaiwen_gateway-0.1.0b2-py3-none-any.whl` (no `tests/` or `tools/` leaked into wheel) |
 | Isolated clean-wheel smoke | `uv run --isolated --no-project --with <wheel> python -c "..."` | **PASS** | `Installed 1 package in 36ms`; `CLEAN_WHEEL_CORE_OK 0.1.0b2` |
 | External repo audit | Live GitHub REST API + `git ls-remote` (22 repos) | **PASS** | All 22 repos audited (`tensorzero` flagged `archived=True`; `novu`/`rustls`/`aws-lc-rs` flagged `NOASSERTION`; `openbao` flagged `MPL-2.0`; `0` third-party code copied) |
@@ -145,10 +147,10 @@ To establish a machine-checkable parity contract before any Rust implementation 
 
 | Item | Current State | Priority | GW0 Disposition & Target Phase |
 | --- | --- | :---: | --- |
-| **Issue `#68`** (`test_delay_simulation` Windows timer tick flake) | Open | P2 | **Retain as tracked Windows ~15.6 ms monotonic clock granularity limitation.** Do not weaken test assertions in GW0; address via deterministic clock/tolerance policy or Linux/Rust timing qualification in `GW5` (`D09`). |
-| **Issue `#75`** (Linux OS-process `SIGTERM` shutdown with active mixed workloads) | Open | P1 | **Retain as unverified on Windows host.** ASGI active mixed-workload shutdown is verified (PR `#74`), but OS-level `SIGTERM` requires a Linux runner/container qualification gate in `GW5` before any production/stable claim (`D09`). |
-| **Issue `#76`** (Passive idle Redis Pub/Sub readiness detection policy) | Open | P1/P2 | **Retain accepted experimental-beta Option A** (passive detection documented). Evaluate Option B (optional periodic health check) or Option C (cached readiness probe) in `GW3`/`GW5` only after maintainer decision (`D08`). |
-| **Draft PR `#84`** (`feat/conversation-guidance`, `52d8f5d`) | Open Draft | Active | **Preserved untouched.** Adds `ConversationGuidancePort` and `docs/decisions/0010-mid-session-conversation-guidance.md` (`ADR-0010`, Proposed). GW0 explicitly reserved `ADR-0010` so PR `#84` merges cleanly without conflict; if merged, `GW2` Voice parity will include `ConversationGuidancePort` (`D14`). |
+| **Issue `#68`** (`test_delay_simulation` Windows timer tick flake) | Open | P2 | **Retain as tracked Windows ~15.6 ms monotonic clock granularity limitation.** Do not weaken test assertions in GW0; address via deterministic clock/tolerance policy or cross-OS qualification in `GW8` (`D09`). |
+| **Issue `#75`** (Linux OS-process `SIGTERM` shutdown with active mixed workloads) | Open | P1 | **Retain as unverified on Windows host.** ASGI active mixed-workload shutdown is verified (PR `#74`), but OS-level `SIGTERM` requires a Linux runner/container qualification gate in `GW8` before any production/stable claim (`D09`). |
+| **Issue `#76`** (Passive idle Redis Pub/Sub readiness detection policy) | Open | P1/P2 | **Retain accepted experimental-beta Option A** (passive detection documented). Evaluate Option B (optional periodic health check) or Option C (cached readiness probe) in `GW3`/`GW8` only after maintainer decision (`D08`). |
+| **Draft PR `#84`** (`feat/conversation-guidance`, `52d8f5d`) | Open Draft | Active | **Preserved untouched.** Adds `ConversationGuidancePort` and `docs/decisions/0010-mid-session-conversation-guidance.md` (`ADR-0010`, Proposed). GW0 explicitly reserved `ADR-0010` so PR `#84` merges cleanly without conflict; if merged, `GW4` Voice parity will include `ConversationGuidancePort` (`D14`). |
 
 ---
 
@@ -158,9 +160,9 @@ To establish a machine-checkable parity contract before any Rust implementation 
 | --- | --- | --- |
 | **D01** | Formally accept Rust as an opt-in core substrate (`ADR-0011`) and authorize `GW1`? | Existing Python `v0.1.0b2` remains authoritative |
 | **D02** | Select Python packaging/fallback strategy (`ADR-0012`: Option A pure-Python + `[native]` extra vs Option B platform wheels vs Option C sidecar binary)? | Keep pure-Python `dependencies = []` unchanged |
-| **D03** | Approve exact `GW1` crate split (`crates/kaiwen-core` + optional `crates/kaiwen-py`) and fake transport contract? | No Rust workspace scaffolded |
+| **D03** | Approve exact `GW1` crate split (`crates/kaiwen-core` + fake transport harness for `G01`/`G02`/`G03`/`G15`/`G16`/`G17`) and defer `kaiwen-py` to `GW2`? | No Rust workspace scaffolded |
 | **D04** | Confirm byte-exact vs typed-semantic parity boundary across `__all__`, CLI, and wire protocols? | Preserve all 432 `__all__` symbols & `v1` wire contracts |
-| **D05** | Approve feature-flag shadowing and instant rollback criteria for `GW1`–`GW5`? | Python remains default code path |
+| **D05** | Approve feature-flag shadowing and instant rollback criteria for `GW1`–`GW8`? | Python remains default code path |
 | **D06** | Approve TLS 1.3 + candidate `rustls`/`aws-lc-rs` `X25519MLKEM768` (`PQ-required` fail-closed) profile (`ADR-0013`)? | Existing transport policy unchanged; no PQ/FIPS claim |
 | **D07** | Identify which (if any) durable Gateway data classes require AEAD/envelope encryption or optional KMS? | Zero raw audio/transcript persistence; no mandatory KMS |
 | **D08** | Decide `#76` idle Redis readiness policy (Option A vs B vs C)? | Retain accepted Option A and track `#76` |
@@ -169,4 +171,4 @@ To establish a machine-checkable parity contract before any Rust implementation 
 | **D11** | Confirm cross-product ownership boundaries (IdP, Agent, Memory, Speech, Operations)? | Gateway remains scoped transport / resource server |
 | **D12** | Prioritize post-Python SDK targets (TS/mobile network clients vs native bindings)? | Python primary; other SDKs deferred to `GW7` |
 | **D13** | Explicit push/PR/merge/release authorization for GW0 docs PR and each subsequent phase? | Local branch only; no push, merge, tag, or release |
-| **D14** | Confirm acceptance status of `ADR-0008`/`0009` (on `main`) and Draft PR `#84` (`ADR-0010`) before `GW2` Voice parity? | Preserve all three untouched |
+| **D14** | Confirm acceptance status of `ADR-0008`/`0009` (on `main`) and Draft PR `#84` (`ADR-0010`) before `GW4` Voice parity? | Preserve all three untouched |
