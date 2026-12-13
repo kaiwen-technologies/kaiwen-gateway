@@ -1,8 +1,8 @@
 # ADR-0011: Rust Core Substrate, Workspace Layout, and Plane Separation
 
-- **Status:** Proposed (GW0 planning; maintainer acceptance pending; **not implemented**)
-- **Date:** 2026-12-13
-- **Decision owners:** Kaiwen Gateway maintainers
+- **Status:** Accepted (phased, opt-in Rust core architecture accepted 2026-12-13; **`GW1.1` only authorized**; `GW1.2`–`GW8` and downstream packaging/FFI/TLS/PQ designs remain conditional on separate authorizations and `ADR-0012`/`ADR-0013`)
+- **Date:** 2026-12-13 (Accepted 2026-12-13 for phased architecture & `GW1.1` scope)
+- **Decision owners:** Kaiwen Gateway maintainers (Decisions `D01`, `D03`, `D04`, `D05`, `D10`)
 - **Related requirements:** `FR-CORE-001`–`007`, `FR-VOICE-001`–`006`, `NFR-PERF-004`, `NFR-PERF-006`, `ADR-0001`, `ADR-0002`, `ADR-0003`, `ADR-0006`, `ADR-0007`, `ADR-0008`
 - **Supersedes:** None (preserves `ADR-0001`–`ADR-0007`; `ADR-0010` is reserved by open Draft PR `#84`)
 
@@ -49,8 +49,14 @@ Adopt a **phased, opt-in Rust core substrate** (`GW1`–`GW8`) governed by the f
 
 ## Validation / acceptance evidence
 
-- **GW0 (Current):** Contradiction audit, public API inventory (`432` `__all__` symbols across 11 modules), and baseline Python verification recorded in [`docs/planning/GW0_BASELINE_AND_EVIDENCE_REPORT.md`](../planning/GW0_BASELINE_AND_EVIDENCE_REPORT.md).
-- **GW1 (Required upon acceptance):** `crates/kaiwen-core` passes identical golden & negative-security fixtures as `tests/test_core_*`, `cargo clippy -- -D warnings`, `cargo-audit`, `cargo-deny`, and leaves Python 3.11–3.13 CI 4/4 green.
+- **GW0 (Complete — PR #90 / `47f59a6a4999187d6dd0bc3df1167f0e3bdec2ab`):** Contradiction audit, public API inventory (`432` `__all__` symbols across 11 modules), golden compatibility fixtures, reproducible Python baseline, 22-repo audit, and frozen scope concordance test recorded in [`docs/planning/GW0_BASELINE_AND_EVIDENCE_REPORT.md`](../planning/GW0_BASELINE_AND_EVIDENCE_REPORT.md).
+- **Recorded Maintainer Decisions (`2026-12-13`):**
+  - `D01` (`ACCEPT`): Phased, opt-in Rust core architecture accepted; only **`GW1.1`** implementation authorized.
+  - `D03` (`ACCEPT`): Minimal Cargo workspace + `crates/kaiwen-core` only; fake transport harness belongs to `GW1.4`; no speculative crates.
+  - `D04` (`ACCEPT WITH PRECISION`): Preserve byte-exact binary framing and specified cryptographic derivations, normative wire schemas/limits/close codes/observable behavior, and semantic typed API/exception compatibility; do not require arbitrary JSON object serialization to be byte-for-byte identical unless a canonical format is explicitly specified.
+  - `D05` (`ACCEPT`): Pure Python remains default; any future shadow path must avoid duplicate externally visible effects; runtime fallback must be tested before activation.
+  - `D10` (`CONDITIONAL ACCEPT`): Only minimal dependencies necessary for an authorized slice after exact-version, license, advisory, transitive dependency, and platform review (`GW1.1` uses **zero** external Rust runtime crates).
+- **GW1.1 (Authorized):** Minimal Cargo workspace, `crates/kaiwen-core` with `#![forbid(unsafe_code)]`, `rust-toolchain.toml`, `deny.toml`, additive Linux & Windows Rust CI (`fmt`, `clippy -D warnings`, `test`, `cargo-audit`, `cargo-deny`), and zero regressions on Python 3.11–3.13 CI 4/4. `GW1.2`–`GW8` remain conditional on separate maintainer authorizations.
 
 ## Reconsideration triggers
 

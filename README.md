@@ -248,7 +248,7 @@ uv build
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Hexagonal architecture, ports, adapters, and data flow. |
 | [`docs/guides/OPENAI_REALTIME_ADAPTER.md`](docs/guides/OPENAI_REALTIME_ADAPTER.md) | OpenAI Realtime (`wss://api.openai.com/v1/realtime`, `gpt-realtime`) adapter guide and capability matrix. |
 | [`docs/guides/OPENAI_GPT_LIVE_ADAPTER.md`](docs/guides/OPENAI_GPT_LIVE_ADAPTER.md) | OpenAI GPT-Live (`wss://api.openai.com/v1/live/sessions`, `gpt-live-1`) adapter guide and capability matrix. |
-| [`docs/decisions/`](docs/decisions/) | Numbered Architecture Decision Records (`ADR-0001`–`0003`, `ADR-0005`–`0007` Accepted; `ADR-0004`, `ADR-0008`–`0009` Proposed/implemented on `main`; `ADR-0011`–`0013` Proposed future planning). |
+| [`docs/decisions/`](docs/decisions/) | Numbered Architecture Decision Records (`ADR-0001`–`0003`, `ADR-0005`–`0007`, `ADR-0011` Accepted; `ADR-0004`, `ADR-0008`–`0009` Proposed/implemented on `main`; `ADR-0012`–`0013` Proposed future planning). |
 | [`docs/planning/`](docs/planning/README.md) | **Proposed Future Planning (Not Implemented):** `G01`–`G24` scope, `GW0`–`GW8` Rust transition roadmap, threat model, and GW0 baseline evidence. |
 | [`SECURITY.md`](SECURITY.md) | Security policy and vulnerability disclosure instructions. |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Development workflow and PR submission standards. |
