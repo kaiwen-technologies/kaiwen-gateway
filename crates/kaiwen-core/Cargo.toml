@@ -1,6 +1,6 @@
 [package]
 name = "kaiwen-core"
-description = "Framework-independent Rust core contracts for Kaiwen Gateway (GW1.1 workspace foundation)."
+description = "Framework-independent Rust core contracts for Kaiwen Gateway."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-# GW1.1 intentionally introduces zero external runtime dependencies (pure std).
-# Future crate additions require individual D10 exact-version, license, advisory,
-# transitive-dependency, and platform review.
+# GW1.2 preserves zero external runtime dependencies (pure std) under D10 Option 1.
+
+[dev-dependencies]
+# D10 Option 1: dev-only JSON fixture reader for direct replay of tests/fixtures/gw0_golden_v1.json.
+serde_json = "=1.0.157"

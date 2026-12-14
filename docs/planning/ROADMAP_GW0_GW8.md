@@ -1,6 +1,6 @@
 # Kaiwen Gateway — Proposed Transition Roadmap (`GW0`–`GW8`) & `GW1` Pilot Proposal
 
-> **Status:** `GW0 Complete` (`PR #90` / `47f59a6`) · **`GW1.1` Authorized** (`ADR-0011` Accepted for phased opt-in Rust core; `GW1.2`–`GW8` `Not started` / conditional)
+> **Status:** `GW0 Complete` (`PR #90` / `47f59a6`) · `GW1.1 Complete` (`PR #91` / `607da3c`) · **`GW1.2` Authorized** (`ADR-0011` Accepted for phased opt-in Rust core; `GW1.3`–`GW8` `Not started` / conditional)
 > **Authoritative Runtime Baseline:** Python `kaiwen-gateway==0.1.0b2` (`MAINTENANCE — INTEGRATION PENDING`)
 > **Authoritative Frozen Source:** Original Development Notebook (`2026-12-10`, SHA-256 `12b0305be2ce27ae22b141646f621b3984ac919065f41d050cc4f362450f8af6`, §6 & §9)
 
