@@ -34,7 +34,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::config::{
@@ -47,9 +47,49 @@ use crate::identity::{
     VerifiedPrincipalContext,
 };
 
+static NEXT_CONTROLLER_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Monotonic generation token distinguishing distinct reservations for the same `ConnectionId`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct LeaseToken(u64);
+
+/// Opaque monotonic reservation identity bound to a single issuing controller instance and
+/// admitted lease generation (`P2`).
+///
+/// Used to bind [`crate::supervisor::ExternalIsolationDecision`] approvals to one exact lease
+/// reservation so stale or cross-controller approvals cannot authorize a different reservation
+/// reusing the same `ConnectionId`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LeaseReservationId {
+    controller_id: u64,
+    token: u64,
+}
+
+impl LeaseReservationId {
+    const fn new(controller_id: u64, token: LeaseToken) -> Self {
+        Self {
+            controller_id,
+            token: token.0,
+        }
+    }
+
+    pub(crate) const fn token_raw(self) -> u64 {
+        self.token
+    }
+
+    pub(crate) const fn controller_id(self) -> u64 {
+        self.controller_id
+    }
+}
+
+impl fmt::Debug for LeaseReservationId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LeaseReservationId")
+            .field("controller_id", &self.controller_id)
+            .field("token", &self.token)
+            .finish()
+    }
+}
 
 struct ActiveLeaseRecord {
     token: LeaseToken,
@@ -76,6 +116,7 @@ impl AdmissionState {
 }
 
 struct AdmissionInner {
+    controller_id: u64,
     max_concurrent_connections: usize,
     max_connections_per_tenant: usize,
     state: Mutex<AdmissionState>,
@@ -373,6 +414,22 @@ impl AdmissionLease {
         self.inner
             .quarantine_by_token(self.context.connection_id(), self.token);
     }
+
+    /// Verify against the issuing controller (`L2`) that this lease's exact generation token is
+    /// still active (`P1-D`), not merely checking the local `AtomicBool`.
+    pub(crate) fn verify_active_in_controller(&self) -> Result<bool, CoreError> {
+        if !self.is_active() {
+            return Ok(false);
+        }
+        self.inner
+            .is_token_active(self.context.connection_id(), self.token)
+    }
+
+    /// Return the opaque monotonic reservation identity for this lease generation (`P2`).
+    #[must_use]
+    pub fn reservation_id(&self) -> LeaseReservationId {
+        LeaseReservationId::new(self.inner.controller_id, self.token)
+    }
 }
 
 impl Drop for AdmissionLease {
@@ -463,6 +520,22 @@ impl PrincipalAdmissionLease {
         self.inner
             .quarantine_by_token(self.context.connection_id(), self.token);
     }
+
+    /// Verify against the issuing controller (`L2`) that this principal lease's exact generation
+    /// token is still active (`P1-D`).
+    pub(crate) fn verify_active_in_controller(&self) -> Result<bool, CoreError> {
+        if !self.is_active() {
+            return Ok(false);
+        }
+        self.inner
+            .is_token_active(self.context.connection_id(), self.token)
+    }
+
+    /// Return the opaque monotonic reservation identity for this lease generation (`P2`).
+    #[must_use]
+    pub fn reservation_id(&self) -> LeaseReservationId {
+        LeaseReservationId::new(self.inner.controller_id, self.token)
+    }
 }
 
 impl Drop for PrincipalAdmissionLease {
@@ -499,6 +572,7 @@ impl AdmissionController {
     pub fn from_config(config: &CoreConfig) -> Self {
         Self {
             inner: Arc::new(AdmissionInner {
+                controller_id: NEXT_CONTROLLER_ID.fetch_add(1, Ordering::Relaxed),
                 max_concurrent_connections: config.max_concurrent_connections() as usize,
                 max_connections_per_tenant: config.max_connections_per_tenant() as usize,
                 state: Mutex::new(AdmissionState::new()),
@@ -536,6 +610,7 @@ impl AdmissionController {
         }
         Ok(Self {
             inner: Arc::new(AdmissionInner {
+                controller_id: NEXT_CONTROLLER_ID.fetch_add(1, Ordering::Relaxed),
                 max_concurrent_connections,
                 max_connections_per_tenant,
                 state: Mutex::new(AdmissionState::new()),
@@ -716,7 +791,7 @@ impl AdmissionController {
     pub(crate) fn quarantined_entry(
         &self,
         connection_id: &ConnectionId,
-    ) -> Result<Option<(u64, TenantId)>, CoreError> {
+    ) -> Result<Option<(LeaseReservationId, TenantId)>, CoreError> {
         let guard = self
             .inner
             .state
@@ -726,16 +801,24 @@ impl AdmissionController {
             .active_leases
             .get(connection_id)
             .filter(|record| record.quarantined)
-            .map(|record| (record.token.0, record.tenant_id.clone())))
+            .map(|record| {
+                (
+                    LeaseReservationId::new(self.inner.controller_id, record.token),
+                    record.tenant_id.clone(),
+                )
+            }))
     }
 
     pub(crate) fn release_quarantined_connection_by_token(
         &self,
         connection_id: &ConnectionId,
-        expected_token: u64,
+        expected_reservation: LeaseReservationId,
     ) -> Result<bool, CoreError> {
+        if expected_reservation.controller_id() != self.inner.controller_id {
+            return Ok(false);
+        }
         self.inner
-            .release_quarantined_by_token(connection_id, expected_token)
+            .release_quarantined_by_token(connection_id, expected_reservation.token_raw())
     }
 
     #[cfg(test)]
@@ -782,6 +865,7 @@ impl Default for AdmissionController {
     fn default() -> Self {
         Self {
             inner: Arc::new(AdmissionInner {
+                controller_id: NEXT_CONTROLLER_ID.fetch_add(1, Ordering::Relaxed),
                 max_concurrent_connections: DEFAULT_MAX_CONCURRENT_CONNECTIONS as usize,
                 max_connections_per_tenant: DEFAULT_MAX_CONNECTIONS_PER_TENANT as usize,
                 state: Mutex::new(AdmissionState::new()),

@@ -53,7 +53,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use crate::admission::{AdmissionController, AdmissionLease, PrincipalAdmissionLease};
+use crate::admission::{
+    AdmissionController, AdmissionLease, LeaseReservationId, PrincipalAdmissionLease,
+};
 use crate::error::CoreError;
 use crate::identity::{
     ConnectionId, TenantId, VerifiedConnectionContext, VerifiedPrincipalContext,
@@ -205,7 +207,7 @@ pub enum CleanupPhase {
     Completed,
 }
 
-/// Precise release lifecycle state of the capacity lease owned by a supervisor (`P1-C`).
+/// Precise release lifecycle state of the capacity lease owned by a supervisor (`P1-C` / `P1-D`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum LeaseReleaseState {
     /// No capacity lease was ever acquired (for example, rejected prior to admission).
@@ -214,9 +216,13 @@ pub enum LeaseReleaseState {
     Retained,
     /// Capacity lease has been extracted from `L3` and `L2` `release()` is currently in flight.
     ReleaseInProgress,
-    /// `L2` `release()` completed successfully; release is verified.
+    /// `L2` `release()` returned `Ok(true)` for the expected active reservation; release is verified.
     Released,
-    /// `L2` `release()` failed (for example, poisoned `AdmissionController`); lease remains retained.
+    /// `L2` `release()` returned `Ok(false)` (stale or mismatched generation; reservation was not
+    /// present as expected). Never treated as verified `ConfirmedClean`.
+    StaleOrMismatched,
+    /// `L2` `release()` returned `Err(_)` (for example, poisoned `AdmissionController`); lease
+    /// remains retained.
     ReleaseFailed,
 }
 
@@ -279,11 +285,12 @@ impl fmt::Debug for ExternalIsolationBoundary {
 }
 
 /// Read-only context presented to an [`ExternalIsolationAuthorizer`] when evaluating whether an
-/// external isolation boundary has verified assumption of unresolved obligations (`P1-B`).
+/// external isolation boundary has verified assumption of unresolved obligations (`P1-B` / `P2`).
 pub struct IsolationHandoffRequest<'a> {
     connection_id: &'a ConnectionId,
     tenant_id: &'a TenantId,
     boundary: &'a ExternalIsolationBoundary,
+    reservation_id: LeaseReservationId,
     accounting: Option<ResourceAccountingSnapshot>,
 }
 
@@ -306,6 +313,12 @@ impl<'a> IsolationHandoffRequest<'a> {
         self.boundary
     }
 
+    /// Exact opaque reservation identity (controller + generation) bound to this request (`P2`).
+    #[must_use]
+    pub const fn reservation_id(&self) -> LeaseReservationId {
+        self.reservation_id
+    }
+
     /// Live supervisor resource accounting snapshot if invoked through an active supervisor handle,
     /// or `None` when releasing a post-drop quarantined slot in [`AdmissionController`].
     #[must_use]
@@ -318,6 +331,7 @@ impl fmt::Debug for IsolationHandoffRequest<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("IsolationHandoffRequest")
             .field("boundary", &self.boundary)
+            .field("reservation_id", &self.reservation_id)
             .field("has_accounting", &self.accounting.is_some())
             .finish_non_exhaustive()
     }
@@ -325,22 +339,29 @@ impl fmt::Debug for IsolationHandoffRequest<'_> {
 
 /// Approved decision returned by a host-controlled [`ExternalIsolationAuthorizer`].
 ///
-/// Binds approval to the exact `(boundary, connection_id)` pair so a decision cannot be replayed
-/// across connections or substituted for another boundary.
+/// Binds approval to the exact `(boundary, connection_id, reservation_id)` triple so a cached
+/// or cross-controller decision cannot authorize a different reservation reusing the same
+/// `ConnectionId` (`P2`).
 #[derive(Clone, PartialEq, Eq)]
 pub struct ExternalIsolationDecision {
     boundary: ExternalIsolationBoundary,
     connection_id: ConnectionId,
+    reservation_id: LeaseReservationId,
 }
 
 impl ExternalIsolationDecision {
-    /// Construct an approval decision for `(boundary, connection_id)` inside an
+    /// Construct an approval decision for `(boundary, connection_id, reservation_id)` inside an
     /// [`ExternalIsolationAuthorizer`] implementation.
     #[must_use]
-    pub fn approve(boundary: ExternalIsolationBoundary, connection_id: ConnectionId) -> Self {
+    pub fn approve(
+        boundary: ExternalIsolationBoundary,
+        connection_id: ConnectionId,
+        reservation_id: LeaseReservationId,
+    ) -> Self {
         Self {
             boundary,
             connection_id,
+            reservation_id,
         }
     }
 
@@ -355,12 +376,19 @@ impl ExternalIsolationDecision {
     pub const fn connection_id(&self) -> &ConnectionId {
         &self.connection_id
     }
+
+    /// Approved opaque reservation identity (`P2`).
+    #[must_use]
+    pub const fn reservation_id(&self) -> LeaseReservationId {
+        self.reservation_id
+    }
 }
 
 impl fmt::Debug for ExternalIsolationDecision {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("ExternalIsolationDecision")
             .field("boundary", &self.boundary)
+            .field("reservation_id", &self.reservation_id)
             .finish_non_exhaustive()
     }
 }
@@ -434,6 +462,13 @@ impl ManagedLease {
         match self {
             Self::Call(lease) => lease.quarantine_unresolved(),
             Self::Principal(lease) => lease.quarantine_unresolved(),
+        }
+    }
+
+    fn reservation_id(&self) -> LeaseReservationId {
+        match self {
+            Self::Call(lease) => lease.reservation_id(),
+            Self::Principal(lease) => lease.reservation_id(),
         }
     }
 }
@@ -619,12 +654,25 @@ impl SupervisorInner {
         }
 
         match lease.release() {
-            Ok(released) => {
+            Ok(true) => {
                 if let Ok(mut guard) = self.state.lock() {
                     guard.lease_release_state = LeaseReleaseState::Released;
                     self.condvar.notify_all();
                 }
-                Ok(released)
+                Ok(true)
+            }
+            Ok(false) => {
+                // P1-D companion: `take_lease_for_release()` only extracts a lease expected to
+                // be active in L2. Receiving `Ok(false)` indicates a stale or mismatched
+                // reservation; NEVER treat it as verified `Released` / `ConfirmedClean`.
+                if let Ok(mut guard) = self.state.lock() {
+                    guard.lease_release_state = LeaseReleaseState::StaleOrMismatched;
+                    self.condvar.notify_all();
+                }
+                Err(CoreError::InvalidLease {
+                    reason:
+                        "expected active admission lease was stale or already released in controller",
+                })
             }
             Err(err) => {
                 // Fail closed: restore lease and record ReleaseFailed so teardown never observes
@@ -890,7 +938,10 @@ impl SupervisorInner {
                 LeaseReleaseState::Released | LeaseReleaseState::NoneAcquired
             );
             let lease_failed = lease_release_error.is_some()
-                || guard.lease_release_state == LeaseReleaseState::ReleaseFailed;
+                || matches!(
+                    guard.lease_release_state,
+                    LeaseReleaseState::ReleaseFailed | LeaseReleaseState::StaleOrMismatched
+                );
 
             // P1-2 & P1-C: `ConfirmedClean` requires BOTH all resources clean AND verified L2
             // lease release completion (never granted merely because external isolation ran or
@@ -1037,8 +1088,8 @@ impl SupervisorInner {
         authorizer: &dyn ExternalIsolationAuthorizer,
         boundary: &ExternalIsolationBoundary,
     ) -> Result<bool, CoreError> {
-        // 1. Validate phase and snapshot accounting under L3, then drop L3 before calling host port.
-        let accounting = {
+        // 1. Validate phase and snapshot accounting + exact reservation_id under L3, then drop L3.
+        let (accounting, expected_reservation) = {
             let guard = self
                 .state
                 .lock()
@@ -1052,21 +1103,29 @@ impl SupervisorInner {
                         "external isolation handoff is only valid during CLOSING or FAILED state",
                 });
             }
-            guard.accounting_snapshot()
+            let Some(lease) = guard.lease.as_ref() else {
+                // Lease already released or never acquired (idempotent no-op).
+                return Ok(false);
+            };
+            (guard.accounting_snapshot(), lease.reservation_id())
         };
 
-        // 2. Invoke host-controlled authorizer strictly outside all internal locks (P1-B).
+        // 2. Invoke host-controlled authorizer strictly outside all internal locks (P1-B / P2).
         let request = IsolationHandoffRequest {
             connection_id,
             tenant_id,
             boundary,
+            reservation_id: expected_reservation,
             accounting: Some(accounting),
         };
         let decision = authorizer.authorize_isolation_handoff(&request)?;
-        if decision.boundary() != boundary || decision.connection_id() != connection_id {
+        if decision.boundary() != boundary
+            || decision.connection_id() != connection_id
+            || decision.reservation_id() != expected_reservation
+        {
             return Err(CoreError::IdentityAuthorization {
                 reason:
-                    "external isolation decision does not match requested boundary or connection_id",
+                    "external isolation decision does not match requested boundary, connection_id, or reservation_id",
             });
         }
 
@@ -1084,6 +1143,14 @@ impl SupervisorInner {
                     reason:
                         "external isolation handoff is only valid during CLOSING or FAILED state",
                 });
+            }
+            // Verify reservation still matches before confirming handoff.
+            let matches_reservation = guard
+                .lease
+                .as_ref()
+                .is_some_and(|l| l.reservation_id() == expected_reservation);
+            if !matches_reservation {
+                return Ok(false);
             }
             guard.external_isolation_confirmed = true;
             guard.take_lease_for_release()
@@ -1143,7 +1210,8 @@ pub fn release_quarantined_connection(
     authorizer: &dyn ExternalIsolationAuthorizer,
     boundary: &ExternalIsolationBoundary,
 ) -> Result<bool, CoreError> {
-    let Some((expected_token, tenant_id)) = controller.quarantined_entry(connection_id)? else {
+    let Some((expected_reservation, tenant_id)) = controller.quarantined_entry(connection_id)?
+    else {
         return Ok(false);
     };
 
@@ -1151,17 +1219,21 @@ pub fn release_quarantined_connection(
         connection_id,
         tenant_id: &tenant_id,
         boundary,
+        reservation_id: expected_reservation,
         accounting: None,
     };
     let decision = authorizer.authorize_isolation_handoff(&request)?;
-    if decision.boundary() != boundary || decision.connection_id() != connection_id {
+    if decision.boundary() != boundary
+        || decision.connection_id() != connection_id
+        || decision.reservation_id() != expected_reservation
+    {
         return Err(CoreError::IdentityAuthorization {
             reason:
-                "external isolation decision does not match requested boundary or connection_id",
+                "external isolation decision does not match requested boundary, connection_id, or reservation_id",
         });
     }
 
-    controller.release_quarantined_connection_by_token(connection_id, expected_token)
+    controller.release_quarantined_connection_by_token(connection_id, expected_reservation)
 }
 
 /// Single-ownership completion guard for one supervised worker.
@@ -1247,23 +1319,34 @@ impl ConnectionSupervisor {
         }
     }
 
-    /// Construct a supervisor already in [`ConnectionState::Admitted`] owning `lease`.
+    /// Construct a supervisor already in [`ConnectionState::Admitted`] owning `lease`, after
+    /// verifying against the issuing [`AdmissionController`] (`L2`) that `lease` still holds an
+    /// active reservation for its exact generation (`P1-D`).
     ///
-    /// Intended for atomic coordinator-owned admission transactions (`GW1.3-B2`).
-    #[must_use]
-    pub fn from_admitted_lease(lease: AdmissionLease, policy: LifecyclePolicy) -> Self {
+    /// # Errors
+    /// Returns [`CoreError::InvalidLease`] if `lease` has already been released or its generation
+    /// is stale, or [`CoreError::AdmissionStatePoisoned`] if the issuing controller is poisoned.
+    pub fn from_admitted_lease(
+        lease: AdmissionLease,
+        policy: LifecyclePolicy,
+    ) -> Result<Self, CoreError> {
+        if !lease.verify_active_in_controller()? {
+            return Err(CoreError::InvalidLease {
+                reason: "cannot construct supervisor from an inactive or stale admission lease",
+            });
+        }
         let context = lease.context().clone();
         let mut sm = ConnectionLifecycleStateMachine::new();
         let _ = sm.transition(ConnectionState::Authenticating);
         let _ = sm.transition(ConnectionState::Admitted);
-        Self {
+        Ok(Self {
             context,
             inner: Arc::new(SupervisorInner::new(
                 policy,
                 sm,
                 Some(ManagedLease::Call(lease)),
             )),
-        }
+        })
     }
 
     /// Canonical connection identifier.
@@ -1518,21 +1601,34 @@ impl PrincipalConnectionSupervisor {
         }
     }
 
-    /// Construct a principal supervisor already in [`ConnectionState::Admitted`] owning `lease`.
-    #[must_use]
-    pub fn from_admitted_lease(lease: PrincipalAdmissionLease, policy: LifecyclePolicy) -> Self {
+    /// Construct a principal supervisor already in [`ConnectionState::Admitted`] owning `lease`,
+    /// after verifying against the issuing [`AdmissionController`] (`L2`) that `lease` still
+    /// holds an active reservation for its exact generation (`P1-D`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::InvalidLease`] if `lease` has already been released or its generation
+    /// is stale, or [`CoreError::AdmissionStatePoisoned`] if the issuing controller is poisoned.
+    pub fn from_admitted_lease(
+        lease: PrincipalAdmissionLease,
+        policy: LifecyclePolicy,
+    ) -> Result<Self, CoreError> {
+        if !lease.verify_active_in_controller()? {
+            return Err(CoreError::InvalidLease {
+                reason: "cannot construct supervisor from an inactive or stale admission lease",
+            });
+        }
         let context = lease.context().clone();
         let mut sm = ConnectionLifecycleStateMachine::new();
         let _ = sm.transition(ConnectionState::Authenticating);
         let _ = sm.transition(ConnectionState::Admitted);
-        Self {
+        Ok(Self {
             context,
             inner: Arc::new(SupervisorInner::new(
                 policy,
                 sm,
                 Some(ManagedLease::Principal(lease)),
             )),
-        }
+        })
     }
 
     /// Canonical connection identifier.
@@ -2013,5 +2109,53 @@ mod tests {
         );
         assert!(p_sup.accounting().unwrap().lease_active);
         assert!(!p_sup.accounting().unwrap().lease_released);
+    }
+
+    #[test]
+    fn p1_d_companion_stale_release_ok_false_never_records_closed_confirmed_clean() {
+        let controller = AdmissionController::with_limits(4, 2).expect("limits");
+        let lease = controller
+            .acquire(make_ctx("conn-stale-rel"))
+            .expect("acquire");
+        // Release the lease BEFORE constructing an internal supervisor state directly to simulate
+        // a stale/already-gone reservation in L2 when release_lease_outside_lock runs.
+        assert_eq!(lease.release(), Ok(true));
+
+        // Public from_admitted_lease MUST reject it outright.
+        assert!(matches!(
+            ConnectionSupervisor::from_admitted_lease(lease, LifecyclePolicy::default()),
+            Err(CoreError::InvalidLease { .. })
+        ));
+
+        // Now verify release_lease_outside_lock directly against a stale lease inside SupervisorInner.
+        let lease2 = controller
+            .acquire(make_ctx("conn-stale-rel-2"))
+            .expect("acquire 2");
+        assert_eq!(lease2.release(), Ok(true));
+        let mut sm = ConnectionLifecycleStateMachine::new();
+        sm.transition(ConnectionState::Authenticating).unwrap();
+        sm.transition(ConnectionState::Admitted).unwrap();
+        let inner = SupervisorInner::new(
+            LifecyclePolicy::default(),
+            sm,
+            Some(ManagedLease::Call(lease2)),
+        );
+
+        let err = inner.close(TerminalReason::Normal).unwrap_err();
+        assert!(matches!(err, CoreError::InvalidLease { .. }));
+
+        // Outcome MUST be Failed + UnverifiedOrUnresolved + StaleOrMismatched (NEVER Closed!).
+        let outcome = inner.outcome().unwrap().expect("terminal outcome");
+        assert_eq!(outcome.state(), ConnectionState::Failed);
+        assert_eq!(outcome.reason(), TerminalReason::CleanupFailed);
+        assert_eq!(
+            outcome.termination_confirmation(),
+            TerminationConfirmation::UnverifiedOrUnresolved
+        );
+        assert_eq!(
+            inner.accounting().unwrap().lease_release_state,
+            LeaseReleaseState::StaleOrMismatched
+        );
+        assert!(!inner.accounting().unwrap().lease_released);
     }
 }

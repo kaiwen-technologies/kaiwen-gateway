@@ -96,6 +96,7 @@ impl ExternalIsolationAuthorizer for ApprovingIsolationAuthorizer {
         Ok(ExternalIsolationDecision::approve(
             request.boundary().clone(),
             request.connection_id().clone(),
+            request.reservation_id(),
         ))
     }
 }
@@ -121,6 +122,7 @@ impl ExternalIsolationAuthorizer for MismatchedConnectionAuthorizer {
         Ok(ExternalIsolationDecision::approve(
             request.boundary().clone(),
             ConnectionId::new("conn-wrong-target").expect("valid id"),
+            request.reservation_id(),
         ))
     }
 }
@@ -201,7 +203,8 @@ fn normal_worker_completion_and_principal_supervisor_release_once() {
         .acquire_principal(principal_ctx("conn-p-normal", "tenant-a", "user-1"))
         .expect("principal lease");
     let p_sup =
-        PrincipalConnectionSupervisor::from_admitted_lease(p_lease, LifecyclePolicy::default());
+        PrincipalConnectionSupervisor::from_admitted_lease(p_lease, LifecyclePolicy::default())
+            .expect("active principal lease accepted");
     assert_eq!(p_sup.state(), Ok(ConnectionState::Admitted));
     let mut p_guards = p_sup.start_workers(1).expect("start principal worker");
     p_guards
@@ -788,4 +791,134 @@ fn p1_b_external_isolation_denied_while_worker_remains_live_retains_capacity() {
     // Late worker exit still releases cleanly.
     worker.finish(WorkerExitStatus::Cancelled).expect("exit");
     assert_eq!(controller.snapshot().unwrap().active_connections, 0);
+}
+
+#[test]
+fn p1_d_from_admitted_lease_rejects_released_and_stale_leases_call_and_principal() {
+    let controller = AdmissionController::with_limits(4, 2).expect("limits");
+
+    // 1. Call lease: acquire -> explicitly release -> from_admitted_lease MUST fail!
+    let call_lease = controller
+        .acquire(call_ctx("conn-p1d-call", "tenant-d", "call-d"))
+        .expect("acquire call");
+    assert_eq!(call_lease.release(), Ok(true));
+    assert_eq!(controller.snapshot().unwrap().active_connections, 0);
+
+    assert!(matches!(
+        ConnectionSupervisor::from_admitted_lease(call_lease, LifecyclePolicy::default()),
+        Err(CoreError::InvalidLease { .. })
+    ));
+
+    // Re-admit same connection_id (gen 2) and confirm released gen 1 cannot interfere.
+    let gen1 = controller
+        .acquire(call_ctx("conn-p1d-reuse", "tenant-d", "call-1"))
+        .expect("gen1");
+    assert_eq!(gen1.release(), Ok(true));
+    let gen2 = controller
+        .acquire(call_ctx("conn-p1d-reuse", "tenant-d", "call-2"))
+        .expect("gen2");
+    assert!(matches!(
+        ConnectionSupervisor::from_admitted_lease(gen1, LifecyclePolicy::default()),
+        Err(CoreError::InvalidLease { .. })
+    ));
+    let sup_gen2 = ConnectionSupervisor::from_admitted_lease(gen2, LifecyclePolicy::default())
+        .expect("active gen2 accepted");
+    assert_eq!(controller.snapshot().unwrap().active_connections, 1);
+    let outcome = sup_gen2.close(TerminalReason::Normal).expect("close gen2");
+    assert_eq!(outcome.state(), ConnectionState::Closed);
+    assert_eq!(controller.snapshot().unwrap().active_connections, 0);
+
+    // 2. Principal lease: acquire -> explicitly release -> from_admitted_lease MUST fail!
+    let p_lease = controller
+        .acquire_principal(principal_ctx("conn-p1d-principal", "tenant-d", "user-d"))
+        .expect("acquire principal");
+    assert_eq!(p_lease.release(), Ok(true));
+    assert!(matches!(
+        PrincipalConnectionSupervisor::from_admitted_lease(p_lease, LifecyclePolicy::default()),
+        Err(CoreError::InvalidLease { .. })
+    ));
+    assert_eq!(controller.snapshot().unwrap().active_connections, 0);
+}
+
+#[test]
+fn p2_stale_generation_and_cross_controller_isolation_decisions_are_rejected() {
+    struct CachedDecisionAuthorizer {
+        cached: ExternalIsolationDecision,
+    }
+    impl ExternalIsolationAuthorizer for CachedDecisionAuthorizer {
+        fn authorize_isolation_handoff(
+            &self,
+            _request: &IsolationHandoffRequest<'_>,
+        ) -> Result<ExternalIsolationDecision, CoreError> {
+            Ok(self.cached.clone())
+        }
+    }
+
+    let ctrl_a = AdmissionController::with_limits(4, 2).expect("ctrl a");
+    let ctrl_b = AdmissionController::with_limits(4, 2).expect("ctrl b");
+    let conn_id = ConnectionId::new("conn-p2-reuse").expect("valid");
+    let boundary = ExternalIsolationBoundary::new("reaper-p2").expect("valid");
+
+    // Generation 1 on ctrl_a -> capture reservation_id and cached decision.
+    let lease_gen1 = ctrl_a
+        .acquire(call_ctx(conn_id.as_str(), "tenant-p2", "call-1"))
+        .expect("gen1");
+    let gen1_res_id = lease_gen1.reservation_id();
+    let cached_gen1_decision =
+        ExternalIsolationDecision::approve(boundary.clone(), conn_id.clone(), gen1_res_id);
+    assert_eq!(lease_gen1.release(), Ok(true));
+
+    // Generation 2 on ctrl_a with same connection_id, unresolved cleanup!
+    let sup_gen2 = ConnectionSupervisor::new(
+        call_ctx(conn_id.as_str(), "tenant-p2", "call-2"),
+        LifecyclePolicy::default(),
+    );
+    assert_eq!(sup_gen2.admit(&ctrl_a), Ok(true));
+    sup_gen2
+        .register_cleanup(|| CleanupOutcome::FailedResourceUnresolved)
+        .unwrap();
+    let _ = sup_gen2.close(TerminalReason::Normal).expect("close");
+    assert_eq!(ctrl_a.snapshot().unwrap().active_connections, 1);
+
+    // Replaying cached gen1 decision MUST be rejected on gen2!
+    let stale_auth = CachedDecisionAuthorizer {
+        cached: cached_gen1_decision.clone(),
+    };
+    assert!(matches!(
+        sup_gen2.request_external_isolation_handoff(&stale_auth, &boundary),
+        Err(CoreError::IdentityAuthorization { .. })
+    ));
+    assert_eq!(ctrl_a.snapshot().unwrap().active_connections, 1);
+
+    // Same connection_id on ctrl_b (different controller_id, even with token=1!):
+    // replaying ctrl_a's cached decision MUST be rejected cross-controller!
+    let sup_b = ConnectionSupervisor::new(
+        call_ctx(conn_id.as_str(), "tenant-p2", "call-b"),
+        LifecyclePolicy::default(),
+    );
+    assert_eq!(sup_b.admit(&ctrl_b), Ok(true));
+    sup_b
+        .register_cleanup(|| CleanupOutcome::FailedResourceUnresolved)
+        .unwrap();
+    let _ = sup_b.close(TerminalReason::Normal).expect("close b");
+    assert!(matches!(
+        sup_b.request_external_isolation_handoff(&stale_auth, &boundary),
+        Err(CoreError::IdentityAuthorization { .. })
+    ));
+    assert_eq!(ctrl_b.snapshot().unwrap().active_connections, 1);
+
+    // Legitimate approving authorizer (matching live reservation_id) releases both cleanly.
+    let valid_auth = ApprovingIsolationAuthorizer {
+        expected_boundary: "reaper-p2".to_owned(),
+    };
+    assert_eq!(
+        sup_gen2.request_external_isolation_handoff(&valid_auth, &boundary),
+        Ok(true)
+    );
+    assert_eq!(
+        sup_b.request_external_isolation_handoff(&valid_auth, &boundary),
+        Ok(true)
+    );
+    assert_eq!(ctrl_a.snapshot().unwrap().active_connections, 0);
+    assert_eq!(ctrl_b.snapshot().unwrap().active_connections, 0);
 }
