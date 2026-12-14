@@ -741,54 +741,222 @@ fn readiness_transitions_drain_policy_validation_and_secret_safe_diagnostics() {
 }
 
 #[test]
-fn p1_1_panicking_telemetry_sink_during_drain_fails_closed_and_wakes_waiters() {
-    struct PanickingDrainSink {
-        entered: Arc<Barrier>,
+fn p1_a_panicking_telemetry_sink_on_draining_and_stopped_is_isolated_and_coherent() {
+    struct PanickingSink {
+        panic_on_draining: bool,
+        panic_on_stopped: bool,
+        entered_draining: Option<Arc<Barrier>>,
     }
-    impl TelemetrySink for PanickingDrainSink {
+    impl TelemetrySink for PanickingSink {
         fn record(&self, event: TelemetryEvent) {
-            if matches!(
-                event,
+            match event {
                 TelemetryEvent::DrainStateChanged {
-                    state: InstanceDrainState::Draining
+                    state: InstanceDrainState::Draining,
+                } => {
+                    if let Some(b) = &self.entered_draining {
+                        b.wait();
+                    }
+                    assert!(
+                        !self.panic_on_draining,
+                        "simulated panic in TelemetrySink on Draining"
+                    );
                 }
-            ) {
-                self.entered.wait();
-                panic!("simulated panic in TelemetrySink during drain");
+                TelemetryEvent::DrainStateChanged {
+                    state: InstanceDrainState::Stopped,
+                } => {
+                    assert!(
+                        !self.panic_on_stopped,
+                        "simulated panic in TelemetrySink on Stopped"
+                    );
+                }
+                TelemetryEvent::ConnectionTerminated { .. } if self.panic_on_draining => {
+                    panic!("simulated panic in TelemetrySink on ConnectionTerminated");
+                }
+                _ => {}
             }
         }
     }
 
+    // Part 1: Sink panics on Draining, ConnectionTerminated, AND Stopped.
     let entered = Arc::new(Barrier::new(2));
-    let sink = Arc::new(PanickingDrainSink {
-        entered: Arc::clone(&entered),
+    let sink_both = Arc::new(PanickingSink {
+        panic_on_draining: true,
+        panic_on_stopped: true,
+        entered_draining: Some(Arc::clone(&entered)),
     });
-    let coord = Arc::new(
+    let coord1 = Arc::new(
         InstanceDrainCoordinator::from_config(
             &CoreConfig::default(),
             DrainPolicy::from_seconds(0.0, 2.0).expect("policy"),
             LifecyclePolicy::default(),
         )
-        .with_telemetry_sink(sink),
+        .with_telemetry_sink(sink_both),
+    );
+    let _sup1 = coord1
+        .admit_connection(call_ctx("conn-p1a-both", "tenant-p1a", "call-1"), None)
+        .expect("admit 1");
+
+    let c1_drain = Arc::clone(&coord1);
+    let drain_t1 = thread::spawn(move || c1_drain.drain(None));
+
+    // Synchronize inside Draining telemetry callback, then launch concurrent waiters.
+    entered.wait();
+    let c1_wait = Arc::clone(&coord1);
+    let wait_t1 = thread::spawn(move || c1_wait.wait_stopped());
+    let c1_conc = Arc::clone(&coord1);
+    let conc_t1 = thread::spawn(move || c1_conc.drain(None));
+
+    // Best-effort telemetry isolation: initiator does NOT unwind, and ALL callers observe the
+    // exact same coherent Ok(DrainReport).
+    let report1 = drain_t1
+        .join()
+        .expect("initiator must not unwind on sink panic")
+        .expect("drain ok");
+    assert_eq!(report1.initial_connections, 1);
+    assert_eq!(report1.force_closed, 1);
+    assert_eq!(report1.unresolved_connections, 0);
+    assert_eq!(wait_t1.join().expect("wait joined"), Ok(report1));
+    assert_eq!(conc_t1.join().expect("conc joined"), Ok(report1));
+    assert_eq!(coord1.state(), Ok(InstanceDrainState::Stopped));
+    assert_eq!(coord1.report(), Ok(Some(report1)));
+    assert_eq!(coord1.drain(None), Ok(report1));
+
+    // Part 2: Exact post-STOPPED panic path (sink panics ONLY on final Stopped event).
+    let sink_stopped_only = Arc::new(PanickingSink {
+        panic_on_draining: false,
+        panic_on_stopped: true,
+        entered_draining: None,
+    });
+    let coord2 = Arc::new(
+        InstanceDrainCoordinator::from_config(
+            &CoreConfig::default(),
+            DrainPolicy::from_seconds(0.0, 2.0).expect("policy"),
+            LifecyclePolicy::default(),
+        )
+        .with_telemetry_sink(sink_stopped_only),
+    );
+    let _sup2 = coord2
+        .admit_principal_connection(principal_ctx("conn-p1a-stop", "tenant-p1a", "user-2"), None)
+        .expect("admit 2");
+
+    let report2 = coord2
+        .drain(None)
+        .expect("post-STOPPED sink panic must be isolated");
+    assert_eq!(report2.initial_connections, 1);
+    assert_eq!(report2.force_closed, 1);
+    assert_eq!(coord2.state(), Ok(InstanceDrainState::Stopped));
+    assert_eq!(coord2.report(), Ok(Some(report2)));
+    assert_eq!(coord2.wait_stopped(), Ok(report2));
+    assert_eq!(coord2.drain(None), Ok(report2));
+}
+
+#[test]
+fn p2_live_unresolved_connections_tracks_grace_period_blocked_cleanup_and_recovery() {
+    let coord = Arc::new(InstanceDrainCoordinator::from_config(
+        &CoreConfig::default(),
+        DrainPolicy::from_seconds(0.08, 2.0).expect("policy"),
+        LifecyclePolicy::default(),
+    ));
+
+    // A: call connection with barrier-blocked cleanup.
+    let sup_a = coord
+        .admit_connection(call_ctx("conn-p2-a", "tenant-p2", "call-a"), None)
+        .expect("admit A");
+    let cb_entered = Arc::new(Barrier::new(2));
+    let cb_release = Arc::new(Barrier::new(2));
+    let ce = Arc::clone(&cb_entered);
+    let cr = Arc::clone(&cb_release);
+    sup_a
+        .register_cleanup(move || {
+            ce.wait();
+            cr.wait();
+            CleanupOutcome::ConfirmedClean
+        })
+        .unwrap();
+
+    // B: principal connection with an active worker.
+    let sup_b = coord
+        .admit_principal_connection(principal_ctx("conn-p2-b", "tenant-p2", "user-b"), None)
+        .expect("admit B");
+    let mut b_guards = coord
+        .start_workers_for_principal(&sup_b, 1)
+        .expect("start B worker");
+    let b_worker = b_guards.pop().unwrap();
+
+    // C: call connection whose cleanup returns FailedResourceUnresolved.
+    let sup_c = coord
+        .admit_connection(call_ctx("conn-p2-c", "tenant-p2", "call-c"), None)
+        .expect("admit C");
+    sup_c
+        .register_cleanup(|| CleanupOutcome::FailedResourceUnresolved)
+        .unwrap();
+
+    // 1. While ACCEPTING, healthy non-terminal connections are normal traffic (unresolved == 0).
+    assert_eq!(coord.current_unresolved_connections(), Ok(0));
+    assert_eq!(
+        coord.telemetry_snapshot().unwrap().unresolved_connections,
+        0
     );
 
+    // 2. Start drain -> enters DRAINING grace_period. All 3 non-terminal connections must now
+    //    report as live unresolved!
     let c_drain = Arc::clone(&coord);
-    let drain_thread = thread::spawn(move || c_drain.drain(None));
+    let drain_thread = thread::spawn(move || c_drain.drain(None).expect("drain ok"));
 
-    // Synchronize so drain_thread is in Draining inside TelemetrySink, then start a waiter.
-    entered.wait();
-    assert!(drain_thread.join().is_err());
+    let deadline = std::time::Instant::now() + WATCHDOG;
+    while coord.state() != Ok(InstanceDrainState::Draining) {
+        assert!(std::time::Instant::now() < deadline, "watchdog Draining");
+        thread::yield_now();
+    }
+    assert_eq!(coord.current_unresolved_connections(), Ok(3));
+    assert_eq!(
+        coord.telemetry_snapshot().unwrap().unresolved_connections,
+        3
+    );
 
-    // Coordinator MUST NOT be wedged in Draining: it transitioned to Stopped with DrainFailed!
-    assert_eq!(coord.state(), Ok(InstanceDrainState::Stopped));
-    assert!(matches!(
-        coord.wait_stopped(),
-        Err(CoreError::DrainFailed { .. })
-    ));
-    assert!(matches!(
-        coord.drain(None),
-        Err(CoreError::DrainFailed { .. })
-    ));
+    // 3. Phase 2 starts: wait until A enters its blocked cleanup callback.
+    cb_entered.wait();
+    // Finish B's worker once cancelled so B closes cleanly while A remains blocked.
+    assert!(b_worker
+        .cancellation_token()
+        .wait_cancelled_timeout(WATCHDOG));
+    b_worker
+        .finish(WorkerExitStatus::Cancelled)
+        .expect("B exit");
+    assert!(sup_b.wait_closed_timeout(WATCHDOG).unwrap().is_some());
+    assert!(sup_c.wait_closed_timeout(WATCHDOG).unwrap().is_some());
+
+    // While A is STILL blocked in cleanup (non-terminal) and C is FailedResourceUnresolved,
+    // live unresolved count MUST be 2 (A + C), never 1!
+    assert_eq!(coord.current_unresolved_connections(), Ok(2));
+    assert_eq!(
+        coord.telemetry_snapshot().unwrap().unresolved_connections,
+        2
+    );
+
+    // 4. Release A -> drain completes to STOPPED.
+    cb_release.wait();
+    let report = drain_thread.join().expect("drain joined");
+    assert_eq!(report.initial_connections, 3);
+    assert_eq!(report.force_closed, 2);
+    assert_eq!(report.unresolved_connections, 1);
+    assert_eq!(report.active_leases_remaining, 1);
+    assert_eq!(coord.current_unresolved_connections(), Ok(1));
+
+    // 5. Authorized external isolation handoff resolves C -> live unresolved drops to 0 while
+    //    historical DrainReport remains immutable!
+    let boundary = ExternalIsolationBoundary::new("reaper-p2").expect("valid");
+    assert_eq!(
+        sup_c.request_external_isolation_handoff(&ApprovingAuthorizer("reaper-p2"), &boundary),
+        Ok(true)
+    );
+    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
+    assert_eq!(coord.current_unresolved_connections(), Ok(0));
+    assert_eq!(
+        coord.telemetry_snapshot().unwrap().unresolved_connections,
+        0
+    );
+    assert_eq!(coord.report(), Ok(Some(report)));
 }
 
 #[test]

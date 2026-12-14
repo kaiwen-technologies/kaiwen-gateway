@@ -28,6 +28,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
@@ -341,16 +342,28 @@ impl ManagedSupervisor {
         }
     }
 
-    fn is_live_unresolved(&self) -> bool {
+    fn is_live_unresolved(&self, drain_state: InstanceDrainState) -> bool {
         match (self.outcome(), self.accounting()) {
             (Ok(Some(outcome)), Ok(acc)) => {
-                outcome.state() != ConnectionState::Closed
-                    || outcome.termination_confirmation() != TerminationConfirmation::ConfirmedClean
-                    || acc.lease_active
+                acc.lease_active
                     || acc.outstanding_workers > 0
-                    || acc.unresolved_cleanups > 0
+                    || acc.outstanding_cleanups > 0
+                    || (!acc.external_isolation_confirmed
+                        && (outcome.state() != ConnectionState::Closed
+                            || outcome.termination_confirmation()
+                                != TerminationConfirmation::ConfirmedClean
+                            || acc.unresolved_cleanups > 0))
             }
-            (Ok(None), Ok(_)) => false,
+            (Ok(None), Ok(acc)) => {
+                if drain_state == InstanceDrainState::Accepting {
+                    acc.unresolved_cleanups > 0
+                } else {
+                    acc.lease_active
+                        || acc.outstanding_workers > 0
+                        || acc.outstanding_cleanups > 0
+                        || acc.unresolved_cleanups > 0
+                }
+            }
             (Err(_), _) | (_, Err(_)) => true,
         }
     }
@@ -592,27 +605,51 @@ impl InstanceDrainCoordinator {
         Ok(guard.report)
     }
 
-    /// Live count of managed supervisors currently unresolved (failed, unverified, or still
-    /// holding an active lease / outstanding worker). Updates dynamically after late worker exits
-    /// without mutating historical [`DrainReport`].
+    /// Invoke the configured [`TelemetrySink`] strictly outside all internal locks (`L1`/`L2`/`L3`).
+    ///
+    /// Best-effort telemetry policy (`P1-A`): any panic raised by a user-supplied sink is isolated
+    /// via `catch_unwind` so telemetry failures can never abort admission, pruning, quarantine
+    /// recovery, or drain completion, nor cause divergent drain outcomes across concurrent or
+    /// subsequent callers.
+    fn emit_telemetry(&self, event: TelemetryEvent) {
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            self.telemetry_sink.record(event);
+        }));
+    }
+
+    /// Live count of managed supervisors currently unresolved.
+    ///
+    /// State-aware semantics (`P2`):
+    /// - While `ACCEPTING`, healthy non-terminal connections are normal active traffic and are not
+    ///   counted as unresolved; only connections with failed/unverified terminal outcomes, active
+    ///   unresolved cleanup obligations, or poisoned supervisor state are counted.
+    /// - While `DRAINING` or `STOPPED`, any non-terminal supervisor still holding an active lease,
+    ///   outstanding worker, or pending/blocked cleanup is counted alongside failed, unverified,
+    ///   or poisoned supervisors.
+    /// - Updates dynamically as non-terminal connections complete or unresolved obligations are
+    ///   discharged via authorized external isolation handoffs (while conservatively retaining
+    ///   connections whose immutable terminal outcome is `FAILED` without confirmed isolation;
+    ///   late worker exits update live admission capacity separately) without mutating any
+    ///   historical [`DrainReport`].
     ///
     /// # Errors
     /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
     pub fn current_unresolved_connections(&self) -> Result<usize, CoreError> {
-        // Snapshot supervisor arcs under L1, then inspect L3 strictly outside L1.
-        let supervisors: Vec<ManagedSupervisor> = {
+        // Snapshot drain state and supervisor arcs under L1, then inspect L3 strictly outside L1.
+        let (drain_state, supervisors): (InstanceDrainState, Vec<ManagedSupervisor>) = {
             let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
                 reason: "coordinator state lock is poisoned",
             })?;
-            guard
+            let sups = guard
                 .supervisors
                 .values()
                 .map(|entry| entry.supervisor.clone())
-                .collect()
+                .collect();
+            (guard.drain_state, sups)
         };
         Ok(supervisors
             .iter()
-            .filter(|s| s.is_live_unresolved())
+            .filter(|s| s.is_live_unresolved(drain_state))
             .count())
     }
 
@@ -690,11 +727,11 @@ impl InstanceDrainCoordinator {
             }
         };
 
-        // Emit telemetry strictly outside L1 and L2.
+        // Emit telemetry strictly outside L1 and L2 (best-effort, panic-isolated).
         if let Some(ev) = pruned_event {
-            self.telemetry_sink.record(ev);
+            self.emit_telemetry(ev);
         }
-        self.telemetry_sink.record(event);
+        self.emit_telemetry(event);
         result
     }
 
@@ -771,9 +808,9 @@ impl InstanceDrainCoordinator {
         };
 
         if let Some(ev) = pruned_event {
-            self.telemetry_sink.record(ev);
+            self.emit_telemetry(ev);
         }
-        self.telemetry_sink.record(event);
+        self.emit_telemetry(event);
         result
     }
 
@@ -886,7 +923,7 @@ impl InstanceDrainCoordinator {
         };
 
         for ev in events {
-            self.telemetry_sink.record(ev);
+            self.emit_telemetry(ev);
         }
         Ok(pruned)
     }
@@ -972,18 +1009,42 @@ impl InstanceDrainCoordinator {
             DrainAction::ReturnCompleted(res) => res,
             DrainAction::WaitForInFlight => self.wait_stopped(),
             DrainAction::Execute(active_policy, initial_supervisors) => {
-                // P1-1: RAII unwind guard ensures any panic in TelemetrySink or execute_drain
-                // transitions Draining -> Stopped, records DrainFailed, and wakes waiters.
+                // RAII unwind guard ensures any unexpected non-telemetry panic inside
+                // execute_drain transitions Draining -> Stopped, records DrainFailed, and wakes
+                // all single-flight waiters.
                 let mut exec_guard = DrainExecutionGuard::new(self);
-                self.telemetry_sink
-                    .record(TelemetryEvent::DrainStateChanged {
-                        state: InstanceDrainState::Draining,
-                    });
-                let result = self.execute_drain(active_policy, &initial_supervisors);
-                if result.is_ok() {
-                    exec_guard.disarm();
+                self.emit_telemetry(TelemetryEvent::DrainStateChanged {
+                    state: InstanceDrainState::Draining,
+                });
+                match self.execute_drain(active_policy, &initial_supervisors) {
+                    Ok(report) => {
+                        exec_guard.disarm();
+                        Ok(report)
+                    }
+                    Err(err) => {
+                        // P1-B: Propagate the exact drain failure (e.g. AdmissionStatePoisoned)
+                        // coherently to the initiator and all concurrent/subsequent waiters.
+                        let transitioned_to_stopped = if let Ok(mut guard) = self.state.lock() {
+                            if guard.drain_state == InstanceDrainState::Stopped {
+                                false
+                            } else {
+                                guard.drain_error = Some(err.clone());
+                                guard.drain_state = InstanceDrainState::Stopped;
+                                self.stopped_cvar.notify_all();
+                                true
+                            }
+                        } else {
+                            false
+                        };
+                        exec_guard.disarm();
+                        if transitioned_to_stopped {
+                            self.emit_telemetry(TelemetryEvent::DrainStateChanged {
+                                state: InstanceDrainState::Stopped,
+                            });
+                        }
+                        Err(err)
+                    }
                 }
-                result
             }
         }
     }
@@ -1100,11 +1161,10 @@ impl InstanceDrainCoordinator {
             }
         }
 
-        let active_leases_remaining = self
-            .controller
-            .snapshot()
-            .map_or(unresolved_connections, |s| s.active_connections);
-        let quarantined_leases_remaining = self.controller.quarantined_connections().unwrap_or(0);
+        // P1-B: Fail closed if the owned AdmissionController lock (L2) is poisoned; never
+        // fabricate active or quarantined lease totals from fallback defaults.
+        let active_leases_remaining = self.controller.snapshot()?.active_connections;
+        let quarantined_leases_remaining = self.controller.quarantined_connections()?;
         let duration_seconds = start.elapsed().as_secs_f64();
 
         let report = DrainReport {
@@ -1151,12 +1211,11 @@ impl InstanceDrainCoordinator {
         }
 
         for ev in terminal_events {
-            self.telemetry_sink.record(ev);
+            self.emit_telemetry(ev);
         }
-        self.telemetry_sink
-            .record(TelemetryEvent::DrainStateChanged {
-                state: InstanceDrainState::Stopped,
-            });
+        self.emit_telemetry(TelemetryEvent::DrainStateChanged {
+            state: InstanceDrainState::Stopped,
+        });
 
         Ok(report)
     }
@@ -1248,8 +1307,7 @@ impl InstanceDrainCoordinator {
             if let Ok(mut guard) = self.state.lock() {
                 guard.counters.quarantined_recovered_total += 1;
             }
-            self.telemetry_sink
-                .record(TelemetryEvent::QuarantinedConnectionRecovered);
+            self.emit_telemetry(TelemetryEvent::QuarantinedConnectionRecovered);
         }
         Ok(released)
     }
@@ -1317,7 +1375,7 @@ impl InstanceDrainCoordinator {
         };
 
         for ev in pending_events {
-            self.telemetry_sink.record(ev);
+            self.emit_telemetry(ev);
         }
 
         // Read L2 and L3 strictly outside L1.
@@ -1325,7 +1383,7 @@ impl InstanceDrainCoordinator {
         let quarantined_connections = self.controller.quarantined_connections()?;
         let unresolved_connections = supervisors
             .iter()
-            .filter(|s| s.is_live_unresolved())
+            .filter(|s| s.is_live_unresolved(drain_state))
             .count();
 
         Ok(CoreTelemetrySnapshot {
@@ -1496,6 +1554,150 @@ mod tests {
         assert_eq!(
             coord.readiness(),
             ReadinessStatus::NotReady(ReadinessReason::AdmissionPoisoned)
+        );
+    }
+
+    struct P1bAuth;
+    impl crate::identity::ProviderAuthenticatorPort for P1bAuth {
+        fn authenticate_provider(
+            &self,
+            _connection_id: &ConnectionId,
+            _claims: &crate::identity::UntrustedConnectionClaims,
+        ) -> Result<crate::identity::ProviderPrincipal, CoreError> {
+            Ok(crate::identity::ProviderPrincipal::new(
+                crate::identity::ProviderId::new("prov-p1b")?,
+            ))
+        }
+    }
+    struct P1bCallAuth;
+    impl crate::identity::CallAuthorizationPort for P1bCallAuth {
+        fn authorize_call(
+            &self,
+            principal: &crate::identity::ProviderPrincipal,
+            _connection_id: &ConnectionId,
+            _claims: &crate::identity::UntrustedConnectionClaims,
+        ) -> Result<crate::identity::TenantCallBinding, CoreError> {
+            Ok(crate::identity::TenantCallBinding::new(
+                principal.provider_id().clone(),
+                TenantId::new("tenant-p1b")?,
+                crate::identity::CallId::new("call-p1b")?,
+                crate::identity::ScopeSet::from_strs(["voice:connect"], "allowed_scopes")?,
+                None,
+            ))
+        }
+    }
+    struct P1bPrinAuth;
+    impl crate::identity::PrincipalAuthorizationPort for P1bPrinAuth {
+        fn authorize_principal(
+            &self,
+            principal: &crate::identity::ProviderPrincipal,
+            _connection_id: &ConnectionId,
+            _claims: &crate::identity::UntrustedConnectionClaims,
+        ) -> Result<crate::identity::TenantPrincipalBinding, CoreError> {
+            Ok(crate::identity::TenantPrincipalBinding::new(
+                principal.provider_id().clone(),
+                TenantId::new("tenant-p1b")?,
+                crate::identity::PrincipalId::new("user-p1b")?,
+                crate::identity::ScopeSet::from_strs(["events:subscribe"], "allowed_scopes")?,
+            ))
+        }
+    }
+
+    #[test]
+    fn p1_b_poisoned_admission_controller_during_drain_fails_closed_and_wakes_waiters() {
+        use std::sync::Barrier;
+
+        use crate::identity::{
+            resolve_verified_connection_context, resolve_verified_principal_context,
+            UntrustedConnectionClaims,
+        };
+        use crate::supervisor::CleanupOutcome;
+
+        let coord = Arc::new(InstanceDrainCoordinator::from_config(
+            &CoreConfig::default(),
+            DrainPolicy::from_seconds(0.0, 2.0).expect("policy"),
+            LifecyclePolicy::default(),
+        ));
+
+        let claims = UntrustedConnectionClaims::default();
+        let c_ctx = resolve_verified_connection_context(
+            &P1bAuth,
+            &P1bCallAuth,
+            ConnectionId::new("conn-p1b-call").unwrap(),
+            Some(&claims),
+        )
+        .unwrap();
+        let p_ctx = resolve_verified_principal_context(
+            &P1bAuth,
+            &P1bPrinAuth,
+            ConnectionId::new("conn-p1b-prin").unwrap(),
+            Some(&claims),
+        )
+        .unwrap();
+
+        let sup_call = coord.admit_connection(c_ctx, None).expect("admit call");
+        let _sup_prin = coord
+            .admit_principal_connection(p_ctx, None)
+            .expect("admit principal");
+
+        let cb_entered = Arc::new(Barrier::new(2));
+        let cb_release = Arc::new(Barrier::new(2));
+        let ce = Arc::clone(&cb_entered);
+        let cr = Arc::clone(&cb_release);
+        sup_call
+            .register_cleanup(move || {
+                ce.wait();
+                cr.wait();
+                CleanupOutcome::ConfirmedClean
+            })
+            .unwrap();
+
+        let c_drain = Arc::clone(&coord);
+        let drain_thread = std::thread::spawn(move || c_drain.drain(None));
+
+        // Pause inside cleanup callback (strictly outside L1/L2/L3).
+        cb_entered.wait();
+
+        // Spawn concurrent waiters while drain is in flight.
+        let c_wait1 = Arc::clone(&coord);
+        let wait_thread = std::thread::spawn(move || c_wait1.wait_stopped());
+        let c_wait2 = Arc::clone(&coord);
+        let concurrent_drain_thread = std::thread::spawn(move || c_wait2.drain(None));
+
+        // Poison the owned AdmissionController (L2) mid-drain.
+        coord.controller.poison_lock_for_test();
+
+        // Release the cleanup callback so execute_drain reaches Phase 3 accounting.
+        cb_release.wait();
+
+        // Initiator and ALL concurrent waiters must observe AdmissionStatePoisoned (no fabricated report!).
+        assert_eq!(
+            drain_thread.join().expect("drain joined"),
+            Err(CoreError::AdmissionStatePoisoned)
+        );
+        assert_eq!(
+            wait_thread.join().expect("wait joined"),
+            Err(CoreError::AdmissionStatePoisoned)
+        );
+        assert_eq!(
+            concurrent_drain_thread
+                .join()
+                .expect("concurrent drain joined"),
+            Err(CoreError::AdmissionStatePoisoned)
+        );
+
+        // Coordinator reached Stopped with drain_error and NO fabricated DrainReport.
+        assert_eq!(coord.state(), Ok(InstanceDrainState::Stopped));
+        assert_eq!(coord.report(), Ok(None));
+        assert_eq!(coord.drain(None), Err(CoreError::AdmissionStatePoisoned));
+        assert_eq!(coord.wait_stopped(), Err(CoreError::AdmissionStatePoisoned));
+        assert_eq!(
+            coord.wait_stopped_timeout(Duration::from_secs(1)),
+            Err(CoreError::AdmissionStatePoisoned)
+        );
+        assert_eq!(
+            coord.telemetry_snapshot(),
+            Err(CoreError::AdmissionStatePoisoned)
         );
     }
 }

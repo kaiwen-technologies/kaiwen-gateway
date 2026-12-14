@@ -52,7 +52,8 @@ pub enum TelemetryEvent {
 ///
 /// Implementations MUST NOT block indefinitely or acquire coordinator/admission locks
 /// re-entrantly; [`crate::draining::InstanceDrainCoordinator`] invokes sinks strictly outside
-/// all internal locks.
+/// all internal locks using best-effort panic isolation (`catch_unwind`) so sink failures never
+/// abort drain completion or cause divergent drain outcomes across callers.
 pub trait TelemetrySink: Send + Sync {
     /// Record one bounded-cardinality [`TelemetryEvent`].
     fn record(&self, event: TelemetryEvent);
@@ -95,7 +96,10 @@ pub struct CoreTelemetrySnapshot {
     pub quarantined_connections: usize,
     /// Connections currently tracked in coordinator inventory.
     pub managed_supervisors: usize,
-    /// Managed connections currently unresolved (failed, unverified, or still holding lease).
+    /// Managed connections currently unresolved (state-aware: during `ACCEPTING`, excludes
+    /// healthy non-terminal traffic; during `DRAINING`/`STOPPED`, includes non-terminal
+    /// connections with live leases, workers, or pending/blocked cleanups alongside failed,
+    /// unverified, or poisoned supervisors).
     pub unresolved_connections: usize,
     /// Monotonic count of managed connections that terminated in `CLOSED` (at most once each).
     pub closed_total: u64,
