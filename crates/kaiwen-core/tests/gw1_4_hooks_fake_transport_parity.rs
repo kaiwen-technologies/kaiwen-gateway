@@ -14,7 +14,7 @@ use std::thread;
 use std::time::Duration;
 
 use common::fake_transport::{
-    FakeTransportHarness, SimulatedConnectRequest, WorkerCommand, WATCHDOG,
+    FakeTransportHarness, RollbackStatus, SimulatedConnectRequest, WorkerCommand, WATCHDOG,
 };
 use kaiwen_core::admission::AdmissionController;
 use kaiwen_core::config::CoreConfig;
@@ -32,7 +32,10 @@ use kaiwen_core::identity::{
 use kaiwen_core::lifecycle::{
     ConnectionState, LifecyclePolicy, TerminalReason, TerminationConfirmation,
 };
-use kaiwen_core::supervisor::CleanupOutcome;
+use kaiwen_core::supervisor::{
+    CleanupOutcome, ExternalIsolationAuthorizer, ExternalIsolationBoundary,
+    ExternalIsolationDecision, IsolationHandoffRequest,
+};
 use kaiwen_core::telemetry::{ReadinessReason, ReadinessStatus};
 use serde_json::Value;
 
@@ -562,28 +565,26 @@ fn t08_t10_post_admission_hook_veto_and_panic_rollback_and_disconnect_panic_isol
 }
 
 #[test]
-fn t11_duplicate_and_global_and_tenant_capacity_rejection_via_fake_transport() {
-    let hooks = Arc::new(HookRegistry::new());
-    let harness = build_harness(
-        2,
+fn t11a_duplicate_and_tenant_capacity_rejection_via_fake_transport() {
+    let har_ten = build_harness(
+        4,
         1,
         DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
         LifecyclePolicy::default(),
-        hooks,
+        Arc::new(HookRegistry::new()),
         false,
     );
-
-    let _s1 = harness
+    let _s1 = har_ten
         .connect(SimulatedConnectRequest::call("conn-cap-1", None))
         .expect("s1");
     assert_eq!(
-        harness
+        har_ten
             .connect(SimulatedConnectRequest::call("conn-cap-1", None))
             .err(),
         Some(CoreError::DuplicateConnectionAdmission)
     );
     assert_eq!(
-        harness
+        har_ten
             .connect(SimulatedConnectRequest::principal("conn-cap-2", None))
             .err(),
         Some(CoreError::TenantCapacityExceeded {
@@ -591,17 +592,263 @@ fn t11_duplicate_and_global_and_tenant_capacity_rejection_via_fake_transport() {
             current: 1,
         })
     );
+    let snap_ten = har_ten.coordinator().telemetry_snapshot().unwrap();
+    assert_eq!(snap_ten.active_connections, 1);
+    assert_eq!(snap_ten.admissions_rejected_duplicate, 1);
+    assert_eq!(snap_ten.admissions_rejected_tenant_limit, 1);
+    assert_eq!(snap_ten.admissions_rejected_global_limit, 0);
+    let _ = har_ten.drain().expect("drain ten");
+    har_ten.join_all_workers();
     assert_eq!(
-        harness
+        har_ten
             .coordinator()
             .admission_snapshot()
             .unwrap()
             .active_connections,
-        1
+        0
     );
+}
 
-    let _ = harness.drain().expect("drain");
-    harness.join_all_workers();
+struct MultiTenantCallAuth;
+impl CallAuthorizationPort for MultiTenantCallAuth {
+    fn authorize_call(
+        &self,
+        principal: &ProviderPrincipal,
+        _connection_id: &ConnectionId,
+        claims: &UntrustedConnectionClaims,
+    ) -> Result<TenantCallBinding, CoreError> {
+        let tenant = claims.claimed_tenant_id().unwrap_or("tenant-default");
+        Ok(TenantCallBinding::new(
+            principal.provider_id().clone(),
+            TenantId::new(tenant)?,
+            CallId::new("call-global")?,
+            ScopeSet::from_strs(["voice:connect"], "allowed_scopes")?,
+            None,
+        ))
+    }
+}
+
+struct MultiTenantPrinAuth;
+impl PrincipalAuthorizationPort for MultiTenantPrinAuth {
+    fn authorize_principal(
+        &self,
+        principal: &ProviderPrincipal,
+        _connection_id: &ConnectionId,
+        claims: &UntrustedConnectionClaims,
+    ) -> Result<TenantPrincipalBinding, CoreError> {
+        let tenant = claims.claimed_tenant_id().unwrap_or("tenant-default");
+        Ok(TenantPrincipalBinding::new(
+            principal.provider_id().clone(),
+            TenantId::new(tenant)?,
+            PrincipalId::new("user-global")?,
+            ScopeSet::from_strs(["events:subscribe"], "allowed_scopes")?,
+        ))
+    }
+}
+
+#[test]
+fn t11b_global_capacity_rejection_across_distinct_tenants_via_fake_transport() {
+    let ctrl_g = AdmissionController::with_limits(2, 2).unwrap();
+    let coord_g = Arc::new(
+        InstanceDrainCoordinator::with_controller(
+            ctrl_g,
+            DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+            LifecyclePolicy::default(),
+        )
+        .unwrap(),
+    );
+    let har_g = FakeTransportHarness::new(
+        coord_g,
+        Arc::new(HookRegistry::new()),
+        Arc::new(StaticAuth {
+            provider: "provider-gw14",
+            fail: false,
+        }),
+        Arc::new(MultiTenantCallAuth),
+        Arc::new(MultiTenantPrinAuth),
+    );
+    let claims_for = |t: &str| {
+        Some(
+            UntrustedConnectionClaims::new(None, Some(t), None, None, std::iter::empty::<&str>())
+                .unwrap(),
+        )
+    };
+    let _g1 = har_g
+        .connect(SimulatedConnectRequest::call(
+            "conn-g1",
+            claims_for("tenant-a"),
+        ))
+        .expect("g1");
+    let _g2 = har_g
+        .connect(SimulatedConnectRequest::principal(
+            "conn-g2",
+            claims_for("tenant-b"),
+        ))
+        .expect("g2");
+    assert_eq!(
+        har_g
+            .connect(SimulatedConnectRequest::call(
+                "conn-g3",
+                claims_for("tenant-c")
+            ))
+            .err(),
+        Some(CoreError::GlobalCapacityExceeded {
+            limit: 2,
+            current: 2,
+        })
+    );
+    assert_eq!(
+        har_g
+            .connect(SimulatedConnectRequest::principal(
+                "conn-g4",
+                claims_for("tenant-c"),
+            ))
+            .err(),
+        Some(CoreError::GlobalCapacityExceeded {
+            limit: 2,
+            current: 2,
+        })
+    );
+    let snap_g = har_g.coordinator().telemetry_snapshot().unwrap();
+    assert_eq!(snap_g.active_connections, 2);
+    assert_eq!(snap_g.admissions_rejected_global_limit, 2);
+    assert_eq!(snap_g.admissions_rejected_tenant_limit, 0);
+    let _ = har_g.drain().expect("drain global");
+    har_g.join_all_workers();
+    assert_eq!(
+        har_g
+            .coordinator()
+            .admission_snapshot()
+            .unwrap()
+            .active_connections,
+        0
+    );
+}
+
+struct VetoOnConnectedHook;
+impl ConnectionHook for VetoOnConnectedHook {
+    fn on_connected(&self, _view: &AuthorizedConnectionView<'_>) -> HookDecision {
+        HookDecision::Veto(HookVetoReason::MaintenanceMode)
+    }
+}
+
+struct DenyingIsoAuthorizer;
+impl ExternalIsolationAuthorizer for DenyingIsoAuthorizer {
+    fn authorize_isolation_handoff(
+        &self,
+        _request: &IsolationHandoffRequest<'_>,
+    ) -> Result<ExternalIsolationDecision, CoreError> {
+        Err(CoreError::IdentityAuthorization {
+            reason: "isolation denied",
+        })
+    }
+}
+
+struct ApprovingIsoAuthorizer(&'static str);
+impl ExternalIsolationAuthorizer for ApprovingIsoAuthorizer {
+    fn authorize_isolation_handoff(
+        &self,
+        request: &IsolationHandoffRequest<'_>,
+    ) -> Result<ExternalIsolationDecision, CoreError> {
+        assert_eq!(request.boundary().as_str(), self.0);
+        Ok(ExternalIsolationDecision::approve(
+            request.boundary().clone(),
+            request.connection_id().clone(),
+            request.reservation_id(),
+        ))
+    }
+}
+
+#[test]
+fn p1_unresolved_rollback_after_on_connected_veto_retains_lease_and_recovers_via_coordinator() {
+    for (conn_name, is_call) in [("conn-p1-call", true), ("conn-p1-prin", false)] {
+        let hooks = Arc::new(HookRegistry::new());
+        hooks
+            .register(
+                HookName::new("veto-oc").unwrap(),
+                Arc::new(VetoOnConnectedHook),
+            )
+            .unwrap();
+        let harness = build_harness(
+            4,
+            4,
+            DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+            LifecyclePolicy::default(),
+            hooks,
+            false,
+        );
+        let mut req = if is_call {
+            SimulatedConnectRequest::call(conn_name, None)
+        } else {
+            SimulatedConnectRequest::principal(conn_name, None)
+        };
+        req.pre_registered_cleanups
+            .push(Box::new(|| CleanupOutcome::FailedResourceUnresolved));
+
+        let failure = harness
+            .connect_detailed(req)
+            .err()
+            .expect("on_connected veto must fail connect");
+        assert_eq!(
+            failure.error,
+            CoreError::HookVetoed {
+                stage: "on_connected",
+                reason: "maintenance_mode",
+            }
+        );
+        let RollbackStatus::UnresolvedRetained {
+            outcome,
+            supervisor,
+        } = failure.rollback.expect("rollback status present")
+        else {
+            panic!("expected UnresolvedRetained rollback status");
+        };
+        assert_eq!(outcome.state(), ConnectionState::Failed);
+        assert_eq!(outcome.reason(), TerminalReason::CleanupFailed);
+        assert_eq!(
+            outcome.termination_confirmation(),
+            TerminationConfirmation::UnverifiedOrUnresolved
+        );
+        // Drop local supervisor handle to prove coordinator-only recovery works without orphans!
+        drop(supervisor);
+
+        let coord = harness.coordinator();
+        assert_eq!(coord.admission_snapshot().unwrap().active_connections, 1);
+        assert_eq!(coord.quarantined_connections(), Ok(0));
+        assert_eq!(coord.current_unresolved_connections(), Ok(1));
+
+        let conn_id = ConnectionId::new(conn_name).unwrap();
+        let boundary = ExternalIsolationBoundary::new("reaper-gw14").unwrap();
+        assert!(matches!(
+            coord.request_external_isolation_handoff(&conn_id, &DenyingIsoAuthorizer, &boundary),
+            Err(CoreError::IdentityAuthorization { .. })
+        ));
+        assert_eq!(coord.admission_snapshot().unwrap().active_connections, 1);
+
+        assert_eq!(
+            coord.request_external_isolation_handoff(
+                &conn_id,
+                &ApprovingIsoAuthorizer("reaper-gw14"),
+                &boundary,
+            ),
+            Ok(true)
+        );
+        assert_eq!(
+            coord.request_external_isolation_handoff(
+                &conn_id,
+                &ApprovingIsoAuthorizer("reaper-gw14"),
+                &boundary,
+            ),
+            Ok(false)
+        );
+        let snap = coord.telemetry_snapshot().unwrap();
+        assert_eq!(snap.active_connections, 0);
+        assert_eq!(snap.unresolved_connections, 0);
+        assert_eq!(snap.quarantined_recovered_total, 1);
+        assert_eq!(snap.failed_total, 1);
+        assert_eq!(snap.closed_total, 0);
+        assert_eq!(snap.terminal_outcomes.total(), 1);
+    }
 }
 
 #[test]
@@ -909,12 +1156,19 @@ fn gate_k_golden_fixture_inventory_classification_and_gw14_replay() {
     let raw = std::fs::read_to_string(&fixture_path).expect("read gw0_golden_v1.json");
     let v: Value = serde_json::from_str(&raw).expect("valid JSON");
 
-    // 1. Frozen schema & Core version parity.
+    // 1. Frozen schema & Core version parity (including supported_contract_versions).
     assert_eq!(v["fixture_schema_version"].as_str(), Some("gw0.golden.v1"));
     assert_eq!(
         v["versions"]["core_contract_version"].as_str(),
         Some(kaiwen_core::CORE_CONTRACT_VERSION)
     );
+    let supported: Vec<&str> = v["versions"]["supported_contract_versions"]
+        .as_array()
+        .expect("supported_contract_versions array")
+        .iter()
+        .map(|item| item.as_str().expect("string version"))
+        .collect();
+    assert_eq!(supported, kaiwen_core::SUPPORTED_CONTRACT_VERSIONS);
 
     // 2. Core defaults parity (5 fields).
     let defaults = CoreConfig::default();

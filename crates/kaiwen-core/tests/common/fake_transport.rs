@@ -25,10 +25,12 @@ use kaiwen_core::identity::{
     resolve_verified_connection_context, resolve_verified_principal_context, CallAuthorizationPort,
     ConnectionId, PrincipalAuthorizationPort, ProviderAuthenticatorPort, UntrustedConnectionClaims,
 };
-use kaiwen_core::lifecycle::{ConnectionOutcome, LifecyclePolicy, TerminalReason};
+use kaiwen_core::lifecycle::{
+    ConnectionOutcome, ConnectionState, LifecyclePolicy, TerminalReason, TerminationConfirmation,
+};
 use kaiwen_core::supervisor::{
-    CleanupOutcome, ConnectionSupervisor, PrincipalConnectionSupervisor, WorkerExitStatus,
-    WorkerGuard,
+    CleanupOutcome, ConnectionSupervisor, PrincipalConnectionSupervisor,
+    ResourceAccountingSnapshot, WorkerExitStatus, WorkerGuard,
 };
 
 pub const WATCHDOG: Duration = Duration::from_secs(5);
@@ -125,6 +127,37 @@ impl ManagedSessionSupervisor {
             Self::Principal(s) => s.register_cleanup(callback),
         }
     }
+
+    pub fn accounting(&self) -> Result<ResourceAccountingSnapshot, CoreError> {
+        match self {
+            Self::Call(s) => s.accounting(),
+            Self::Principal(s) => s.accounting(),
+        }
+    }
+}
+
+/// Explicit post-admission rollback classification (`GW1.4 R1`, P1).
+pub enum RollbackStatus {
+    /// Supervisor reached `Closed` + `ConfirmedClean` and released its admission lease cleanly.
+    ReleasedClean(ConnectionOutcome),
+    /// Rollback ran, but resources remain unresolved and the admission lease is conservatively
+    /// retained. Preserves direct supervisor access; callers may also recover via
+    /// `InstanceDrainCoordinator::request_external_isolation_handoff`.
+    UnresolvedRetained {
+        outcome: ConnectionOutcome,
+        supervisor: ManagedSessionSupervisor,
+    },
+    /// Rollback itself failed (e.g. poisoned supervisor lock); error is never silently discarded.
+    RollbackFailed {
+        error: CoreError,
+        supervisor: ManagedSessionSupervisor,
+    },
+}
+
+/// Detailed failure returned by [`FakeTransportHarness::connect_detailed`].
+pub struct ConnectFailure {
+    pub error: CoreError,
+    pub rollback: Option<RollbackStatus>,
 }
 
 /// Handle to one live simulated session whose worker thread directly owns its `WorkerGuard`.
@@ -234,122 +267,187 @@ impl FakeTransportHarness {
         &self,
         request: SimulatedConnectRequest,
     ) -> Result<Arc<FakeSessionHandle>, CoreError> {
-        // Step 1 & 2: Validate connection_id and run pre-auth veto checks with sanitized view.
-        let conn_id = ConnectionId::new(&request.connection_id)?;
+        self.connect_detailed(request).map_err(|f| f.error)
+    }
+
+    /// Execute the exact 10-step Gate I pipeline, returning explicit [`RollbackStatus`] on any
+    /// post-admission failure so rollback outcomes and errors are never silently discarded.
+    pub fn connect_detailed(
+        &self,
+        request: SimulatedConnectRequest,
+    ) -> Result<Arc<FakeSessionHandle>, ConnectFailure> {
+        let pre_err = |error: CoreError| ConnectFailure {
+            error,
+            rollback: None,
+        };
+        let conn_id = ConnectionId::new(&request.connection_id).map_err(pre_err)?;
         let pre_view =
             PreConnectView::from_untrusted(&conn_id, request.kind, request.claims.as_ref());
-        self.hooks.run_before_connect(&pre_view)?;
+        self.hooks.run_before_connect(&pre_view).map_err(pre_err)?;
 
         match request.kind {
-            ConnectionKind::Call => {
-                // Steps 3, 4, 5: Authoritative auth -> authz -> trusted verified context resolution.
-                let verified = resolve_verified_connection_context(
-                    self.authenticator.as_ref(),
-                    self.call_authorizer.as_ref(),
-                    conn_id,
-                    request.claims.as_ref(),
-                )?;
-                // Step 6: Post-authorization veto checks (read-only borrow, zero capacity allocated).
-                let auth_view = AuthorizedConnectionView::Call(&verified);
-                self.hooks.run_after_authorize(&auth_view)?;
-
-                // Step 7: Admit through coordinator (revalidates drain state & capacity under L1->L2).
-                let verified_for_hook = verified.clone();
-                let sup = self
-                    .coordinator
-                    .admit_connection(verified, request.supervisor_policy)?;
-                for cb in request.pre_registered_cleanups {
-                    if let Err(cb_err) = sup.register_cleanup(cb) {
-                        Self::rollback_admitted_session(
-                            &ManagedSessionSupervisor::Call(Arc::clone(&sup)),
-                            &self.hooks,
-                        );
-                        return Err(cb_err);
-                    }
-                }
-
-                // Step 8: Post-admission hook with mandatory rollback on veto/panic.
-                let connected_view = AuthorizedConnectionView::Call(&verified_for_hook);
-                if let Err(veto_err) = self.hooks.run_on_connected(&connected_view) {
-                    Self::rollback_admitted_session(
-                        &ManagedSessionSupervisor::Call(Arc::clone(&sup)),
-                        &self.hooks,
-                    );
-                    return Err(veto_err);
-                }
-
-                // Step 9: Start worker through coordinator-linearized Gate G entrypoint.
-                let mut guards = match self.coordinator.start_workers_for_call(&sup, 1) {
-                    Ok(g) => g,
-                    Err(start_err) => {
-                        Self::rollback_admitted_session(
-                            &ManagedSessionSupervisor::Call(Arc::clone(&sup)),
-                            &self.hooks,
-                        );
-                        return Err(start_err);
-                    }
-                };
-                let guard = guards.pop().expect("requested 1 worker guard");
-                Ok(self.spawn_managed_session(ManagedSessionSupervisor::Call(sup), guard))
-            }
-            ConnectionKind::Principal => {
-                // Steps 3, 4, 5: Authoritative auth -> authz -> trusted verified context resolution.
-                let verified = resolve_verified_principal_context(
-                    self.authenticator.as_ref(),
-                    self.principal_authorizer.as_ref(),
-                    conn_id,
-                    request.claims.as_ref(),
-                )?;
-                // Step 6: Post-authorization veto checks.
-                let auth_view = AuthorizedConnectionView::Principal(&verified);
-                self.hooks.run_after_authorize(&auth_view)?;
-
-                // Step 7: Admit through coordinator.
-                let verified_for_hook = verified.clone();
-                let sup = self
-                    .coordinator
-                    .admit_principal_connection(verified, request.supervisor_policy)?;
-                for cb in request.pre_registered_cleanups {
-                    if let Err(cb_err) = sup.register_cleanup(cb) {
-                        Self::rollback_admitted_session(
-                            &ManagedSessionSupervisor::Principal(Arc::clone(&sup)),
-                            &self.hooks,
-                        );
-                        return Err(cb_err);
-                    }
-                }
-
-                // Step 8: Post-admission hook with mandatory rollback on veto/panic.
-                let connected_view = AuthorizedConnectionView::Principal(&verified_for_hook);
-                if let Err(veto_err) = self.hooks.run_on_connected(&connected_view) {
-                    Self::rollback_admitted_session(
-                        &ManagedSessionSupervisor::Principal(Arc::clone(&sup)),
-                        &self.hooks,
-                    );
-                    return Err(veto_err);
-                }
-
-                // Step 9: Start worker through coordinator-linearized Gate G entrypoint.
-                let mut guards = match self.coordinator.start_workers_for_principal(&sup, 1) {
-                    Ok(g) => g,
-                    Err(start_err) => {
-                        Self::rollback_admitted_session(
-                            &ManagedSessionSupervisor::Principal(Arc::clone(&sup)),
-                            &self.hooks,
-                        );
-                        return Err(start_err);
-                    }
-                };
-                let guard = guards.pop().expect("requested 1 worker guard");
-                Ok(self.spawn_managed_session(ManagedSessionSupervisor::Principal(sup), guard))
-            }
+            ConnectionKind::Call => self.connect_call_detailed(conn_id, request),
+            ConnectionKind::Principal => self.connect_principal_detailed(conn_id, request),
         }
     }
 
-    fn rollback_admitted_session(sup: &ManagedSessionSupervisor, hooks: &HookRegistry) {
-        if let Ok(outcome) = sup.close(TerminalReason::Cancelled) {
-            let event = DisconnectEvent::new(sup.connection_id(), sup.kind(), &outcome);
-            let _ = hooks.run_on_disconnect(&event);
+    fn connect_call_detailed(
+        &self,
+        conn_id: ConnectionId,
+        request: SimulatedConnectRequest,
+    ) -> Result<Arc<FakeSessionHandle>, ConnectFailure> {
+        let pre_err = |error: CoreError| ConnectFailure {
+            error,
+            rollback: None,
+        };
+        let verified = resolve_verified_connection_context(
+            self.authenticator.as_ref(),
+            self.call_authorizer.as_ref(),
+            conn_id,
+            request.claims.as_ref(),
+        )
+        .map_err(pre_err)?;
+        let auth_view = AuthorizedConnectionView::Call(&verified);
+        self.hooks
+            .run_after_authorize(&auth_view)
+            .map_err(pre_err)?;
+
+        let verified_for_hook = verified.clone();
+        let sup = self
+            .coordinator
+            .admit_connection(verified, request.supervisor_policy)
+            .map_err(pre_err)?;
+        for cb in request.pre_registered_cleanups {
+            if let Err(cb_err) = sup.register_cleanup(cb) {
+                let rollback = Self::rollback_admitted_session(
+                    ManagedSessionSupervisor::Call(Arc::clone(&sup)),
+                    &self.hooks,
+                );
+                return Err(ConnectFailure {
+                    error: cb_err,
+                    rollback: Some(rollback),
+                });
+            }
+        }
+        let connected_view = AuthorizedConnectionView::Call(&verified_for_hook);
+        if let Err(veto_err) = self.hooks.run_on_connected(&connected_view) {
+            let rollback = Self::rollback_admitted_session(
+                ManagedSessionSupervisor::Call(Arc::clone(&sup)),
+                &self.hooks,
+            );
+            return Err(ConnectFailure {
+                error: veto_err,
+                rollback: Some(rollback),
+            });
+        }
+        let mut guards = match self.coordinator.start_workers_for_call(&sup, 1) {
+            Ok(g) => g,
+            Err(start_err) => {
+                let rollback = Self::rollback_admitted_session(
+                    ManagedSessionSupervisor::Call(Arc::clone(&sup)),
+                    &self.hooks,
+                );
+                return Err(ConnectFailure {
+                    error: start_err,
+                    rollback: Some(rollback),
+                });
+            }
+        };
+        let guard = guards.pop().expect("requested 1 worker guard");
+        Ok(self.spawn_managed_session(ManagedSessionSupervisor::Call(sup), guard))
+    }
+
+    fn connect_principal_detailed(
+        &self,
+        conn_id: ConnectionId,
+        request: SimulatedConnectRequest,
+    ) -> Result<Arc<FakeSessionHandle>, ConnectFailure> {
+        let pre_err = |error: CoreError| ConnectFailure {
+            error,
+            rollback: None,
+        };
+        let verified = resolve_verified_principal_context(
+            self.authenticator.as_ref(),
+            self.principal_authorizer.as_ref(),
+            conn_id,
+            request.claims.as_ref(),
+        )
+        .map_err(pre_err)?;
+        let auth_view = AuthorizedConnectionView::Principal(&verified);
+        self.hooks
+            .run_after_authorize(&auth_view)
+            .map_err(pre_err)?;
+
+        let verified_for_hook = verified.clone();
+        let sup = self
+            .coordinator
+            .admit_principal_connection(verified, request.supervisor_policy)
+            .map_err(pre_err)?;
+        for cb in request.pre_registered_cleanups {
+            if let Err(cb_err) = sup.register_cleanup(cb) {
+                let rollback = Self::rollback_admitted_session(
+                    ManagedSessionSupervisor::Principal(Arc::clone(&sup)),
+                    &self.hooks,
+                );
+                return Err(ConnectFailure {
+                    error: cb_err,
+                    rollback: Some(rollback),
+                });
+            }
+        }
+        let connected_view = AuthorizedConnectionView::Principal(&verified_for_hook);
+        if let Err(veto_err) = self.hooks.run_on_connected(&connected_view) {
+            let rollback = Self::rollback_admitted_session(
+                ManagedSessionSupervisor::Principal(Arc::clone(&sup)),
+                &self.hooks,
+            );
+            return Err(ConnectFailure {
+                error: veto_err,
+                rollback: Some(rollback),
+            });
+        }
+        let mut guards = match self.coordinator.start_workers_for_principal(&sup, 1) {
+            Ok(g) => g,
+            Err(start_err) => {
+                let rollback = Self::rollback_admitted_session(
+                    ManagedSessionSupervisor::Principal(Arc::clone(&sup)),
+                    &self.hooks,
+                );
+                return Err(ConnectFailure {
+                    error: start_err,
+                    rollback: Some(rollback),
+                });
+            }
+        };
+        let guard = guards.pop().expect("requested 1 worker guard");
+        Ok(self.spawn_managed_session(ManagedSessionSupervisor::Principal(sup), guard))
+    }
+
+    fn rollback_admitted_session(
+        sup: ManagedSessionSupervisor,
+        hooks: &HookRegistry,
+    ) -> RollbackStatus {
+        match sup.close(TerminalReason::Cancelled) {
+            Ok(outcome) => {
+                let event = DisconnectEvent::new(sup.connection_id(), sup.kind(), &outcome);
+                let _ = hooks.run_on_disconnect(&event);
+                let is_clean = outcome.state() == ConnectionState::Closed
+                    && outcome.termination_confirmation()
+                        == TerminationConfirmation::ConfirmedClean
+                    && sup.accounting().is_ok_and(|acc| !acc.lease_active);
+                if is_clean {
+                    RollbackStatus::ReleasedClean(outcome)
+                } else {
+                    RollbackStatus::UnresolvedRetained {
+                        outcome,
+                        supervisor: sup,
+                    }
+                }
+            }
+            Err(error) => RollbackStatus::RollbackFailed {
+                error,
+                supervisor: sup,
+            },
         }
     }
 

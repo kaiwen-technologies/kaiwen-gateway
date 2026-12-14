@@ -27,9 +27,11 @@ Python `kaiwen-gateway==0.1.0b2` Core (`src/kaiwen_gateway/core/`) has **no** eq
 
 ### Mandatory Security & Execution Invariants
 1. **Veto-Only Authority:** `HookDecision` carries zero authority-bearing fields. Hooks cannot mint `VerifiedConnectionContext`/`VerifiedPrincipalContext` (enforced via `pub(crate)` constructors and compile-fail doctests), escalate scopes, alter tenant bindings, override failed authenticators/authorizers, or bypass coordinator admission/drain state.
-2. **Bounded Instance-Local Registry:** `HookRegistry` has no global mutable state, enforces `1..=MAX_REGISTERED_HOOKS` (`32`), validates canonical lowercase ASCII `HookName` (`1..=64`), rejects duplicate names, and fails closed (`CoreError::HookRegistryPoisoned`) if its mutex is poisoned.
-3. **Zero Locks Held During Callbacks:** `HookRegistry` clones `Arc<dyn ConnectionHook>` under its internal mutex, drops the lock immediately, and executes callbacks strictly outside `L1`, `L2`, `L3`, and the registry lock (re-entrancy safe).
-4. **Honest Execution & Panic Limitations:**
+2. **Trusted In-Process Extension & `on_connected` Side-Effect Boundary:** Hooks are trusted in-process host extensions. `on_connected` hooks MUST NOT spawn untracked external workers or resources that evade supervisor cleanup and lease accounting. Core cannot automatically roll back arbitrary unobserved host-side side effects; rollback governs Core-managed supervisors, registered LIFO cleanup callbacks, and coordinator-owned capacity leases.
+3. **Unresolved Rollback Recovery (No Orphaned Leases):** When `on_connected` vetoes/panics and a registered cleanup returns `FailedResourceUnresolved`, rollback conservatively retains the active lease and records `Failed` (never `Closed`). Callers observe explicit `RollbackStatus::UnresolvedRetained` (or `RollbackFailed` if rollback itself errors — never silently discarded) and can recover capacity through `InstanceDrainCoordinator::request_external_isolation_handoff(&conn_id, &authorizer, &boundary)` with exact reservation-generation binding and `ExternalIsolationAuthorizer` verification, even when the caller did not retain the supervisor handle.
+4. **Bounded Instance-Local Registry:** `HookRegistry` has no global mutable state, enforces `1..=MAX_REGISTERED_HOOKS` (`32`), validates canonical lowercase ASCII `HookName` (`1..=64`), rejects duplicate names, and fails closed (`CoreError::HookRegistryPoisoned`) if its mutex is poisoned.
+5. **Zero Locks Held During Callbacks:** `HookRegistry` clones `Arc<dyn ConnectionHook>` under its internal mutex, drops the lock immediately, and executes callbacks strictly outside `L1`, `L2`, `L3`, and the registry lock (re-entrancy safe).
+6. **Honest Execution & Panic Limitations:**
    - `MAX_REGISTERED_HOOKS` bounds hook count, **not** synchronous callback execution time; a synchronous hook may block indefinitely.
    - `std::panic::catch_unwind` isolates Rust `panic=unwind` only; it does **not** intercept `panic=abort`, process termination, or native crashes.
 
@@ -74,7 +76,7 @@ The dev/test-only `FakeTransportHarness` (`crates/kaiwen-core/tests/common/fake_
 | `negative_vectors.rejected_events_client_commands` | 2 | Outside `GW1` (`GW3`) | Explicitly excluded from `GW1` |
 | `public_exports` (Python module `__all__` snapshots) | 11 modules | Python surface inventory (`GW2` FFI parity) | Preserved untouched; Rust Core intentionally makes `bind_verified_*` `pub(crate)` for `P1-A` provenance safety |
 
-**Totals for `GW1`-Applicable Normative Vectors:** `12/12` passing (`1` schema version + `2` contract versions + `5` Core defaults + `4` invalid identity negative vectors). Excluded `GW2`–`GW4` sections are explicitly not claimed as covered by `GW1`.
+**Totals for `GW1`-Applicable Normative Vectors:** `12/12` passing directly in `GW1.4` (`gate_k_golden_fixture_inventory_classification_and_gw14_replay`: `1` schema version + `2` contract versions [`core_contract_version` + `supported_contract_versions`] + `5` Core defaults + `4` invalid identity negative vectors replayed through `FakeTransportHarness`), in addition to existing `GW1.2`/`GW1.3-A` coverage. Excluded `GW2`–`GW4` sections are explicitly not claimed as covered by `GW1`.
 
 ### Intentional Security Improvements vs. Python `v0.1.0b2`
 - `bind_verified_connection_context` / `bind_verified_principal_context` are `pub(crate)` in Rust (enforcing authenticate-before-authorize provenance).
