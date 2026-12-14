@@ -20,12 +20,17 @@ use kaiwen_core::identity::{
     ProviderId, ProviderPrincipal, ScopeSet, TenantCallBinding, TenantId, TenantPrincipalBinding,
     UntrustedConnectionClaims, VerifiedConnectionContext, VerifiedPrincipalContext,
 };
-use kaiwen_core::lifecycle::{ConnectionState, LifecyclePolicy, TerminalReason};
+use kaiwen_core::lifecycle::{
+    ConnectionState, LifecyclePolicy, TerminalReason, TerminationConfirmation,
+};
 use kaiwen_core::supervisor::{
     CleanupOutcome, ConnectionSupervisor, ExternalIsolationAuthorizer, ExternalIsolationBoundary,
     ExternalIsolationDecision, IsolationHandoffRequest, WorkerExitStatus,
 };
-use kaiwen_core::telemetry::{ReadinessReason, ReadinessStatus, TelemetryEvent, TelemetrySink};
+use kaiwen_core::telemetry::{
+    ReadinessReason, ReadinessStatus, TelemetryEvent, TelemetrySink, TerminalOutcomeEntry,
+    TERMINAL_BREAKDOWN_SLOTS,
+};
 
 const WATCHDOG: Duration = Duration::from_secs(5);
 
@@ -1013,4 +1018,247 @@ fn p1_2_direct_start_workers_rejected_immediately_during_grace_period() {
     assert_eq!(report.initial_connections, 2);
     assert_eq!(report.graceful_completions, 2);
     assert_eq!(report.unresolved_connections, 0);
+}
+
+fn assert_breakdown_matches_aggregates(snap: &kaiwen_core::telemetry::CoreTelemetrySnapshot) {
+    let bd = snap.terminal_outcomes;
+    assert_eq!(
+        bd.count_by_state(ConnectionState::Closed),
+        snap.closed_total
+    );
+    assert_eq!(
+        bd.count_by_state(ConnectionState::Failed),
+        snap.failed_total
+    );
+    assert_eq!(
+        bd.count_by_state(ConnectionState::Rejected),
+        snap.rejected_total
+    );
+    assert_eq!(
+        bd.count_by_confirmation(TerminationConfirmation::ConfirmedClean),
+        snap.confirmed_clean_total
+    );
+    assert_eq!(
+        bd.count_by_confirmation(TerminationConfirmation::UnverifiedOrUnresolved),
+        snap.unverified_termination_total
+    );
+    assert_eq!(
+        bd.total(),
+        snap.closed_total + snap.failed_total + snap.rejected_total
+    );
+}
+
+#[test]
+fn g17_p2_terminal_breakdown_covers_combinations_and_matches_aggregates() {
+    assert_eq!(TERMINAL_BREAKDOWN_SLOTS, 63);
+    let coord = InstanceDrainCoordinator::from_config(
+        &CoreConfig::default(),
+        DrainPolicy::from_seconds(0.0, 2.0).expect("policy"),
+        LifecyclePolicy::from_seconds(1.0, 0.03).expect("short cleanup timeout"),
+    );
+
+    let sup_normal = coord
+        .admit_connection(call_ctx("conn-g17-normal", "tenant-g17", "call-1"), None)
+        .expect("admit normal");
+    let _ = sup_normal.close(TerminalReason::Normal).expect("close");
+
+    let _sup_cancel = coord
+        .admit_principal_connection(
+            principal_ctx("conn-g17-cancel", "tenant-g17", "user-2"),
+            None,
+        )
+        .expect("admit cancel");
+
+    let sup_cf_clean = coord
+        .admit_connection(call_ctx("conn-g17-cf-clean", "tenant-g17", "call-3"), None)
+        .expect("admit cf clean");
+    sup_cf_clean
+        .register_cleanup(|| CleanupOutcome::FailedButResourceVerified)
+        .unwrap();
+
+    let sup_cf_unres = coord
+        .admit_connection(call_ctx("conn-g17-cf-unres", "tenant-g17", "call-4"), None)
+        .expect("admit cf unres");
+    sup_cf_unres
+        .register_cleanup(|| CleanupOutcome::FailedResourceUnresolved)
+        .unwrap();
+
+    let sup_wf = coord
+        .admit_connection(call_ctx("conn-g17-wf", "tenant-g17", "call-5"), None)
+        .expect("admit wf");
+    coord
+        .start_workers_for_call(&sup_wf, 1)
+        .expect("start wf")
+        .pop()
+        .unwrap()
+        .finish(WorkerExitStatus::Failed)
+        .expect("wf exit");
+    let _ = sup_wf
+        .close(TerminalReason::WorkerFailed)
+        .expect("close wf");
+
+    let sup_to = coord
+        .admit_connection(call_ctx("conn-g17-to", "tenant-g17", "call-6"), None)
+        .expect("admit to");
+    let to_worker = coord
+        .start_workers_for_call(&sup_to, 1)
+        .expect("start to")
+        .pop()
+        .unwrap();
+
+    let _report = coord.drain(None).expect("drain");
+    let snap = coord.telemetry_snapshot().expect("telemetry");
+    let bd = snap.terminal_outcomes;
+    assert_breakdown_matches_aggregates(&snap);
+    assert_eq!(bd.total(), 6);
+    assert_eq!(bd.count_by_reason(TerminalReason::CleanupFailed), 2);
+    assert_eq!(bd.non_zero_entries().len(), 6);
+
+    for (s, r, c) in [
+        (
+            ConnectionState::Closed,
+            TerminalReason::Normal,
+            TerminationConfirmation::ConfirmedClean,
+        ),
+        (
+            ConnectionState::Closed,
+            TerminalReason::Cancelled,
+            TerminationConfirmation::ConfirmedClean,
+        ),
+        (
+            ConnectionState::Failed,
+            TerminalReason::CleanupFailed,
+            TerminationConfirmation::ConfirmedClean,
+        ),
+        (
+            ConnectionState::Failed,
+            TerminalReason::CleanupFailed,
+            TerminationConfirmation::UnverifiedOrUnresolved,
+        ),
+        (
+            ConnectionState::Failed,
+            TerminalReason::WorkerFailed,
+            TerminationConfirmation::ConfirmedClean,
+        ),
+        (
+            ConnectionState::Failed,
+            TerminalReason::Timeout,
+            TerminationConfirmation::UnverifiedOrUnresolved,
+        ),
+    ] {
+        assert_eq!(bd.count(s, r, c), 1);
+        assert!(bd.non_zero_entries().contains(&TerminalOutcomeEntry {
+            state: s,
+            reason: r,
+            confirmation: c,
+            count: 1,
+        }));
+    }
+    to_worker
+        .finish(WorkerExitStatus::Cancelled)
+        .expect("late exit");
+}
+
+#[test]
+fn g17_p2_terminal_breakdown_no_double_count_across_all_edge_cases() {
+    let coord = Arc::new(InstanceDrainCoordinator::from_config(
+        &CoreConfig::default(),
+        DrainPolicy::from_seconds(0.0, 2.0).expect("policy"),
+        LifecyclePolicy::from_seconds(1.0, 0.03).expect("short cleanup timeout"),
+    ));
+
+    // Connection ID reuse after explicit prune + implicit re-admit prune.
+    let s_r1 = coord
+        .admit_connection(call_ctx("conn-reuse", "tenant-ndc", "call-r1"), None)
+        .expect("admit r1");
+    let _ = s_r1.close(TerminalReason::Normal).expect("close r1");
+    assert_eq!(coord.prune_closed_connections(), Ok(1));
+
+    let s_r2 = coord
+        .admit_connection(call_ctx("conn-reuse", "tenant-ndc", "call-r2"), None)
+        .expect("admit r2");
+    let _ = s_r2.close(TerminalReason::Normal).expect("close r2");
+    let _s_r3 = coord
+        .admit_connection(call_ctx("conn-reuse", "tenant-ndc", "call-r3"), None)
+        .expect("admit r3");
+
+    let s1 = coord.telemetry_snapshot().expect("s1");
+    assert_eq!(s1, coord.telemetry_snapshot().expect("s2"));
+    assert_eq!(
+        s1.terminal_outcomes.count(
+            ConnectionState::Closed,
+            TerminalReason::Normal,
+            TerminationConfirmation::ConfirmedClean
+        ),
+        2
+    );
+
+    // Late worker exit + unresolved cleanup + concurrent close/drain/snapshot race.
+    let sup_late = coord
+        .admit_connection(call_ctx("conn-late-ndc", "tenant-ndc", "call-late"), None)
+        .expect("admit late");
+    let late_worker = coord
+        .start_workers_for_call(&sup_late, 1)
+        .expect("start late")
+        .pop()
+        .unwrap();
+
+    let sup_q = coord
+        .admit_connection(call_ctx("conn-q-ndc", "tenant-ndc", "call-q"), None)
+        .expect("admit q");
+    sup_q
+        .register_cleanup(|| CleanupOutcome::FailedResourceUnresolved)
+        .unwrap();
+    let _ = sup_q.close(TerminalReason::Normal).expect("close q");
+
+    let sup_race = coord
+        .admit_principal_connection(
+            principal_ctx("conn-race-ndc", "tenant-ndc", "user-race"),
+            None,
+        )
+        .expect("admit race");
+    let barrier = Arc::new(Barrier::new(3));
+    let (b_c, s_c) = (Arc::clone(&barrier), Arc::clone(&sup_race));
+    let t_close = thread::spawn(move || {
+        b_c.wait();
+        let _ = s_c.close(TerminalReason::Normal);
+    });
+    let (b_s, c_s) = (Arc::clone(&barrier), Arc::clone(&coord));
+    let t_snap = thread::spawn(move || {
+        b_s.wait();
+        c_s.telemetry_snapshot().expect("snap")
+    });
+
+    barrier.wait();
+    let report = coord.drain(None).expect("drain");
+    t_close.join().expect("close joined");
+    let _ = t_snap.join().expect("snap joined");
+
+    assert_eq!(coord.drain(None), Ok(report));
+    let after_drain = coord.telemetry_snapshot().expect("after drain");
+    assert_eq!(
+        after_drain,
+        coord.telemetry_snapshot().expect("repeat snap")
+    );
+    assert_breakdown_matches_aggregates(&after_drain);
+
+    let bd = after_drain.terminal_outcomes;
+    assert_eq!(bd.total(), 6);
+    assert_eq!(bd.count_by_reason(TerminalReason::Timeout), 1);
+    assert_eq!(bd.count_by_reason(TerminalReason::CleanupFailed), 1);
+    assert_eq!(bd.count_by_state(ConnectionState::Closed), 4);
+
+    // Late worker exit and approved isolation handoff must not double count terminal outcomes.
+    late_worker
+        .finish(WorkerExitStatus::Cancelled)
+        .expect("late exit");
+    assert_eq!(coord.telemetry_snapshot().unwrap().terminal_outcomes, bd);
+    let boundary = ExternalIsolationBoundary::new("reaper-ndc").expect("valid");
+    assert_eq!(
+        sup_q.request_external_isolation_handoff(&ApprovingAuthorizer("reaper-ndc"), &boundary),
+        Ok(true)
+    );
+    let after_handoff = coord.telemetry_snapshot().expect("after handoff");
+    assert_eq!(after_handoff.terminal_outcomes, bd);
+    assert_eq!(after_handoff.active_connections, 0);
 }

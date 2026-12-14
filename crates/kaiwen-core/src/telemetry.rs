@@ -15,6 +15,246 @@ use std::fmt;
 use crate::draining::InstanceDrainState;
 use crate::lifecycle::{ConnectionState, TerminalReason, TerminationConfirmation};
 
+/// Number of terminal [`ConnectionState`] variants (`Closed`, `Failed`, `Rejected`).
+pub const TERMINAL_STATE_COUNT: usize = 3;
+
+/// Number of [`TerminalReason`] variants (`Normal`, `Cancelled`, `AdmissionRejected`,
+/// `StartupFailed`, `WorkerFailed`, `Timeout`, `CleanupFailed`).
+pub const TERMINAL_REASON_COUNT: usize = 7;
+
+/// Number of [`TerminationConfirmation`] variants (`NotApplicable`, `ConfirmedClean`,
+/// `UnverifiedOrUnresolved`).
+pub const TERMINATION_CONFIRMATION_COUNT: usize = 3;
+
+/// Exact fixed cardinality of [`TerminalOutcomeBreakdown`] (`3 × 7 × 3 = 63` finite enum slots).
+pub const TERMINAL_BREAKDOWN_SLOTS: usize =
+    TERMINAL_STATE_COUNT * TERMINAL_REASON_COUNT * TERMINATION_CONFIRMATION_COUNT;
+
+const TERMINAL_STATES: [ConnectionState; TERMINAL_STATE_COUNT] = [
+    ConnectionState::Closed,
+    ConnectionState::Failed,
+    ConnectionState::Rejected,
+];
+
+const TERMINAL_REASONS: [TerminalReason; TERMINAL_REASON_COUNT] = [
+    TerminalReason::Normal,
+    TerminalReason::Cancelled,
+    TerminalReason::AdmissionRejected,
+    TerminalReason::StartupFailed,
+    TerminalReason::WorkerFailed,
+    TerminalReason::Timeout,
+    TerminalReason::CleanupFailed,
+];
+
+const TERMINATION_CONFIRMATIONS: [TerminationConfirmation; TERMINATION_CONFIRMATION_COUNT] = [
+    TerminationConfirmation::NotApplicable,
+    TerminationConfirmation::ConfirmedClean,
+    TerminationConfirmation::UnverifiedOrUnresolved,
+];
+
+/// One non-zero terminal outcome bucket returned by [`TerminalOutcomeBreakdown::non_zero_entries`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TerminalOutcomeEntry {
+    /// Terminal lifecycle state (`CLOSED`, `FAILED`, or `REJECTED`).
+    pub state: ConnectionState,
+    /// Canonical terminal reason.
+    pub reason: TerminalReason,
+    /// Confirmed vs. unverified termination status.
+    pub confirmation: TerminationConfirmation,
+    /// Cumulative count of unique managed connections that terminated with this exact triple.
+    pub count: u64,
+}
+
+/// Fixed-size, stack-allocated cumulative breakdown of terminal connection outcomes keyed strictly
+/// by the finite `ConnectionState × TerminalReason × TerminationConfirmation` product (`G17`).
+///
+/// Backed by a fixed `[u64; 63]` array (`3` terminal states × `7` reasons × `3` confirmations):
+/// zero heap allocation, zero `HashMap` growth, and zero identity labels.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct TerminalOutcomeBreakdown {
+    counts: [u64; TERMINAL_BREAKDOWN_SLOTS],
+}
+
+impl Default for TerminalOutcomeBreakdown {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TerminalOutcomeBreakdown {
+    /// Construct a zeroed [`TerminalOutcomeBreakdown`].
+    #[must_use]
+    pub const fn new() -> Self {
+        Self {
+            counts: [0; TERMINAL_BREAKDOWN_SLOTS],
+        }
+    }
+
+    const fn terminal_state_index(state: ConnectionState) -> Option<usize> {
+        match state {
+            ConnectionState::Closed => Some(0),
+            ConnectionState::Failed => Some(1),
+            ConnectionState::Rejected => Some(2),
+            ConnectionState::New
+            | ConnectionState::Authenticating
+            | ConnectionState::Admitted
+            | ConnectionState::Active
+            | ConnectionState::Closing => None,
+        }
+    }
+
+    const fn reason_index(reason: TerminalReason) -> usize {
+        match reason {
+            TerminalReason::Normal => 0,
+            TerminalReason::Cancelled => 1,
+            TerminalReason::AdmissionRejected => 2,
+            TerminalReason::StartupFailed => 3,
+            TerminalReason::WorkerFailed => 4,
+            TerminalReason::Timeout => 5,
+            TerminalReason::CleanupFailed => 6,
+        }
+    }
+
+    const fn confirmation_index(confirmation: TerminationConfirmation) -> usize {
+        match confirmation {
+            TerminationConfirmation::NotApplicable => 0,
+            TerminationConfirmation::ConfirmedClean => 1,
+            TerminationConfirmation::UnverifiedOrUnresolved => 2,
+        }
+    }
+
+    const fn slot_index(
+        state: ConnectionState,
+        reason: TerminalReason,
+        confirmation: TerminationConfirmation,
+    ) -> Option<usize> {
+        let Some(state_idx) = Self::terminal_state_index(state) else {
+            return None;
+        };
+        let reason_idx = Self::reason_index(reason);
+        let conf_idx = Self::confirmation_index(confirmation);
+        Some(
+            (state_idx * TERMINAL_REASON_COUNT + reason_idx) * TERMINATION_CONFIRMATION_COUNT
+                + conf_idx,
+        )
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        state: ConnectionState,
+        reason: TerminalReason,
+        confirmation: TerminationConfirmation,
+    ) {
+        if let Some(idx) = Self::slot_index(state, reason, confirmation) {
+            self.counts[idx] = self.counts[idx].saturating_add(1);
+        }
+    }
+
+    /// Return the cumulative count for one exact `(state, reason, confirmation)` triple.
+    ///
+    /// Returns `0` for non-terminal states or triples not yet observed.
+    #[must_use]
+    pub const fn count(
+        &self,
+        state: ConnectionState,
+        reason: TerminalReason,
+        confirmation: TerminationConfirmation,
+    ) -> u64 {
+        match Self::slot_index(state, reason, confirmation) {
+            Some(idx) => self.counts[idx],
+            None => 0,
+        }
+    }
+
+    /// Return the cumulative sum across all 63 finite terminal outcome slots.
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.counts.iter().copied().fold(0u64, u64::saturating_add)
+    }
+
+    /// Return the cumulative count for one terminal [`ConnectionState`] across all reasons and
+    /// confirmation values (`0` for non-terminal states).
+    #[must_use]
+    pub fn count_by_state(&self, state: ConnectionState) -> u64 {
+        let Some(state_idx) = Self::terminal_state_index(state) else {
+            return 0;
+        };
+        let start = state_idx * TERMINAL_REASON_COUNT * TERMINATION_CONFIRMATION_COUNT;
+        let end = start + TERMINAL_REASON_COUNT * TERMINATION_CONFIRMATION_COUNT;
+        self.counts[start..end]
+            .iter()
+            .copied()
+            .fold(0u64, u64::saturating_add)
+    }
+
+    /// Return the cumulative count for one [`TerminalReason`] across all terminal states and
+    /// confirmation values.
+    #[must_use]
+    pub fn count_by_reason(&self, reason: TerminalReason) -> u64 {
+        let reason_idx = Self::reason_index(reason);
+        let mut total = 0u64;
+        for state_idx in 0..TERMINAL_STATE_COUNT {
+            let base =
+                (state_idx * TERMINAL_REASON_COUNT + reason_idx) * TERMINATION_CONFIRMATION_COUNT;
+            for conf_idx in 0..TERMINATION_CONFIRMATION_COUNT {
+                total = total.saturating_add(self.counts[base + conf_idx]);
+            }
+        }
+        total
+    }
+
+    /// Return the cumulative count for one [`TerminationConfirmation`] across all terminal states
+    /// and reasons.
+    #[must_use]
+    pub fn count_by_confirmation(&self, confirmation: TerminationConfirmation) -> u64 {
+        let conf_idx = Self::confirmation_index(confirmation);
+        let mut total = 0u64;
+        for state_idx in 0..TERMINAL_STATE_COUNT {
+            for reason_idx in 0..TERMINAL_REASON_COUNT {
+                let idx = (state_idx * TERMINAL_REASON_COUNT + reason_idx)
+                    * TERMINATION_CONFIRMATION_COUNT
+                    + conf_idx;
+                total = total.saturating_add(self.counts[idx]);
+            }
+        }
+        total
+    }
+
+    /// Return all non-zero terminal outcome buckets in deterministic canonical enum order.
+    #[must_use]
+    pub fn non_zero_entries(&self) -> Vec<TerminalOutcomeEntry> {
+        let mut entries = Vec::new();
+        for (state_idx, &state) in TERMINAL_STATES.iter().enumerate() {
+            for (reason_idx, &reason) in TERMINAL_REASONS.iter().enumerate() {
+                for (conf_idx, &confirmation) in TERMINATION_CONFIRMATIONS.iter().enumerate() {
+                    let idx = (state_idx * TERMINAL_REASON_COUNT + reason_idx)
+                        * TERMINATION_CONFIRMATION_COUNT
+                        + conf_idx;
+                    let count = self.counts[idx];
+                    if count > 0 {
+                        entries.push(TerminalOutcomeEntry {
+                            state,
+                            reason,
+                            confirmation,
+                            count,
+                        });
+                    }
+                }
+            }
+        }
+        entries
+    }
+}
+
+impl fmt::Debug for TerminalOutcomeBreakdown {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TerminalOutcomeBreakdown")
+            .field("total", &self.total())
+            .field("entries", &self.non_zero_entries())
+            .finish()
+    }
+}
+
 /// Finite set of bounded-cardinality Core telemetry events emitted to a [`TelemetrySink`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TelemetryEvent {
@@ -113,6 +353,9 @@ pub struct CoreTelemetrySnapshot {
     pub unverified_termination_total: u64,
     /// Monotonic count of quarantined capacity slots recovered via authorized isolation handoff.
     pub quarantined_recovered_total: u64,
+    /// Bounded cumulative breakdown of terminal connection outcomes keyed by the finite
+    /// `ConnectionState × TerminalReason × TerminationConfirmation` product (`63` fixed slots).
+    pub terminal_outcomes: TerminalOutcomeBreakdown,
     /// Current instance drain state.
     pub drain_state: InstanceDrainState,
 }
@@ -178,5 +421,87 @@ impl fmt::Display for ReadinessStatus {
             Self::Ready => f.write_str("ready"),
             Self::NotReady(reason) => write!(f, "not_ready:{reason}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terminal_outcome_breakdown_enforces_exact_63_slot_bound_and_queries() {
+        assert_eq!(TERMINAL_BREAKDOWN_SLOTS, 63);
+        let mut breakdown = TerminalOutcomeBreakdown::new();
+        assert_eq!(breakdown.total(), 0);
+        assert_eq!(breakdown.non_zero_entries(), []);
+
+        // Non-terminal states are ignored and always query as 0.
+        breakdown.record(
+            ConnectionState::Active,
+            TerminalReason::Normal,
+            TerminationConfirmation::ConfirmedClean,
+        );
+        assert_eq!(
+            breakdown.count(
+                ConnectionState::Active,
+                TerminalReason::Normal,
+                TerminationConfirmation::ConfirmedClean,
+            ),
+            0
+        );
+        assert_eq!(breakdown.count_by_state(ConnectionState::Active), 0);
+        assert_eq!(breakdown.total(), 0);
+
+        breakdown.record(
+            ConnectionState::Closed,
+            TerminalReason::Normal,
+            TerminationConfirmation::ConfirmedClean,
+        );
+        breakdown.record(
+            ConnectionState::Closed,
+            TerminalReason::Cancelled,
+            TerminationConfirmation::ConfirmedClean,
+        );
+        breakdown.record(
+            ConnectionState::Failed,
+            TerminalReason::Timeout,
+            TerminationConfirmation::UnverifiedOrUnresolved,
+        );
+        breakdown.record(
+            ConnectionState::Rejected,
+            TerminalReason::AdmissionRejected,
+            TerminationConfirmation::NotApplicable,
+        );
+
+        assert_eq!(breakdown.total(), 4);
+        assert_eq!(breakdown.count_by_state(ConnectionState::Closed), 2);
+        assert_eq!(breakdown.count_by_state(ConnectionState::Failed), 1);
+        assert_eq!(breakdown.count_by_state(ConnectionState::Rejected), 1);
+        assert_eq!(breakdown.count_by_reason(TerminalReason::Normal), 1);
+        assert_eq!(breakdown.count_by_reason(TerminalReason::Cancelled), 1);
+        assert_eq!(breakdown.count_by_reason(TerminalReason::Timeout), 1);
+        assert_eq!(
+            breakdown.count_by_reason(TerminalReason::AdmissionRejected),
+            1
+        );
+        assert_eq!(
+            breakdown.count_by_confirmation(TerminationConfirmation::ConfirmedClean),
+            2
+        );
+        assert_eq!(
+            breakdown.count_by_confirmation(TerminationConfirmation::UnverifiedOrUnresolved),
+            1
+        );
+        assert_eq!(
+            breakdown.count_by_confirmation(TerminationConfirmation::NotApplicable),
+            1
+        );
+
+        let entries = breakdown.non_zero_entries();
+        assert_eq!(entries.len(), 4);
+        assert_eq!(entries[0].state, ConnectionState::Closed);
+        assert_eq!(entries[0].reason, TerminalReason::Normal);
+        assert_eq!(entries[3].state, ConnectionState::Rejected);
+        assert_eq!(entries[3].reason, TerminalReason::AdmissionRejected);
     }
 }

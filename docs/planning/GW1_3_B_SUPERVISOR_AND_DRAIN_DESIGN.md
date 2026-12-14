@@ -192,13 +192,13 @@ All six scenarios MUST be implemented in GW1.3-B using deterministic `std::sync:
 
 ### 2.10 Bounded-Cardinality Telemetry & Truthful Readiness (`G17`)
 
-- **`CoreTelemetrySnapshot`:** Immutable, zero high-cardinality labels (never keying metrics by `tenant_id`, `connection_id`, `call_id`, or `principal_id`):
-  - Admission counters: `accepted`, `rejected_duplicate`, `rejected_global_limit`, `rejected_tenant_limit`, `rejected_draining`.
-  - Capacity gauges: `active_connections`, `available_capacity`, `active_tenants`, `unresolved_workers`.
-  - Lifecycle terminal counters keyed strictly by the finite `ConnectionState` × `TerminalReason` × `TerminationConfirmation` enums.
-  - Drain state & latest `DrainReport` summary.
-- **`TelemetrySink` trait:** Pure `std` trait with default no-op implementation; zero external metrics/tracing crates in `kaiwen-core`.
-- **`ReadinessStatus`:** Truthful evaluation (`Ready` vs. `NotReady(ReadinessReason)` where `ReadinessReason` is a bounded enum: `Draining`, `Stopped`, `GlobalCapacityExhausted`, `AdmissionPoisoned`, `ModuleNotStarted`). Never claims external broker health that was not probed.
+- **`CoreTelemetrySnapshot`:** Immutable, `Copy`, zero high-cardinality labels (never keying metrics by `tenant_id`, `connection_id`, `call_id`, or `principal_id`):
+  - Admission counters: `admissions_accepted`, `admissions_rejected_duplicate`, `admissions_rejected_global_limit`, `admissions_rejected_tenant_limit`, `admissions_rejected_draining`, `admissions_failed_poisoned`.
+  - Capacity & live-state gauges: `active_connections`, `available_capacity`, `max_concurrent_connections`, `max_connections_per_tenant`, `active_tenants`, `quarantined_connections`, `managed_supervisors`, and state-aware `unresolved_connections` (excluding healthy non-terminal traffic while `ACCEPTING`; including non-terminal connections with live leases, workers, or pending/blocked cleanups while `DRAINING`/`STOPPED`).
+  - Aggregate terminal counters (`closed_total`, `failed_total`, `rejected_total`, `confirmed_clean_total`, `unverified_termination_total`, `quarantined_recovered_total`) **plus** queryable `terminal_outcomes: TerminalOutcomeBreakdown` backed by a fixed `[u64; 63]` enum-indexed array (`3` terminal `ConnectionState` × `7` `TerminalReason` × `3` `TerminationConfirmation` = `63` finite slots; zero heap allocation, zero `HashMap` growth, and exact once-per-managed-connection recording).
+  - Current `drain_state` (with immutable historical `DrainReport` exposed separately via `InstanceDrainCoordinator::report()`).
+- **`TelemetrySink` trait:** Pure `std` trait with default no-op implementation (`NoopTelemetrySink`); zero external metrics/tracing crates in `kaiwen-core`. Invoked strictly outside `L1`/`L2`/`L3` under best-effort panic isolation (`catch_unwind`) so sink panics never abort drain completion or cause divergent drain outcomes across callers.
+- **`ReadinessStatus`:** Truthful process-local evaluation (`Ready` vs. `NotReady(ReadinessReason)` where `ReadinessReason` is the finite enum `Draining | Stopped | GlobalCapacityExhausted | AdmissionPoisoned | CoordinatorPoisoned`). Never claims module-startup or external broker health that Core did not measure.
 
 ### 2.11 Future Async Transport Adapter Integration (GW1.4 / GW2)
 

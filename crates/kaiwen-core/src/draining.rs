@@ -48,7 +48,7 @@ use crate::supervisor::{
 };
 use crate::telemetry::{
     CoreTelemetrySnapshot, NoopTelemetrySink, ReadinessReason, ReadinessStatus, TelemetryEvent,
-    TelemetrySink,
+    TelemetrySink, TerminalOutcomeBreakdown,
 };
 
 /// Default graceful drain period in seconds, aligned with Python `DrainPolicy.grace_period`.
@@ -388,6 +388,7 @@ struct TelemetryCounters {
     confirmed_clean_total: u64,
     unverified_termination_total: u64,
     quarantined_recovered_total: u64,
+    terminal_outcomes: TerminalOutcomeBreakdown,
 }
 
 struct DrainCoordinatorState {
@@ -1364,6 +1365,7 @@ impl InstanceDrainCoordinator {
                 c.confirmed_clean_total,
                 c.unverified_termination_total,
                 c.quarantined_recovered_total,
+                c.terminal_outcomes,
             );
             (
                 guard.drain_state,
@@ -1407,6 +1409,7 @@ impl InstanceDrainCoordinator {
             confirmed_clean_total: counters_snapshot.9,
             unverified_termination_total: counters_snapshot.10,
             quarantined_recovered_total: counters_snapshot.11,
+            terminal_outcomes: counters_snapshot.12,
             drain_state,
         })
     }
@@ -1494,6 +1497,11 @@ fn record_terminal_outcome(counters: &mut TelemetryCounters, outcome: &Connectio
         }
         TerminationConfirmation::NotApplicable => {}
     }
+    counters.terminal_outcomes.record(
+        outcome.state(),
+        outcome.reason(),
+        outcome.termination_confirmation(),
+    );
 }
 
 #[cfg(test)]
