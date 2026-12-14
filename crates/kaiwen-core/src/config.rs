@@ -110,7 +110,8 @@ impl EventsIngressMode {
 }
 
 /// Untyped configuration input value used by [`CoreConfig::from_mapping`] to enforce
-/// strict type checking (including rejecting booleans passed as integers).
+/// strict type checking (including rejecting booleans passed as integers) without
+/// echoing caller-controlled labels into error messages.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ConfigValue {
     /// String value.
@@ -120,7 +121,7 @@ pub enum ConfigValue {
     /// Boolean value (explicitly rejected for integer connection-limit fields).
     Bool(bool),
     /// Any unsupported value type (null, float, array, object, etc.).
-    Unsupported(&'static str),
+    Unsupported,
 }
 
 /// Immutable, validated configuration for a single Gateway Core instance.
@@ -185,15 +186,14 @@ impl CoreConfig {
             "events_ingress_mode",
         ];
 
-        let mut unknown: Vec<&str> = entries
+        let unknown_count = entries
             .keys()
             .map(String::as_str)
             .filter(|k| !ALLOWED_KEYS.contains(k))
-            .collect();
-        if !unknown.is_empty() {
-            unknown.sort_unstable();
+            .count();
+        if unknown_count > 0 {
             return Err(CoreError::config(format!(
-                "Unknown or unsupported configuration keys rejected (fail-closed): {unknown:?}"
+                "Unknown or unsupported configuration key(s) rejected (fail-closed; count: {unknown_count})"
             )));
         }
 
@@ -386,6 +386,6 @@ const fn value_kind(value: &ConfigValue) -> &'static str {
         ConfigValue::Str(_) => "str",
         ConfigValue::Int(_) => "int",
         ConfigValue::Bool(_) => "bool",
-        ConfigValue::Unsupported(kind) => kind,
+        ConfigValue::Unsupported => "unsupported",
     }
 }

@@ -1,15 +1,33 @@
-//! Immutable identity value objects, bounded scope sets, and trust-boundary binding (`G02`).
+//! Immutable identity value objects, bounded scope sets, and trust-boundary resolution (`G02`).
 //!
-//! Mirrors the authoritative Python implementation in `kaiwen_gateway.core.identity`
-//! while strengthening in-process construction boundaries via private fields:
-//! - [`VerifiedConnectionContext`] and [`VerifiedPrincipalContext`] have **no**
-//!   unrestricted public constructor and can only be obtained through
-//!   [`bind_verified_connection_context`], [`bind_verified_principal_context`],
-//!   [`resolve_verified_connection_context`], or [`resolve_verified_principal_context`].
-//! - Structural validation is **not** cryptographic authentication; real transport
-//!   authenticators and policy engines belong in outer adapters.
-//! - [`UntrustedConnectionClaims`] and [`CoreError`] redact raw external inputs in
-//!   `Debug`/`Display` formatting so accidental secrets or tokens are never echoed.
+//! ## Three-Tier Trust Model
+//! 1. **Structurally valid identifiers & untrusted claims** ([`ProviderId`], [`TenantId`],
+//!    [`ConnectionId`], [`CallId`], [`PrincipalId`], [`UntrustedConnectionClaims`]):
+//!    Enforce canonical ASCII/length/character syntax only; carry **zero** authority.
+//! 2. **Trusted host adapter outputs** ([`ProviderPrincipal`] from [`ProviderAuthenticatorPort`],
+//!    [`TenantCallBinding`] / [`TenantPrincipalBinding`] from [`CallAuthorizationPort`] /
+//!    [`PrincipalAuthorizationPort`]):
+//!    Represent server-side authentication and authorization decisions produced by outer
+//!    adapters. The adapter/host owns actual cryptographic and policy verification.
+//! 3. **Verified contexts** ([`VerifiedConnectionContext`], [`VerifiedPrincipalContext`]):
+//!    Have private fields and **no public direct constructor or public direct `bind_*` function**.
+//!    External callers must obtain them via [`resolve_verified_connection_context`] or
+//!    [`resolve_verified_principal_context`], which enforce authenticate-before-authorize
+//!    ordering, provider-to-binding correspondence, and untrusted-claim conflict/escalation checks.
+//!
+//! ## Honest Trust-Boundary Caveat
+//! Restricting direct construction prevents *accidental* authority laundering in consuming code.
+//! It does **not** perform cryptographic authentication on its own and cannot prevent malicious
+//! trusted in-process Rust code from supplying a permissive port implementation. Real security
+//! depends on wiring real transport authenticators and authorization policies in outer adapters.
+//!
+//! ## Telemetry & Debug Redaction Policy
+//! - [`UntrustedConnectionClaims`] and [`CoreError`] never echo raw untrusted strings.
+//! - [`VerifiedConnectionContext`] and [`VerifiedPrincipalContext`] `Debug` output emits
+//!   minimized structural metadata (`provider_id`, `connection_id`, `scope_count`) and redacts
+//!   `tenant_id`, `call_id`, `principal_id`, and `provider_call_ref` to reduce accidental
+//!   exposure in unredacted debug logs; explicit typed getters remain available for authorized
+//!   programmatic inspection. This is defense-in-depth, not a standalone privacy guarantee.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -597,9 +615,31 @@ impl TenantPrincipalBinding {
 
 /// Immutable, server-verified connection and call security context.
 ///
-/// **Trust boundary:** Fields are private and no unrestricted public constructor exists;
-/// instances can only be minted via [`bind_verified_connection_context`] or
+/// **Trust boundary:** Fields are private and direct construction / direct binding are not part
+/// of the public API; external callers must mint instances via
 /// [`resolve_verified_connection_context`].
+///
+/// ```compile_fail
+/// use kaiwen_core::identity::{
+///     bind_verified_connection_context, CallId, ConnectionId, ProviderId, ProviderPrincipal,
+///     ScopeSet, TenantCallBinding, TenantId,
+/// };
+///
+/// let principal = ProviderPrincipal::new(ProviderId::new("synthetic").unwrap());
+/// let binding = TenantCallBinding::new(
+///     ProviderId::new("synthetic").unwrap(),
+///     TenantId::new("tenant-a").unwrap(),
+///     CallId::new("call-1").unwrap(),
+///     ScopeSet::empty(),
+///     None,
+/// );
+/// let _ = bind_verified_connection_context(
+///     &principal,
+///     &binding,
+///     ConnectionId::new("conn-1").unwrap(),
+///     None,
+/// );
+/// ```
 #[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedConnectionContext {
     provider_id: ProviderId,
@@ -704,9 +744,9 @@ impl fmt::Debug for VerifiedConnectionContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("VerifiedConnectionContext")
             .field("provider_id", &self.provider_id)
-            .field("tenant_id", &self.tenant_id)
             .field("connection_id", &self.connection_id)
-            .field("call_id", &self.call_id)
+            .field("tenant_id", &"<redacted-tenant-id>")
+            .field("call_id", &"<redacted-call-id>")
             .field("scope_count", &self.allowed_scopes.len())
             .finish_non_exhaustive()
     }
@@ -714,9 +754,30 @@ impl fmt::Debug for VerifiedConnectionContext {
 
 /// Immutable, server-verified connection and principal security context (no `call_id`).
 ///
-/// **Trust boundary:** Fields are private and no unrestricted public constructor exists;
-/// instances can only be minted via [`bind_verified_principal_context`] or
+/// **Trust boundary:** Fields are private and direct construction / direct binding are not part
+/// of the public API; external callers must mint instances via
 /// [`resolve_verified_principal_context`].
+///
+/// ```compile_fail
+/// use kaiwen_core::identity::{
+///     bind_verified_principal_context, ConnectionId, PrincipalId, ProviderId, ProviderPrincipal,
+///     ScopeSet, TenantId, TenantPrincipalBinding,
+/// };
+///
+/// let principal = ProviderPrincipal::new(ProviderId::new("events").unwrap());
+/// let binding = TenantPrincipalBinding::new(
+///     ProviderId::new("events").unwrap(),
+///     TenantId::new("tenant-a").unwrap(),
+///     PrincipalId::new("user-1").unwrap(),
+///     ScopeSet::empty(),
+/// );
+/// let _ = bind_verified_principal_context(
+///     &principal,
+///     &binding,
+///     ConnectionId::new("conn-1").unwrap(),
+///     None,
+/// );
+/// ```
 #[derive(Clone, PartialEq, Eq)]
 pub struct VerifiedPrincipalContext {
     provider_id: ProviderId,
@@ -812,9 +873,9 @@ impl fmt::Debug for VerifiedPrincipalContext {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("VerifiedPrincipalContext")
             .field("provider_id", &self.provider_id)
-            .field("tenant_id", &self.tenant_id)
             .field("connection_id", &self.connection_id)
-            .field("principal_id", &self.principal_id)
+            .field("tenant_id", &"<redacted-tenant-id>")
+            .field("principal_id", &"<redacted-principal-id>")
             .field("scope_count", &self.allowed_scopes.len())
             .finish_non_exhaustive()
     }
@@ -861,12 +922,8 @@ pub trait PrincipalAuthorizationPort {
     ) -> Result<TenantPrincipalBinding, CoreError>;
 }
 
-/// Bind an authenticated [`ProviderPrincipal`] and [`TenantCallBinding`] into a
-/// [`VerifiedConnectionContext`], rejecting provider mismatches and untrusted-claim escalations.
-///
-/// # Errors
-/// Returns [`CoreError::IdentityAuthorization`] on provider mismatch or untrusted-claim conflict.
-pub fn bind_verified_connection_context(
+/// Internal binding step invoked exclusively by [`resolve_verified_connection_context`].
+pub(crate) fn bind_verified_connection_context(
     principal: &ProviderPrincipal,
     binding: &TenantCallBinding,
     connection_id: ConnectionId,
@@ -930,12 +987,8 @@ pub fn bind_verified_connection_context(
     })
 }
 
-/// Bind an authenticated [`ProviderPrincipal`] and [`TenantPrincipalBinding`] into a
-/// [`VerifiedPrincipalContext`], rejecting provider mismatches and untrusted-claim escalations.
-///
-/// # Errors
-/// Returns [`CoreError::IdentityAuthorization`] on provider mismatch or untrusted-claim conflict.
-pub fn bind_verified_principal_context(
+/// Internal binding step invoked exclusively by [`resolve_verified_principal_context`].
+pub(crate) fn bind_verified_principal_context(
     principal: &ProviderPrincipal,
     binding: &TenantPrincipalBinding,
     connection_id: ConnectionId,
