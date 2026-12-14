@@ -1,7 +1,7 @@
 # GW1.3-A Admission & Lifecycle Foundation Parity and Dependency Record
 
-- **Status:** Implemented in GW1.3-A (`feat/gw1-3a-admission-lifecycle-foundation`); pending maintainer review
-- **Frozen Scope:** Bounded sub-slice `GW1.3-A` of `GW1.3` (`G03`, `G17`); `GW1.3-B` (`ConnectionSupervisor` execution, `InstanceDrainCoordinator`, `CoreTelemetrySnapshot`) remains mandatory and is designed in [`GW1_3_B_SUPERVISOR_AND_DRAIN_DESIGN.md`](GW1_3_B_SUPERVISOR_AND_DRAIN_DESIGN.md)
+- **Status:** Complete — merged in `PR #93` (`33d949419b1639cf66efe877a388b905adea51e0`); downstream `GW1.3-B1` (`PR #94` / `d73826c9edc1f48972296252105ff699fb94069b`) and `GW1.3-B2` (`PR #95` / `f5819c9b40768a593a0872b071a316c6242c3583`) are also Complete.
+- **Frozen Scope:** Bounded sub-slice `GW1.3-A` of `GW1.3` (`G03`, `G17`); `GW1.3-B` (`ConnectionSupervisor` execution, `InstanceDrainCoordinator`, `CoreTelemetrySnapshot`) is documented in [`GW1_3_B_SUPERVISOR_AND_DRAIN_DESIGN.md`](GW1_3_B_SUPERVISOR_AND_DRAIN_DESIGN.md)
 - **D10 Policy:** Zero external Rust runtime dependencies (pure `std`); dev-only `serde_json = "=1.0.157"` unchanged; `#![forbid(unsafe_code)]` preserved
 
 ## Rust / Python Parity Matrix (GW1.3-A)
