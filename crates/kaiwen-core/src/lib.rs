@@ -1,19 +1,21 @@
-//! Framework-independent Rust core contracts for Kaiwen Gateway (`GW1.1` + `GW1.2` + `GW1.3-A` + `GW1.3-B1`).
+//! Framework-independent Rust core contracts for Kaiwen Gateway (`GW1.1` + `GW1.2` + `GW1.3`).
 //!
 //! Enforces `#![forbid(unsafe_code)]` and zero external runtime dependencies (`D10` Option 1).
-//! `InstanceDrainCoordinator`, `DrainReport`, bounded-cardinality telemetry/readiness (`GW1.3-B2`),
-//! hooks, and fake transport harnesses (`GW1.4`) are deferred to separately authorized slices.
+//! Hooks and fake transport harnesses (`GW1.4`), HTTP/WebSocket transport, and Python FFI
+//! bindings (`GW2`) are deferred to separately authorized slices.
 
 #![forbid(unsafe_code)]
 
 pub mod admission;
 pub mod config;
+pub mod draining;
 pub mod error;
 pub mod identity;
 pub mod lifecycle;
 pub mod registry;
 pub mod security;
 pub mod supervisor;
+pub mod telemetry;
 
 /// Core module contract version aligned with Python `kaiwen_gateway.core.CORE_CONTRACT_VERSION`.
 pub const CORE_CONTRACT_VERSION: &str = "1.0";

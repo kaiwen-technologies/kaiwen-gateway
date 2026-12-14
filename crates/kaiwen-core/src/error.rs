@@ -102,6 +102,20 @@ pub enum CoreError {
         /// Sanitized static reason omitting raw identifiers or exception text.
         reason: &'static str,
     },
+    /// Operation rejected because the gateway instance is `DRAINING` or `STOPPED`.
+    InstanceDraining,
+    /// Attempted an invalid state transition in [`crate::draining::InstanceDrainState`].
+    InvalidDrainTransition {
+        /// Current canonical drain state name.
+        from: &'static str,
+        /// Requested canonical target drain state name.
+        to: &'static str,
+    },
+    /// Internal drain orchestration failure (distinct from unresolved connection outcomes).
+    DrainFailed {
+        /// Sanitized static failure reason omitting raw identifiers.
+        reason: &'static str,
+    },
 }
 
 impl CoreError {
@@ -209,6 +223,18 @@ impl fmt::Display for CoreError {
             }
             Self::ConnectionLifecycle { reason } => {
                 write!(f, "Connection lifecycle error: {reason}")
+            }
+            Self::InstanceDraining => {
+                write!(
+                    f,
+                    "Operation rejected: gateway instance is draining or stopped"
+                )
+            }
+            Self::InvalidDrainTransition { from, to } => {
+                write!(f, "Invalid instance drain transition from {from} to {to}")
+            }
+            Self::DrainFailed { reason } => {
+                write!(f, "Instance drain orchestration failed: {reason}")
             }
         }
     }
