@@ -116,6 +116,20 @@ pub enum CoreError {
         /// Sanitized static failure reason omitting raw identifiers.
         reason: &'static str,
     },
+    /// Hook registration failed (invalid hook name, duplicate name, or registry capacity exceeded).
+    HookRegistration {
+        /// Sanitized static failure reason omitting raw identifiers.
+        reason: &'static str,
+    },
+    /// Connection lifecycle was vetoed or aborted by a veto-only hook.
+    HookVetoed {
+        /// Canonical hook stage (`before_connect`, `after_authorize`, or `on_connected`).
+        stage: &'static str,
+        /// Sanitized finite veto reason omitting raw claims or identifiers.
+        reason: &'static str,
+    },
+    /// Hook registry lock was poisoned by a panic; fails closed without bypassing policy.
+    HookRegistryPoisoned,
 }
 
 impl CoreError {
@@ -139,6 +153,7 @@ impl CoreError {
 }
 
 impl fmt::Display for CoreError {
+    #[allow(clippy::too_many_lines)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Configuration {
@@ -235,6 +250,15 @@ impl fmt::Display for CoreError {
             }
             Self::DrainFailed { reason } => {
                 write!(f, "Instance drain orchestration failed: {reason}")
+            }
+            Self::HookRegistration { reason } => {
+                write!(f, "Hook registration rejected: {reason}")
+            }
+            Self::HookVetoed { stage, reason } => {
+                write!(f, "Connection vetoed at hook stage '{stage}': {reason}")
+            }
+            Self::HookRegistryPoisoned => {
+                write!(f, "Hook registry state is poisoned; failing closed")
             }
         }
     }
