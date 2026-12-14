@@ -136,11 +136,14 @@ impl ManagedSessionSupervisor {
     }
 }
 
-/// Explicit post-admission rollback classification (`GW1.4 R1`, P1).
+/// Explicit post-admission rollback classification (`GW1.4 R1/R2`).
 pub enum RollbackStatus {
     /// Supervisor reached `Closed` + `ConfirmedClean` and released its admission lease cleanly.
     ReleasedClean(ConnectionOutcome),
-    /// Rollback ran, but resources remain unresolved and the admission lease is conservatively
+    /// Supervisor recorded a logical `Failed` outcome (e.g. `FailedButResourceVerified`), but
+    /// resource termination was `ConfirmedClean` and the admission lease was released cleanly.
+    ReleasedWithFailedOutcome(ConnectionOutcome),
+    /// Rollback ran, but resources remain unresolved or the admission lease is still conservatively
     /// retained. Preserves direct supervisor access; callers may also recover via
     /// `InstanceDrainCoordinator::request_external_isolation_handoff`.
     UnresolvedRetained {
@@ -234,6 +237,9 @@ pub struct FakeTransportHarness {
     call_authorizer: Arc<dyn CallAuthorizationPort + Send + Sync>,
     principal_authorizer: Arc<dyn PrincipalAuthorizationPort + Send + Sync>,
     sessions: Mutex<Vec<Arc<FakeSessionHandle>>>,
+    /// Optional controlled synchronization pause invoked right before inserting a newly spawned
+    /// session into `sessions` (used to test connect/drain registration races deterministically).
+    before_session_register_pause: Option<(Arc<Barrier>, Arc<Barrier>)>,
 }
 
 impl FakeTransportHarness {
@@ -251,7 +257,17 @@ impl FakeTransportHarness {
             call_authorizer,
             principal_authorizer,
             sessions: Mutex::new(Vec::new()),
+            before_session_register_pause: None,
         }
+    }
+
+    pub fn with_before_session_register_pause(
+        mut self,
+        entered: Arc<Barrier>,
+        release: Arc<Barrier>,
+    ) -> Self {
+        self.before_session_register_pause = Some((entered, release));
+        self
     }
 
     pub fn coordinator(&self) -> &Arc<InstanceDrainCoordinator> {
@@ -431,12 +447,15 @@ impl FakeTransportHarness {
             Ok(outcome) => {
                 let event = DisconnectEvent::new(sup.connection_id(), sup.kind(), &outcome);
                 let _ = hooks.run_on_disconnect(&event);
-                let is_clean = outcome.state() == ConnectionState::Closed
-                    && outcome.termination_confirmation()
-                        == TerminationConfirmation::ConfirmedClean
-                    && sup.accounting().is_ok_and(|acc| !acc.lease_active);
-                if is_clean {
-                    RollbackStatus::ReleasedClean(outcome)
+                let lease_released = sup.accounting().is_ok_and(|acc| !acc.lease_active);
+                let confirmed_clean =
+                    outcome.termination_confirmation() == TerminationConfirmation::ConfirmedClean;
+                if lease_released && confirmed_clean {
+                    if outcome.state() == ConnectionState::Closed {
+                        RollbackStatus::ReleasedClean(outcome)
+                    } else {
+                        RollbackStatus::ReleasedWithFailedOutcome(outcome)
+                    }
                 } else {
                     RollbackStatus::UnresolvedRetained {
                         outcome,
@@ -509,7 +528,22 @@ impl FakeTransportHarness {
             worker_thread: Mutex::new(Some(handle)),
             disconnect_notified: Arc::new(AtomicBool::new(false)),
         });
-        self.sessions.lock().unwrap().push(Arc::clone(&session));
+
+        // Optional deterministic test pause right before registering into `sessions`.
+        if let Some((entered, release)) = &self.before_session_register_pause {
+            entered.wait();
+            release.wait();
+        }
+
+        // Register under `sessions` lock, then drop lock before post-registration reconciliation.
+        {
+            self.sessions.lock().unwrap().push(Arc::clone(&session));
+        }
+
+        // P2-C: Post-registration terminal-outcome reconciliation strictly outside all locks.
+        // If `drain()` raced and terminated this connection before it entered `sessions`, this
+        // guarantees `on_disconnect` is not lost while `AtomicBool::swap` preserves at-most-once.
+        let _ = session.notify_disconnect_if_terminated();
         session
     }
 

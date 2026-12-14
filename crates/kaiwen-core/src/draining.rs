@@ -399,6 +399,7 @@ struct TelemetryCounters {
     confirmed_clean_total: u64,
     unverified_termination_total: u64,
     quarantined_recovered_total: u64,
+    managed_isolation_recovered_total: u64,
     terminal_outcomes: TerminalOutcomeBreakdown,
 }
 
@@ -1359,9 +1360,9 @@ impl InstanceDrainCoordinator {
             let released = sup.request_external_isolation_handoff(authorizer, boundary)?;
             if released {
                 if let Ok(mut guard) = self.state.lock() {
-                    guard.counters.quarantined_recovered_total += 1;
+                    guard.counters.managed_isolation_recovered_total += 1;
                 }
-                self.emit_telemetry(TelemetryEvent::QuarantinedConnectionRecovered);
+                self.emit_telemetry(TelemetryEvent::ManagedIsolationRecovered);
                 return Ok(true);
             }
         }
@@ -1422,6 +1423,7 @@ impl InstanceDrainCoordinator {
                 c.confirmed_clean_total,
                 c.unverified_termination_total,
                 c.quarantined_recovered_total,
+                c.managed_isolation_recovered_total,
                 c.terminal_outcomes,
             );
             (
@@ -1466,7 +1468,8 @@ impl InstanceDrainCoordinator {
             confirmed_clean_total: counters_snapshot.9,
             unverified_termination_total: counters_snapshot.10,
             quarantined_recovered_total: counters_snapshot.11,
-            terminal_outcomes: counters_snapshot.12,
+            managed_isolation_recovered_total: counters_snapshot.12,
+            terminal_outcomes: counters_snapshot.13,
             drain_state,
         })
     }

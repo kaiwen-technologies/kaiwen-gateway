@@ -36,7 +36,7 @@ use kaiwen_core::supervisor::{
     CleanupOutcome, ExternalIsolationAuthorizer, ExternalIsolationBoundary,
     ExternalIsolationDecision, IsolationHandoffRequest,
 };
-use kaiwen_core::telemetry::{ReadinessReason, ReadinessStatus};
+use kaiwen_core::telemetry::{ReadinessReason, ReadinessStatus, TelemetryEvent, TelemetrySink};
 use serde_json::Value;
 
 struct StaticAuth {
@@ -759,9 +759,65 @@ impl ExternalIsolationAuthorizer for ApprovingIsoAuthorizer {
     }
 }
 
+struct RecordingTelemetrySink {
+    events: Mutex<Vec<TelemetryEvent>>,
+}
+impl RecordingTelemetrySink {
+    fn new() -> Self {
+        Self {
+            events: Mutex::new(Vec::new()),
+        }
+    }
+    fn snapshot(&self) -> Vec<TelemetryEvent> {
+        self.events.lock().unwrap().clone()
+    }
+}
+impl TelemetrySink for RecordingTelemetrySink {
+    fn record(&self, event: TelemetryEvent) {
+        self.events.lock().unwrap().push(event);
+    }
+}
+
+fn build_harness_with_sink(
+    hooks: Arc<HookRegistry>,
+    sink: Arc<RecordingTelemetrySink>,
+) -> FakeTransportHarness {
+    let ctrl = AdmissionController::with_limits(4, 4).unwrap();
+    let coord = Arc::new(
+        InstanceDrainCoordinator::with_controller(
+            ctrl,
+            DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+            LifecyclePolicy::default(),
+        )
+        .unwrap()
+        .with_telemetry_sink(sink as Arc<dyn TelemetrySink>),
+    );
+    FakeTransportHarness::new(
+        coord,
+        hooks,
+        Arc::new(StaticAuth {
+            provider: "provider-gw14",
+            fail: false,
+        }),
+        Arc::new(StrictCallAuth {
+            provider: "provider-gw14",
+            tenant: "tenant-alpha",
+            call: "call-alpha",
+            scopes: &["voice:connect"],
+        }),
+        Arc::new(StrictPrincipalAuth {
+            provider: "provider-gw14",
+            tenant: "tenant-alpha",
+            principal: "user-alpha",
+            scopes: &["events:subscribe"],
+        }),
+    )
+}
+
 #[test]
 fn p1_unresolved_rollback_after_on_connected_veto_retains_lease_and_recovers_via_coordinator() {
     for (conn_name, is_call) in [("conn-p1-call", true), ("conn-p1-prin", false)] {
+        let sink = Arc::new(RecordingTelemetrySink::new());
         let hooks = Arc::new(HookRegistry::new());
         hooks
             .register(
@@ -769,14 +825,7 @@ fn p1_unresolved_rollback_after_on_connected_veto_retains_lease_and_recovers_via
                 Arc::new(VetoOnConnectedHook),
             )
             .unwrap();
-        let harness = build_harness(
-            4,
-            4,
-            DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
-            LifecyclePolicy::default(),
-            hooks,
-            false,
-        );
+        let harness = build_harness_with_sink(hooks, Arc::clone(&sink));
         let mut req = if is_call {
             SimulatedConnectRequest::call(conn_name, None)
         } else {
@@ -841,13 +890,157 @@ fn p1_unresolved_rollback_after_on_connected_veto_retains_lease_and_recovers_via
             ),
             Ok(false)
         );
+        // P2-B: Managed supervisor recovery increments managed_isolation_recovered_total, NOT
+        // quarantined_recovered_total (quarantined_connections was 0).
         let snap = coord.telemetry_snapshot().unwrap();
         assert_eq!(snap.active_connections, 0);
         assert_eq!(snap.unresolved_connections, 0);
-        assert_eq!(snap.quarantined_recovered_total, 1);
+        assert_eq!(snap.quarantined_recovered_total, 0);
+        assert_eq!(snap.managed_isolation_recovered_total, 1);
         assert_eq!(snap.failed_total, 1);
         assert_eq!(snap.closed_total, 0);
         assert_eq!(snap.terminal_outcomes.total(), 1);
+        let events = sink.snapshot();
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| **e == TelemetryEvent::ManagedIsolationRecovered)
+                .count(),
+            1
+        );
+        assert_eq!(
+            events
+                .iter()
+                .filter(|e| **e == TelemetryEvent::QuarantinedConnectionRecovered)
+                .count(),
+            0
+        );
+    }
+}
+
+#[test]
+fn p2_a_rollback_failed_but_resource_verified_classifies_as_released_with_failed_outcome() {
+    for (conn_name, is_call) in [("conn-p2a-call", true), ("conn-p2a-prin", false)] {
+        let hooks = Arc::new(HookRegistry::new());
+        hooks
+            .register(
+                HookName::new("veto-oc").unwrap(),
+                Arc::new(VetoOnConnectedHook),
+            )
+            .unwrap();
+        let harness = build_harness(
+            4,
+            4,
+            DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+            LifecyclePolicy::default(),
+            hooks,
+            false,
+        );
+        let mut req = if is_call {
+            SimulatedConnectRequest::call(conn_name, None)
+        } else {
+            SimulatedConnectRequest::principal(conn_name, None)
+        };
+        req.pre_registered_cleanups
+            .push(Box::new(|| CleanupOutcome::FailedButResourceVerified));
+
+        let failure = harness
+            .connect_detailed(req)
+            .err()
+            .expect("on_connected veto must fail connect");
+        assert_eq!(
+            failure.error,
+            CoreError::HookVetoed {
+                stage: "on_connected",
+                reason: "maintenance_mode",
+            }
+        );
+        let RollbackStatus::ReleasedWithFailedOutcome(outcome) =
+            failure.rollback.expect("rollback status present")
+        else {
+            panic!("expected ReleasedWithFailedOutcome, not UnresolvedRetained");
+        };
+        assert_eq!(outcome.state(), ConnectionState::Failed);
+        assert_eq!(outcome.reason(), TerminalReason::CleanupFailed);
+        assert_eq!(
+            outcome.termination_confirmation(),
+            TerminationConfirmation::ConfirmedClean
+        );
+        assert_eq!(
+            harness
+                .coordinator()
+                .admission_snapshot()
+                .unwrap()
+                .active_connections,
+            0
+        );
+    }
+}
+
+#[test]
+fn p2_c_connect_drain_registration_race_delivers_on_disconnect_once_for_call_and_principal() {
+    struct CountingDisconnectHook {
+        count: AtomicUsize,
+    }
+    impl ConnectionHook for CountingDisconnectHook {
+        fn on_disconnect(&self, _event: &DisconnectEvent<'_>) {
+            self.count.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    for (conn_name, is_call) in [("conn-p2c-call", true), ("conn-p2c-prin", false)] {
+        let disc_hook = Arc::new(CountingDisconnectHook {
+            count: AtomicUsize::new(0),
+        });
+        let hooks = Arc::new(HookRegistry::new());
+        hooks
+            .register(
+                HookName::new("count-disc").unwrap(),
+                Arc::clone(&disc_hook) as Arc<dyn ConnectionHook>,
+            )
+            .unwrap();
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let harness = Arc::new(
+            build_harness(
+                4,
+                4,
+                DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+                LifecyclePolicy::default(),
+                hooks,
+                false,
+            )
+            .with_before_session_register_pause(Arc::clone(&entered), Arc::clone(&release)),
+        );
+
+        let h_conn = Arc::clone(&harness);
+        let conn_t = thread::spawn(move || {
+            let req = if is_call {
+                SimulatedConnectRequest::call(conn_name, None)
+            } else {
+                SimulatedConnectRequest::principal(conn_name, None)
+            };
+            h_conn.connect(req).expect("connected before drain")
+        });
+
+        // 1. Pause right after worker started, BEFORE session enters `harness.sessions`.
+        entered.wait();
+        // 2. Drain completes and terminates the coordinator-managed supervisor while `sessions` is empty!
+        let report = harness.drain().expect("drain ok");
+        assert_eq!(report.initial_connections, 1);
+        assert_eq!(report.force_closed, 1);
+        assert_eq!(disc_hook.count.load(Ordering::Acquire), 0);
+
+        // 3. Release connect -> post-registration reconciliation fires on_disconnect ONCE!
+        release.wait();
+        let sess = conn_t.join().expect("connect joined");
+        assert_eq!(disc_hook.count.load(Ordering::Acquire), 1);
+
+        // 4. Repeated drain / notify checks never fire on_disconnect a second time.
+        let _ = sess.notify_disconnect_if_terminated();
+        let _ = harness.drain().expect("idempotent drain");
+        assert_eq!(disc_hook.count.load(Ordering::Acquire), 1);
+        harness.join_all_workers();
     }
 }
 
