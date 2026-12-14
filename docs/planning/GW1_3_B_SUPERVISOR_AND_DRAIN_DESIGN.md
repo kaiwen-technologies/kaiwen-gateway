@@ -1,8 +1,9 @@
 # GW1.3-B Proposed Design: Connection Supervision, Instance Draining & Telemetry
 
-- **Status:** Split into two bounded slices:
-  - **GW1.3-B1 (Merged in PR #94):** Worker supervision, cooperative cancellation, LIFO cleanup, durable drop-quarantine, host-authorized generation-bound external isolation, and synchronized termination-gated lease ownership (`crates/kaiwen-core/src/supervisor.rs`).
-  - **GW1.3-B2 (Implemented in this PR; pending maintainer review):** `InstanceDrainCoordinator`, `DrainPolicy`, `DrainReport`, bounded-cardinality `CoreTelemetrySnapshot`, `TelemetrySink`, and truthful `ReadinessStatus` (`crates/kaiwen-core/src/draining.rs`, `crates/kaiwen-core/src/telemetry.rs`). No HTTP/WebSocket transport or production traffic runtime is implemented in GW1.3.
+- **Status:** Complete (both bounded slices merged into `main`):
+  - **GW1.3-B1 (Complete — merged in PR #94 / `d73826c9edc1f48972296252105ff699fb94069b`):** Worker supervision, cooperative cancellation, LIFO cleanup, durable drop-quarantine, host-authorized generation-bound external isolation, and synchronized termination-gated lease ownership (`crates/kaiwen-core/src/supervisor.rs`).
+  - **GW1.3-B2 (Complete — merged in PR #95 / `f5819c9b40768a593a0872b071a316c6242c3583`):** `InstanceDrainCoordinator`, `DrainPolicy`, `DrainReport`, bounded-cardinality `CoreTelemetrySnapshot` (including fixed `[u64; 63]` `TerminalOutcomeBreakdown`), panic-isolated `TelemetrySink`, and truthful `ReadinessStatus` (`crates/kaiwen-core/src/draining.rs`, `crates/kaiwen-core/src/telemetry.rs`).
+  - *Scope boundary:* Rust Core contract completion for `GW1.3` (`G03`/`G17`) does **not** establish production readiness or real network transport validation (`GW2`–`GW8`). No HTTP/WebSocket transport or production traffic runtime is implemented in `GW1.3`.
 - **Frozen Scope:** `G03` (Admission, quotas, concurrency, backpressure and drain) & `G17` (Observability, health, tracing and metrics)
 - **Target Crate:** `crates/kaiwen-core` (`#![forbid(unsafe_code)]`, pure `std` preferred under `D10`)
 - **Authoritative Python Baseline:** `src/kaiwen_gateway/core/admission.py`, `src/kaiwen_gateway/core/lifecycle.py`, `src/kaiwen_gateway/core/draining.py`, `src/kaiwen_gateway/core/module_lifecycle.py`
