@@ -48,10 +48,18 @@ Before implementing any Rust worker supervisor or drain coordinator, the design 
   - The connection transitions to `ConnectionState::Failed` with `TerminalReason::Timeout` and `TerminationConfirmation::UnverifiedOrUnresolved`.
   - The supervisor retains the worker's completion slot in an unresolved registry so late exits can be observed and accounted for if the worker eventually terminates.
 
-### 2.3 Bounded Wait vs. Guaranteed Termination
+### 2.3 Bounded Observation vs. Blocking Cleanup & Guaranteed Termination
 
-- `cleanup_timeout` and `force_close_timeout` are strictly **bounded observation deadlines**, not preemptive kill deadlines.
-- `close()` and `drain()` return within their configured wait bounds for the *caller* (provided cleanup callbacks do not block the calling thread — see §2.8), while truthfully reporting whether all workers actually terminated (`ConfirmedClean`) or remain live (`UnverifiedOrUnresolved`).
+- `cleanup_timeout`, `grace_period`, and `force_close_timeout` are **bounded observation deadlines**, never preemptive kill deadlines.
+- **No unconditional bounded `close()` / `drain()` duration claim:** When synchronous user cleanup callbacks execute on the teardown thread, a callback that blocks indefinitely (for example, on a synchronous socket/mutex/FFI call) will delay the teardown thread until it returns. This design does **not** claim unconditional wall-clock termination of blocking callbacks and does **not** spawn detached, untracked threads to simulate timeouts.
+- **Explicit Three-Way Outcome Distinction:**
+  1. **Completed cleanup (`ConfirmedClean` -> `ConnectionState::Closed`):** All cooperative workers signaled exit and all LIFO cleanup callbacks returned without error within the monotonic deadline, and the capacity lease was released.
+  2. **Timed-out observation (`UnverifiedOrUnresolved` -> `ConnectionState::Failed` + `TerminalReason::Timeout`):** Either cooperative worker wait (`Condvar::wait_timeout_while`) expired before all workers exited, or the monotonic `Instant` deadline expired *between* LIFO cleanup callbacks (so remaining callbacks were skipped or not confirmed finished).
+  3. **Blocked/unresolved cleanup:** A synchronous cleanup callback is still executing on the teardown thread. It is never falsely reported as terminated; the capacity lease remains retained and conservative unresolved accounting is preserved.
+- **Implementable Mechanism & Testability:**
+  - Cooperative worker waits use `Condvar::wait_timeout_while` bounded by monotonic `Instant` (deterministically testable with a `Barrier`-held worker that exits only after timeout).
+  - Inter-callback deadline checks compare `Instant::now() >= deadline` before each LIFO callback (deterministically testable by advancing past a short deadline before a subsequent callback).
+  - Blocking-callback behavior is tested with a `Barrier`-controlled callback to verify that single-flight observers never receive a false `Closed` / `ConfirmedClean` outcome and that the lease remains active until the callback actually unblocks.
 
 ### 2.4 Lease Ownership & Release After Actual Worker Termination
 
@@ -74,28 +82,71 @@ Before implementing any Rust worker supervisor or drain coordinator, the design 
   - `failed_outcomes`: orthogonal count of connections in `ConnectionState::Failed`.
   - `active_leases_remaining`: exact count of leases still active in `AdmissionController` at drain completion.
 
-### 2.6 Single-Flight Close & Drain Semantics
+### 2.6 Single-Flight Close & Drain Semantics (Including Blocked Cleanup)
 
 - **`ConnectionSupervisor::close(reason)`:**
-  - Idempotent and single-flight: the first caller transitions `Admitted|Active -> Closing` and runs teardown; concurrent callers block on a `Condvar` until the single teardown completes and receive the identical immutable `ConnectionOutcome`.
+  - Idempotent and single-flight: the first caller transitions `Admitted|Active -> Closing` under the supervisor lock, releases the lock, and runs teardown; concurrent callers wait on the supervisor's completion `Condvar` until the single teardown records its immutable `ConnectionOutcome`.
   - Calling `close()` in `New` or `Authenticating` transitions directly to `Rejected` (`NotApplicable`).
 - **`InstanceDrainCoordinator::drain(policy)`:**
-  - Idempotent and single-flight: the first caller transitions `Accepting -> Draining` and executes the multi-phase drain; concurrent or subsequent callers wait on the coordinator's `Condvar` and receive the identical immutable `DrainReport`.
+  - Idempotent and single-flight: the first caller transitions `Accepting -> Draining` under the drain lock, releases the lock, and executes the multi-phase drain; concurrent or subsequent callers wait on the coordinator's completion `Condvar` and receive the identical immutable `DrainReport`.
+- **Behavior of Concurrent Single-Flight Callers When Cleanup Remains Blocked:**
+  - If the underlying teardown thread is blocked inside a non-cooperative synchronous cleanup callback, concurrent callers of `close()` / `drain()` MUST NOT spawn a second teardown, MUST NOT detach untracked threads to fake a timeout, MUST NOT release the capacity lease, and MUST NOT receive a false `Closed` / `ConfirmedClean` outcome.
+  - Standard `close()` / `drain()` callers wait on the single-flight completion `Condvar` until the teardown finishes.
+  - Where a caller requires a bounded observation wait even while underlying teardown is blocked, GW1.3-B may expose an explicit bounded-wait observer (`wait_closed_timeout(Duration)` / `wait_stopped_timeout(Duration)`) that returns `Ok(Some(outcome_or_report))` if completed or `Ok(None)` (in-progress / unresolved observation) upon wait expiry — preserving single-flight ownership, active lease retention, and conservative unresolved accounting.
 
-### 2.7 Admission / Drain Lock Ordering & Linearization
+### 2.7 Atomic Admission / Drain Linearization & Lock Ordering (P1-Corrected)
 
-- **Strict Lock Hierarchy (Deadlock-Free):**
-  1. `InstanceDrainCoordinator` state lock (outermost, short critical sections only).
-  2. `AdmissionController` state lock (inner, O(1) map operations only).
-  3. `ConnectionSupervisor` state lock (leaf, O(1) state transitions only).
-- **Linearization:** `admit_connection()` acquires the drain lock only to check `InstanceDrainState::Accepting`, reserve the connection ID in the managed inventory, and release the drain lock before invoking `AdmissionController::acquire()` or any startup work. Once `drain()` flips the state to `Draining` under the drain lock, all subsequent admission calls fail atomically with `CoreError::InstanceDraining` with zero capacity allocation.
-- **No Lock Held Across Blocking Calls:** Neither the drain lock, admission lock, nor supervisor lock is ever held while invoking user callbacks, waiting on `Condvar` deadlines, or joining worker threads.
+#### Strict Global Lock Hierarchy (Deadlock-Free)
+
+All GW1.3-B code obeys a single strict lock acquisition order:
+
+1. **Level 1 (Outermost):** `InstanceDrainCoordinator` state lock (short O(1) critical sections only).
+2. **Level 2 (Middle):** `AdmissionController` state lock (short O(1) `HashMap` check-and-reserve / release only; zero I/O, zero callbacks, zero waits).
+3. **Level 3 (Leaf):** `ConnectionSupervisor` state lock (short O(1) state-machine transitions only).
+
+No code path may acquire Level 1 while holding Level 2 or Level 3, and no code path may acquire Level 2 while holding Level 3.
+
+#### Coherent Admission Linearization Point
+
+`InstanceDrainCoordinator::admit_connection()` and `admit_principal_connection()` execute a single atomic admission transaction with **no window** between checking `Accepting` and reserving admission capacity:
+
+1. **Pre-lock validation (zero locks held):** Validate all non-blocking inputs (`VerifiedConnectionContext` / `VerifiedPrincipalContext`, `LifecyclePolicy`).
+2. **Acquire Level 1 (`InstanceDrainCoordinator` lock):**
+   a. **Recheck drain state:** If `state != InstanceDrainState::Accepting`, drop Level 1 and return `Err(CoreError::InstanceDraining)` with zero capacity allocation and zero inventory mutation.
+   b. **Check coordinator duplicate:** If `connection_id` is already present in `managed_supervisors`, drop Level 1 and return `Err(CoreError::DuplicateConnectionAdmission)`.
+   c. **Acquire Level 2 (`AdmissionController` lock) and reserve capacity atomically:** Call `controller.acquire(context)` (or `acquire_principal(context)`). Because Level 2 performs only O(1) in-memory map checks and reservation, holding Level 1 across this call is strictly non-blocking and obeys `Level 1 -> Level 2`.
+   d. **Release Level 2 immediately.** If `acquire*` returned an error (duplicate, global limit, tenant limit, or poisoned), drop Level 1 and return that error with zero inventory mutation and zero leaked lease.
+   e. **Establish supervisor ownership before releasing Level 1:** Construct the `ConnectionSupervisor` / `PrincipalConnectionSupervisor` already owning the acquired lease (in `ConnectionState::Admitted`) and insert it into `managed_supervisors`.
+3. **Release Level 1.**
+4. **Post-lock execution (zero admission/drain locks held):** All worker spawning, external I/O, user cleanup callbacks, and `Condvar` waits happen strictly outside Level 1 and Level 2.
+
+#### Rollback & Panic Guarantees
+
+- **Error before insertion (steps 2a–2d):** No lease is acquired and no supervisor is inserted.
+- **Panic inside transaction:** Mutexes poison fail-closed (`AdmissionStatePoisoned` / coordinator fail-closed) without silently resetting accounting; any in-flight lease not yet handed to a live worker is cleaned up only if the admission lock is unpoisoned (never mutating poisoned state).
+- **Drain linearization:** `drain()` acquires Level 1, transitions `Accepting -> Draining`, snapshots `managed_supervisors` (which already contains every admitted supervisor with its owned lease), and releases Level 1 **before** waiting on Phase 1 (`grace_period`) or invoking Phase 2 (`close()`). Therefore, no admission can ever acquire a capacity lease after the instance transitions to `Draining`.
+
+#### Mandatory Concurrency Race Regression Matrix (GW1.3-B)
+
+All six scenarios MUST be implemented in GW1.3-B using deterministic `std::sync::Barrier` / controlled scheduling hooks (no timing-sensitive sleeps):
+
+| # | Race Scenario | Required Deterministic Assertion |
+| :--- | :--- | :--- |
+| 1 | **Admission wins linearization before `drain()`** | Supervisor enters `Admitted` with owned lease, is included in `DrainReport.initial_connections`, and is drained/accounted in the cohort. |
+| 2 | **`drain()` wins linearization before admission** | Subsequent `admit_connection()` / `admit_principal_connection()` returns `CoreError::InstanceDraining` with `0` allocated capacity and `0` managed supervisors added. |
+| 3 | **Admission acquisition/construction fails** | Global/tenant/duplicate failure leaves `0` leaked leases in `AdmissionController` and `0` unmanaged supervisors in `InstanceDrainCoordinator`. |
+| 4 | **Concurrent N-thread admission racing with `drain()`** | Every admitted connection is in the drain cohort; zero post-`Draining` capacity acquisitions occur; final `active_connections == 0` when workers cooperate. |
+| 5 | **Cancellation or panic at each transaction boundary** | Pre-lock, mid-startup, and post-admit failures/panics preserve exact capacity accounting or fail closed on mutex poison without silent accounting drift. |
+| 6 | **No locks held during callbacks or blocking waits** | User cleanup callbacks and active workers execute `controller.snapshot()` / concurrent `admit_connection()` without deadlocking, proving neither Level 1 nor Level 2 is held during callbacks or waits. |
 
 ### 2.8 LIFO Cleanup, Panics, Poison Handling & Callback Blocking
 
-- Registered cleanup resources execute in strict **LIFO** (`reversed`) order after worker wait completes.
-- Each callback executes inside `std::panic::catch_unwind` (where unwind-safe) without holding internal locks; a panic or returned error marks the outcome `ConnectionState::Failed` + `TerminalReason::CleanupFailed` while still attempting remaining cleanup callbacks.
-- **Honest Callback Blocking Caveat:** Synchronous Rust cleanup callbacks invoked on the teardown thread cannot be forcibly preempted mid-call if they block indefinitely. The design will document explicitly that `cleanup_timeout` is checked *between* LIFO cleanup callbacks (and when waiting for cooperative workers), not as a preemptive kill switch inside a blocking synchronous callback.
+- Registered cleanup resources execute in strict **LIFO** (`reversed`) order after the cooperative worker wait completes, with **zero** admission, drain, or supervisor locks held.
+- Each callback executes inside `std::panic::catch_unwind` (where unwind-safe); a panic or returned error marks the outcome `ConnectionState::Failed` + `TerminalReason::CleanupFailed` while still attempting remaining cleanup callbacks within the remaining monotonic deadline.
+- **Explicit Blocking-Callback Contract:** Synchronous Rust cleanup callbacks invoked on the teardown thread cannot be forcibly preempted mid-call if they block indefinitely:
+  - `cleanup_timeout` is enforced *between* LIFO cleanup callbacks (never mid-call inside a blocking callback).
+  - No detached, untracked thread is spawned to simulate a timeout on a blocking callback.
+  - While a callback remains blocked, the teardown is unresolved, the capacity lease is **not** released, and `ConnectionState::Closed` is **never** recorded.
 - **Lock Poisoning:** Consistent with `GW1.3-A`, poisoned mutexes fail closed (`AdmissionStatePoisoned` / `Failed` / `Stopped`) without silently resetting accounting state.
 
 ### 2.9 Accurate Deadline Semantics
