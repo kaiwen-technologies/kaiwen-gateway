@@ -1,6 +1,8 @@
 # GW1.3-B Proposed Design: Connection Supervision, Instance Draining & Telemetry
 
-- **Status:** Proposed (GW1.3-A design deliverable; **not yet implemented**; requires separate maintainer authorization before GW1.3-B implementation)
+- **Status:** Split into two bounded slices:
+  - **GW1.3-B1 (Implemented in this PR):** Worker supervision, cooperative cancellation, LIFO cleanup, and termination-gated lease ownership (`crates/kaiwen-core/src/supervisor.rs`).
+  - **GW1.3-B2 (Proposed handoff; NOT YET IMPLEMENTED):** `InstanceDrainCoordinator`, `DrainReport`, coordinator-owned non-bypassable admission gate, and bounded-cardinality `G17` telemetry/readiness. Requires separate maintainer authorization.
 - **Frozen Scope:** `G03` (Admission, quotas, concurrency, backpressure and drain) & `G17` (Observability, health, tracing and metrics)
 - **Target Crate:** `crates/kaiwen-core` (`#![forbid(unsafe_code)]`, pure `std` preferred under `D10`)
 - **Authoritative Python Baseline:** `src/kaiwen_gateway/core/admission.py`, `src/kaiwen_gateway/core/lifecycle.py`, `src/kaiwen_gateway/core/draining.py`, `src/kaiwen_gateway/core/module_lifecycle.py`
@@ -30,14 +32,13 @@ Before implementing any Rust worker supervisor or drain coordinator, the design 
 
 ## 2. Detailed GW1.3-B Design (11 Required Dimensions)
 
-### 2.1 Worker Ownership & Cooperative Cancellation
+### 2.1 Worker Ownership, Resource Budget & Cooperative Cancellation
 
-- Each `ConnectionSupervisor` / `PrincipalConnectionSupervisor` owns a `CancellationToken` (`Arc<(Mutex<bool>, Condvar)>` + `Arc<AtomicBool>` fast-path) shared with its supervised workers.
-- Workers are spawned via a supervised wrapper that:
-  1. Checks the cancellation token cooperatively.
-  2. Captures completion status (`Normal`, `Error`, `Panicked` via `std::panic::catch_unwind` on unwind-safe boundaries) into a shared `WorkerCompletionSlot` (`Arc<(Mutex<Option<WorkerExit>>, Condvar)>`).
-  3. Signals completion on the `Condvar` and notifies the supervisor when exiting.
-- The supervisor retains ownership of worker completion slots (never detaching them into untracked background threads).
+- **Runtime-Agnostic Worker Registration (Zero Unbounded Thread-Per-Connection Spawning):**
+  - `kaiwen-core::supervisor` does **not** spawn OS threads internally (`std::thread::spawn` is used only in deterministic test harnesses, never as a default production architecture).
+  - Instead, `ConnectionSupervisor` / `PrincipalConnectionSupervisor` own a cooperative `CancellationToken` (`Arc<(Mutex<bool>, Condvar)>` + `Arc<AtomicBool>` fast-path) and issue single-ownership, non-`Clone` `WorkerGuard` handles (bounded by `MAX_SUPERVISED_WORKERS_PER_CONNECTION = 64`).
+  - Any execution substrate (deterministic test threads, bounded worker pools, or future GW2 async tasks) binds its worker execution to a `WorkerGuard` and reports explicit exit status (`Normal`, `Cancelled`, `Failed`, or automatic `Panicked` via `WorkerGuard::drop()` on unwind).
+  - **Acyclic Ownership Graph:** External `ConnectionSupervisor` and each `WorkerGuard` hold `Arc<SupervisorInner>`. `SupervisorInner` never holds `ConnectionSupervisor` or `WorkerGuard`, eliminating reference cycles that could silently leak memory or prevent eventual release.
 
 ### 2.2 Non-Cooperative Worker Handling
 
@@ -61,15 +62,27 @@ Before implementing any Rust worker supervisor or drain coordinator, the design 
   - Inter-callback deadline checks compare `Instant::now() >= deadline` before each LIFO callback (deterministically testable by advancing past a short deadline before a subsequent callback).
   - Blocking-callback behavior is tested with a `Barrier`-controlled callback to verify that single-flight observers never receive a false `Closed` / `ConfirmedClean` outcome and that the lease remains active until the callback actually unblocks.
 
-### 2.4 Lease Ownership & Release After Actual Worker Termination
+### 2.4 Termination-Gated Lease Ownership & Joint Obligation Release Contract (Corrected)
 
-- **GW1.3-A vs. GW1.3-B Ownership Transition:**
-  - In `GW1.3-A`, `AdmissionLease` / `PrincipalAdmissionLease` release on `Drop` because no workers exist yet.
-  - In `GW1.3-B`, once workers are attached to a supervisor, the capacity lease MUST be held by a shared **termination-gated lease holder** (`Arc<Mutex<Option<AdmissionLease>>>` or worker-counted guard) rather than released unconditionally on supervisor handle drop or timeout.
-- **Release Rule (Intentional Safety Improvement over Python):**
-  - If all workers confirm exit and cleanup completes: release the lease and mark `ConnectionState::Closed` (`ConfirmedClean`).
-  - If a worker fails to exit before `cleanup_timeout`: **retain the lease as active** (so `active_leases_remaining > 0` and the process cannot silently over-admit while live workers still consume resources), transition to `ConnectionState::Failed` (`UnverifiedOrUnresolved`), and release the lease only if/when the late-exiting worker's completion wrapper observes all workers finished.
-  - Dropping the `ConnectionSupervisor` handle while workers are still active MUST NOT drop the lease; the worker wrapper holds a reference to the termination-gated lease until actual exit.
+**Core Contract:** A capacity lease may be released **only** when **ALL** applicable worker-termination obligations **AND** **ALL** associated resource-cleanup obligations have been safely discharged, **or** when an explicitly validated external isolation boundary (`ExternalIsolationBoundary`) has assumed responsibility.
+
+A worker's exit alone is **never** sufficient to release admission capacity if any registered cleanup callback or resource-termination obligation remains active, pending, or unresolved. Conversely, cleanup completion alone is **never** sufficient to release capacity while any worker remains live.
+
+#### Precise Six-Case State & Release Matrix
+
+Note that an error return from a callback is not automatically proof of a live resource, and a success return is not automatically proof that an external resource has terminated; callers must classify cleanup results explicitly via `CleanupOutcome`:
+
+| # | Scenario | Worker / Cleanup Obligation State | Historical `ConnectionOutcome` | Capacity Lease Release Policy |
+| :--- | :--- | :--- | :--- | :--- |
+| 1 | **Cleanup succeeded** (`CleanupOutcome::ConfirmedClean`) | Obligation discharged (`outstanding_cleanups` decremented). | `Closed` (`ConfirmedClean`) if all workers & cleanups clean (or `Failed` if a prior worker failed). | Released **at most once** once `outstanding_workers == 0 && outstanding_cleanups == 0 && unresolved_cleanups == 0`. |
+| 2 | **Cleanup returned error, but resource termination independently verified** (`CleanupOutcome::FailedButResourceVerified`) | Resource obligation discharged (`unresolved_cleanups` NOT incremented). | `Failed` (`CleanupFailed`, `ConfirmedClean` if all workers exited). | Released **at most once** once `outstanding_workers == 0 && outstanding_cleanups == 0 && unresolved_cleanups == 0`. |
+| 3 | **Cleanup is still running** (blocked synchronous callback) | `cleanup_in_progress == true`, `outstanding_cleanups > 0`. | Not yet finalized (in `Closing`). | **Retained active** even if the last worker exits while cleanup is blocked. |
+| 4 | **Cleanup returned error and resources remain unresolved** (`CleanupOutcome::FailedResourceUnresolved`, callback panic, or skipped due to timeout) | `unresolved_cleanups > 0` (obligation NOT discharged). | `Failed` (`CleanupFailed` or `Timeout`, `UnverifiedOrUnresolved`). | **Retained active** until an explicit `ExternalIsolationBoundary` handoff assumes responsibility. |
+| 5 | **Worker timed out, then exited later** | At timeout: `outstanding_workers > 0`. On late exit: `outstanding_workers` decrements to `0`. | Historical `Failed` / `Timeout` / `UnverifiedOrUnresolved` is **immutable** (never rewritten!). Separate `ResourceAccountingSnapshot` updates cleanly. | Retained at timeout. On late exit, released **only if** all cleanup obligations are ALSO discharged (`outstanding_cleanups == 0 && unresolved_cleanups == 0`). |
+| 6 | **Supervisor handle dropped while obligations remain** | Live `WorkerGuard`s or active teardown thread still hold `Arc<SupervisorInner>`. | Preserved in shared state. | **Not prematurely released** while any worker or active teardown remains live. In GW1.3-B2, `InstanceDrainCoordinator` also retains unresolved supervisor handles in its inventory so unresolved cleanup leases are never dropped early. |
+
+- **At-most-once release under concurrency:** Lease release is serialized under the supervisor's obligation state (taking `Option<ManagedLease>` out before dropping the supervisor lock and calling `AdmissionLease::release()` outside the supervisor lock so `L3 -> L2` lock inversion never occurs!).
+- **Fail-closed poison handling:** If internal state is poisoned, release fails closed (`CoreError::AdmissionStatePoisoned` / `CoreError::ConnectionLifecycle`) rather than falsely reporting successful release.
 
 ### 2.5 Explicit Unresolved Connection States & Conservative Accounting
 
@@ -102,9 +115,17 @@ All GW1.3-B code obeys a single strict lock acquisition order:
 
 1. **Level 1 (Outermost):** `InstanceDrainCoordinator` state lock (short O(1) critical sections only).
 2. **Level 2 (Middle):** `AdmissionController` state lock (short O(1) `HashMap` check-and-reserve / release only; zero I/O, zero callbacks, zero waits).
-3. **Level 3 (Leaf):** `ConnectionSupervisor` state lock (short O(1) state-machine transitions only).
+3. **Level 3 (Leaf):** `ConnectionSupervisor` state lock (short O(1) state-machine transitions and obligation accounting only).
 
-No code path may acquire Level 1 while holding Level 2 or Level 3, and no code path may acquire Level 2 while holding Level 3.
+No code path may acquire Level 1 while holding Level 2 or Level 3, and no code path may acquire Level 2 while holding Level 3. (In `supervisor.rs`, taking the `Option<ManagedLease>` out under Level 3 and releasing Level 3 *before* calling `lease.release()` ensures Level 3 is never held while acquiring Level 2.)
+
+**Lock Contention Honesty (GW1.3-B2 Gate D):** A mutex acquisition can still wait under thread contention; short O(1) critical sections guarantee deadlock freedom and zero callback/I/O blocking under locks, not strict lock-free or hard real-time latency bounds.
+
+#### Coordinator-Owned Non-Bypassable Admission Gate (GW1.3-B2 Gate B)
+
+- The drain admission guarantee applies strictly to coordinator-managed entrypoints.
+- In `GW1.3-B2`, `InstanceDrainCoordinator` MUST **own** its `AdmissionController` instance (e.g., `InstanceDrainCoordinator::from_config(&CoreConfig)` / `with_controller(AdmissionController)`), exposing read-only inspection (`admission_snapshot()`, `active_connections_for_tenant()`) rather than `&AdmissionController` or mutable acquisition handles, so managed integration paths cannot bypass the drain gate by calling `AdmissionController::acquire()` directly while `Draining` or `Stopped`.
+- `GW1.3-B2` MUST separate immutable historical `DrainReport` snapshots from live `current_unresolved_connections()` / `current_active_leases()` counters so late worker exits update live resource accounting without rewriting historical reports.
 
 #### Coherent Admission Linearization Point
 
