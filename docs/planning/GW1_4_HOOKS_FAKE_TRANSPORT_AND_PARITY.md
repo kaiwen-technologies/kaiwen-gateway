@@ -1,6 +1,6 @@
 # GW1.4 — Veto-Only Hooks, Fake Transport & Golden Parity (`G15`, `G16`)
 
-- **Status:** Implemented in `feat/gw1-4-hooks-fake-transport-parity` (Draft PR; **NOT** merged; `GW1.4` and `GW1` remain `In progress` until post-merge acceptance)
+- **Status:** **Complete** — merged in `PR #97` (`d74b19cde2c3040804c7afe29beb33ff268f46b1`); post-merge 7/7 CI verified (`Rust CI` `49414339855` + `Fast CI` `49414339838`); **GW1 Rust Core Pilot Closed** (`GW2`–`GW8` remain `Not started` pending separate maintainer authorization)
 - **Verified Baseline:** `main` at `b7ccb5fbc850707b646c7bdc0ba1bfdd9bd11b3e` (`GW1.3` PR `#95` / `#96` Complete)
 - **Frozen Scope:** `G15` (extension hook boundary), `G16` (security & secret-safe boundaries), and remaining `GW1` pilot exit criteria
 - **Authoritative Runtime:** Python `kaiwen-gateway==0.1.0b2` remains the default runtime
@@ -95,13 +95,15 @@ The dev/test-only `FakeTransportHarness` (`crates/kaiwen-core/tests/common/fake_
 
 ---
 
-## 5. GW1 Pilot Exit Checklist (Closure Deferred to Post-Merge Acceptance)
+## 5. GW1 Pilot Exit Checklist (Closed & Verified)
 
 - [x] `GW1.1` Rust workspace, toolchain pinning, `#![forbid(unsafe_code)]`, additive CI (`PR #91` / `607da3c`)
 - [x] `GW1.2` Core config, identity/scope/binding provenance, registry, security policy ports (`PR #92` / `967163f`)
 - [x] `GW1.3` Admission, lifecycle state machine, termination-gated supervisor, drain coordinator, bounded G17 telemetry & truthful readiness (`PR #93`/`#94`/`#95`/`#96`)
-- [ ] `GW1.4` Veto-only hooks, fake transport harness, 22-scenario security/concurrency matrix, and Gate K golden inventory (**implemented in Draft PR; pending maintainer review & merge**)
-- [ ] Zero mandatory external infrastructure (`0` runtime Rust crates, `0` required Redis/DB/brokers) — verified locally & via CI
+- [x] `GW1.4` Veto-only hooks, fake transport harness, 22-scenario security/concurrency matrix, R1/R2 rollback & recovery consistency, and Gate K `12/12` applicable golden vectors (`PR #97` / `d74b19cde2c3040804c7afe29beb33ff268f46b1`; `78/78` Rust tests, `7/7` post-merge CI)
+- [x] Zero mandatory external infrastructure (`0` runtime Rust crates, `0` required Redis/DB/brokers) — verified locally & via post-merge CI (`Rust CI` `49414339855`, `Fast CI` `49414339838`)
+
+> **Accepted GW1 Pilot Limitations:** `GW1` establishes pure-`std` Rust Core contracts (`G01`/`G02`/`G03`/`G15`/`G16`/`G17`) with an in-process fake transport harness. It does **not** establish real HTTP/WebSocket transport behavior, Python FFI/ABI wheel packaging, Linux `SIGTERM` process draining (`#75`), or production readiness — all of which remain gated on `GW2`–`GW8`. Python `kaiwen-gateway==0.1.0b2` remains the authoritative default runtime.
 
 ### Remaining `GW2` Migration Prerequisites (Not Started — Requires Separate Authorization)
 1. Maintainer decision on **`ADR-0012` / `D02`** (Python FFI / `PyO3` / `maturin` wheel ABI & pure-Python fallback distribution).
