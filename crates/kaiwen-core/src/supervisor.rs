@@ -581,6 +581,7 @@ impl SupervisorState {
 struct SupervisorInner {
     policy: LifecyclePolicy,
     cancellation: CancellationToken,
+    coordinator_draining: Option<Arc<AtomicBool>>,
     state: Mutex<SupervisorState>,
     condvar: Condvar,
     #[cfg(test)]
@@ -618,9 +619,19 @@ impl SupervisorInner {
         lifecycle: ConnectionLifecycleStateMachine,
         lease: Option<ManagedLease>,
     ) -> Self {
+        Self::new_with_drain_flag(policy, lifecycle, lease, None)
+    }
+
+    fn new_with_drain_flag(
+        policy: LifecyclePolicy,
+        lifecycle: ConnectionLifecycleStateMachine,
+        lease: Option<ManagedLease>,
+        coordinator_draining: Option<Arc<AtomicBool>>,
+    ) -> Self {
         Self {
             policy,
             cancellation: CancellationToken::new(),
+            coordinator_draining,
             state: Mutex::new(SupervisorState::new(lifecycle, lease)),
             condvar: Condvar::new(),
             #[cfg(test)]
@@ -771,6 +782,17 @@ impl SupervisorInner {
                 from: guard.lifecycle.state().as_str(),
                 to: ConnectionState::Active.as_str(),
             });
+        }
+        // Gate G: Once cancellation has been requested OR the owning InstanceDrainCoordinator has
+        // entered Draining/Stopped (even during grace_period before Phase 2a fan-out), refuse to
+        // start new workers on this supervisor.
+        if self.cancellation.is_cancelled()
+            || self
+                .coordinator_draining
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            return Err(CoreError::InstanceDraining);
         }
 
         guard.lifecycle.transition(ConnectionState::Active)?;
@@ -1330,6 +1352,14 @@ impl ConnectionSupervisor {
         lease: AdmissionLease,
         policy: LifecyclePolicy,
     ) -> Result<Self, CoreError> {
+        Self::from_admitted_lease_with_drain_flag(lease, policy, None)
+    }
+
+    pub(crate) fn from_admitted_lease_with_drain_flag(
+        lease: AdmissionLease,
+        policy: LifecyclePolicy,
+        coordinator_draining: Option<Arc<AtomicBool>>,
+    ) -> Result<Self, CoreError> {
         if !lease.verify_active_in_controller()? {
             return Err(CoreError::InvalidLease {
                 reason: "cannot construct supervisor from an inactive or stale admission lease",
@@ -1341,10 +1371,11 @@ impl ConnectionSupervisor {
         let _ = sm.transition(ConnectionState::Admitted);
         Ok(Self {
             context,
-            inner: Arc::new(SupervisorInner::new(
+            inner: Arc::new(SupervisorInner::new_with_drain_flag(
                 policy,
                 sm,
                 Some(ManagedLease::Call(lease)),
+                coordinator_draining,
             )),
         })
     }
@@ -1371,6 +1402,11 @@ impl ConnectionSupervisor {
     #[must_use]
     pub fn cancellation_token(&self) -> CancellationToken {
         self.inner.cancellation.clone()
+    }
+
+    /// Trigger cooperative cancellation without running teardown (used by drain Phase 2a fan-out).
+    pub(crate) fn request_cancellation(&self) {
+        self.inner.cancellation.cancel();
     }
 
     /// Transition `NEW -> AUTHENTICATING` and acquire an [`AdmissionLease`] from `controller`.
@@ -1612,6 +1648,14 @@ impl PrincipalConnectionSupervisor {
         lease: PrincipalAdmissionLease,
         policy: LifecyclePolicy,
     ) -> Result<Self, CoreError> {
+        Self::from_admitted_lease_with_drain_flag(lease, policy, None)
+    }
+
+    pub(crate) fn from_admitted_lease_with_drain_flag(
+        lease: PrincipalAdmissionLease,
+        policy: LifecyclePolicy,
+        coordinator_draining: Option<Arc<AtomicBool>>,
+    ) -> Result<Self, CoreError> {
         if !lease.verify_active_in_controller()? {
             return Err(CoreError::InvalidLease {
                 reason: "cannot construct supervisor from an inactive or stale admission lease",
@@ -1623,10 +1667,11 @@ impl PrincipalConnectionSupervisor {
         let _ = sm.transition(ConnectionState::Admitted);
         Ok(Self {
             context,
-            inner: Arc::new(SupervisorInner::new(
+            inner: Arc::new(SupervisorInner::new_with_drain_flag(
                 policy,
                 sm,
                 Some(ManagedLease::Principal(lease)),
+                coordinator_draining,
             )),
         })
     }
@@ -1653,6 +1698,11 @@ impl PrincipalConnectionSupervisor {
     #[must_use]
     pub fn cancellation_token(&self) -> CancellationToken {
         self.inner.cancellation.clone()
+    }
+
+    /// Trigger cooperative cancellation without running teardown (used by drain Phase 2a fan-out).
+    pub(crate) fn request_cancellation(&self) {
+        self.inner.cancellation.cancel();
     }
 
     /// Transition `NEW -> AUTHENTICATING` and acquire a [`PrincipalAdmissionLease`] from

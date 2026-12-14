@@ -1,8 +1,8 @@
 # GW1.3-B Proposed Design: Connection Supervision, Instance Draining & Telemetry
 
 - **Status:** Split into two bounded slices:
-  - **GW1.3-B1 (Implemented in this PR):** Worker supervision, cooperative cancellation, LIFO cleanup, and termination-gated lease ownership (`crates/kaiwen-core/src/supervisor.rs`).
-  - **GW1.3-B2 (Proposed handoff; NOT YET IMPLEMENTED):** `InstanceDrainCoordinator`, `DrainReport`, coordinator-owned non-bypassable admission gate, and bounded-cardinality `G17` telemetry/readiness. Requires separate maintainer authorization.
+  - **GW1.3-B1 (Merged in PR #94):** Worker supervision, cooperative cancellation, LIFO cleanup, durable drop-quarantine, host-authorized generation-bound external isolation, and synchronized termination-gated lease ownership (`crates/kaiwen-core/src/supervisor.rs`).
+  - **GW1.3-B2 (Implemented in this PR; pending maintainer review):** `InstanceDrainCoordinator`, `DrainPolicy`, `DrainReport`, bounded-cardinality `CoreTelemetrySnapshot`, `TelemetrySink`, and truthful `ReadinessStatus` (`crates/kaiwen-core/src/draining.rs`, `crates/kaiwen-core/src/telemetry.rs`). No HTTP/WebSocket transport or production traffic runtime is implemented in GW1.3.
 - **Frozen Scope:** `G03` (Admission, quotas, concurrency, backpressure and drain) & `G17` (Observability, health, tracing and metrics)
 - **Target Crate:** `crates/kaiwen-core` (`#![forbid(unsafe_code)]`, pure `std` preferred under `D10`)
 - **Authoritative Python Baseline:** `src/kaiwen_gateway/core/admission.py`, `src/kaiwen_gateway/core/lifecycle.py`, `src/kaiwen_gateway/core/draining.py`, `src/kaiwen_gateway/core/module_lifecycle.py`
@@ -81,8 +81,8 @@ Note that an error return from a callback is not automatically proof of a live r
 | 5 | **Worker timed out, then exited later** | At timeout: `outstanding_workers > 0`. On late exit: `outstanding_workers` decrements to `0`. | Historical `Failed` / `Timeout` / `UnverifiedOrUnresolved` is **immutable** (never rewritten!). Separate `ResourceAccountingSnapshot` updates cleanly. | Retained at timeout. On late exit, released **only if** all cleanup obligations are ALSO discharged (`outstanding_cleanups == 0 && unresolved_cleanups == 0`). |
 | 6 | **Supervisor handle dropped while obligations remain** | Live `WorkerGuard`s or active teardown thread still hold `Arc<SupervisorInner>`. If the final `SupervisorInner` drops while unresolved obligations remain (or `L3` is poisoned), `SupervisorInner::drop` quarantines the slot in its owning `AdmissionController`. | Preserved in shared state; quarantined slot observable via `AdmissionController::quarantined_connections()`. | **Not prematurely released** (`AdmissionLease::drop` skips quarantined records). Releasable only via `release_quarantined_connection` with a host-controlled `ExternalIsolationAuthorizer`. |
 
-- **External isolation trust model (`P1-B`):** `ExternalIsolationBoundary` is a Tier 1 validated identifier only and grants zero authority on its own. Handoffs require a host-controlled `ExternalIsolationAuthorizer` port returning a bound `ExternalIsolationDecision(boundary, connection_id)`. A malicious host with full in-process control over the authorizer implementation is outside Rust's type-system guarantee.
-- **Synchronized outcome publication (`P1-C`):** `LeaseReleaseState` (`NoneAcquired`, `Retained`, `ReleaseInProgress`, `Released`, `ReleaseFailed`) ensures `ConnectionState::Closed` / `TerminationConfirmation::ConfirmedClean` is never published while `L2` release is `ReleaseInProgress` or `ReleaseFailed`.
+- **External isolation trust model (`P1-B` / `P2`):** `ExternalIsolationBoundary` is a Tier 1 validated identifier only and grants zero authority on its own. Handoffs require a host-controlled `ExternalIsolationAuthorizer` port returning a bound `ExternalIsolationDecision(boundary, connection_id, reservation_id)` where `reservation_id` (`LeaseReservationId`) binds both issuing `controller_id` and monotonic `token`. A malicious host with full in-process control over the authorizer implementation is outside Rust's type-system guarantee.
+- **Synchronized outcome publication (`P1-C` / `P1-D`):** `LeaseReleaseState` (`NoneAcquired`, `Retained`, `ReleaseInProgress`, `Released`, `StaleOrMismatched`, `ReleaseFailed`) ensures `ConnectionState::Closed` / `TerminationConfirmation::ConfirmedClean` is never published while `L2` release is `ReleaseInProgress`, `StaleOrMismatched`, or `ReleaseFailed`.
 - **At-most-once release under concurrency:** Lease release is serialized under `L3` (`take_lease_for_release()` transitions to `ReleaseInProgress` before dropping `L3` and invoking `AdmissionLease::release()` outside `L3`, preventing `L3 -> L2` lock inversion).
 - **Fail-closed poison handling:** If internal state is poisoned, release fails closed (`CoreError::AdmissionStatePoisoned` / `CoreError::ConnectionLifecycle`) rather than falsely reporting successful release.
 
@@ -123,11 +123,22 @@ No code path may acquire Level 1 while holding Level 2 or Level 3, and no code p
 
 **Lock Contention Honesty (GW1.3-B2 Gate D):** A mutex acquisition can still wait under thread contention; short O(1) critical sections guarantee deadlock freedom and zero callback/I/O blocking under locks, not strict lock-free or hard real-time latency bounds.
 
-#### Coordinator-Owned Non-Bypassable Admission Gate (GW1.3-B2 Gate B)
+#### Coordinator-Owned Non-Bypassable Admission Gate (GW1.3-B2 Gate B & Gate E)
 
 - The drain admission guarantee applies strictly to coordinator-managed entrypoints.
-- In `GW1.3-B2`, `InstanceDrainCoordinator` MUST **own** its `AdmissionController` instance (e.g., `InstanceDrainCoordinator::from_config(&CoreConfig)` / `with_controller(AdmissionController)`), exposing read-only inspection (`admission_snapshot()`, `active_connections_for_tenant()`) rather than `&AdmissionController` or mutable acquisition handles, so managed integration paths cannot bypass the drain gate by calling `AdmissionController::acquire()` directly while `Draining` or `Stopped`.
-- `GW1.3-B2` MUST separate immutable historical `DrainReport` snapshots from live `current_unresolved_connections()` / `current_active_leases()` counters so late worker exits update live resource accounting without rewriting historical reports.
+- `InstanceDrainCoordinator` **owns** its `AdmissionController` instance (`from_config(&CoreConfig)`, `with_controller(AdmissionController, ...)`), exposing read-only inspection (`admission_snapshot()`, `quarantined_connections()`, `active_connections_for_tenant()`) rather than `&AdmissionController` or mutable acquisition handles.
+- **Gate E (Existing Controller Ownership):** `InstanceDrainCoordinator::with_controller()` is **fallible** (`Result<Self, CoreError>`). It verifies `controller.snapshot()?.active_connections == 0 && controller.quarantined_connections()? == 0`, rejecting any pre-populated, quarantined, or poisoned `AdmissionController` fail-closed before taking ownership.
+- **Gate F (Honest Pure-`std` Drain Execution):**
+  - *Alternative 1 (Sequential `close()`):* Zero helper threads, but one blocked synchronous cleanup callback stalls cleanup of all other managed connections.
+  - *Alternative 2 (Unbounded per-connection threads / detached timeout threads):* Rejected — violates bounded resource budgets and detaches untracked live threads.
+  - *Selected Contract (Two-Pass Fan-Out + Bounded Scoped Lanes):*
+    - **Phase 1 (`grace_period`):** Bounded observation waits (`wait_closed_timeout`) across pending supervisors up to the monotonic `grace_deadline`.
+    - **Phase 2a (Non-Blocking Cancellation Fan-Out):** Immediately triggers `CancellationToken::cancel()` on **all** remaining unclosed candidates before invoking any `close()`.
+    - **Phase 2b (Bounded `std::thread::scope` Lanes, `MAX_DRAIN_CLOSE_LANES = 4`):** Pulls remaining unclosed supervisors from a shared work queue across at most 4 scoped lanes (all strictly joined by `std::thread::scope` before `drain()` returns — **zero detached threads**). If one supervisor's synchronous cleanup callback blocks indefinitely, the remaining lanes continue closing and releasing all other connections. `drain()` never claims unconditional wall-clock completion when a synchronous callback blocks; concurrent callers share single-flight state, and `wait_stopped_timeout(Duration)` provides truthful bounded observation (`Ok(None)` while in progress).
+- **Gate G (Worker Startup vs. Drain Linearization):**
+  - `SupervisorInner::start_workers()` rechecks under `L3` that `state == Admitted && !cancellation.is_cancelled()`, rejecting post-cancellation worker startup with `CoreError::InstanceDraining`.
+  - `InstanceDrainCoordinator::start_workers_for_call()` / `start_workers_for_principal()` linearize under `L1 -> L3` (checking `InstanceDrainState::Accepting` under `L1` before issuing `WorkerGuard`s under `L3`), ensuring zero unmanaged workers can start after `Accepting -> Draining`.
+- `GW1.3-B2` separates immutable historical `DrainReport` snapshots from live `current_unresolved_connections()`, `current_active_leases()`, and `quarantined_connections()` counters so late worker exits or authorized quarantine recovery update live accounting without rewriting historical reports.
 
 #### Coherent Admission Linearization Point
 

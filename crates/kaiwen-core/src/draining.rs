@@ -1,0 +1,1501 @@
+//! Instance-scoped connection draining, admission linearization, and lifecycle coordination (`GW1.3-B2`).
+//!
+//! Mirrors Python `kaiwen_gateway.core.draining` with pure `std` primitives (`Arc`, `Mutex`,
+//! `Condvar`, `HashMap`, `VecDeque`, `std::thread::scope`) and zero external runtime crates (`D10`).
+//!
+//! # Mandatory Design Gates Enforced
+//! - **Gate E (Existing Controller Ownership):** [`InstanceDrainCoordinator::with_controller`] is
+//!   fallible and rejects any [`AdmissionController`] that already holds active or quarantined
+//!   leases (or is poisoned). The coordinator owns its controller by value and never exposes raw
+//!   acquisition handles.
+//! - **Gate F (Honest Pure-`std` Drain Execution):** Phase 1 performs bounded observation waits
+//!   up to `grace_period`. Phase 2 performs non-blocking cancellation fan-out across ALL remaining
+//!   unclosed candidates, then closes them via bounded `std::thread::scope` lanes (capped at
+//!   [`MAX_DRAIN_CLOSE_LANES`], strictly joined before `drain()` returns — zero detached threads).
+//!   If one supervisor's synchronous cleanup callback blocks indefinitely, other lanes continue
+//!   closing all remaining connections, and `wait_stopped_timeout()` provides bounded observation
+//!   (`Ok(None)` while in progress) without falsely declaring `STOPPED`.
+//! - **Gate G (Worker Startup vs. Drain Linearization):** [`InstanceDrainCoordinator::start_workers_for_call`]
+//!   and [`InstanceDrainCoordinator::start_workers_for_principal`] check `InstanceDrainState::Accepting`
+//!   under `L1` before starting workers under `L3`, preventing unmanaged worker startup after
+//!   `Accepting -> Draining`.
+//! - **Strict Lock Hierarchy (`L1 -> L2 -> L3`):**
+//!   - `L1`: `InstanceDrainCoordinator` state lock (short O(1) critical sections only).
+//!   - `L2`: owned `AdmissionController` state lock.
+//!   - `L3`: `ConnectionSupervisor` / `PrincipalConnectionSupervisor` state lock.
+//!
+//!   No callbacks, telemetry sinks, or blocking waits execute while `L1`, `L2`, or `L3` are held.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
+
+use crate::admission::{AdmissionController, AdmissionSnapshot};
+use crate::config::CoreConfig;
+use crate::error::CoreError;
+use crate::identity::{
+    ConnectionId, TenantId, VerifiedConnectionContext, VerifiedPrincipalContext,
+};
+use crate::lifecycle::{
+    ConnectionOutcome, ConnectionState, LifecyclePolicy, TerminalReason, TerminationConfirmation,
+};
+use crate::supervisor::{
+    release_quarantined_connection, ConnectionSupervisor, ExternalIsolationAuthorizer,
+    ExternalIsolationBoundary, LeaseReleaseState, PrincipalConnectionSupervisor, WorkerGuard,
+};
+use crate::telemetry::{
+    CoreTelemetrySnapshot, NoopTelemetrySink, ReadinessReason, ReadinessStatus, TelemetryEvent,
+    TelemetrySink,
+};
+
+/// Default graceful drain period in seconds, aligned with Python `DrainPolicy.grace_period`.
+pub const DEFAULT_GRACE_PERIOD_SECONDS: f64 = 10.0;
+
+/// Default force-close timeout in seconds, aligned with Python `DrainPolicy.force_close_timeout`.
+pub const DEFAULT_FORCE_CLOSE_TIMEOUT_SECONDS: f64 = 5.0;
+
+/// Bounded number of scoped helper lanes used during Phase 2 force-close (`Gate F`).
+/// Strictly joined by `std::thread::scope` before `drain()` returns (zero detached threads).
+pub const MAX_DRAIN_CLOSE_LANES: usize = 4;
+
+/// Guarded states representing the lifecycle of an [`InstanceDrainCoordinator`], aligned with
+/// Python `InstanceDrainState`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum InstanceDrainState {
+    /// Actively accepting new managed connections and worker starts.
+    Accepting,
+    /// Rejecting new admissions and draining existing managed connections.
+    Draining,
+    /// Terminal stopped state after orchestrated drain has concluded.
+    Stopped,
+}
+
+const ALLOWED_FROM_ACCEPTING: &[InstanceDrainState] =
+    &[InstanceDrainState::Draining, InstanceDrainState::Stopped];
+const ALLOWED_FROM_DRAINING: &[InstanceDrainState] = &[InstanceDrainState::Stopped];
+const ALLOWED_FROM_STOPPED: &[InstanceDrainState] = &[];
+
+impl InstanceDrainState {
+    /// Canonical wire/diagnostic string matching Python `InstanceDrainState.value`.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepting => "ACCEPTING",
+            Self::Draining => "DRAINING",
+            Self::Stopped => "STOPPED",
+        }
+    }
+
+    /// Return `true` if `Accepting`.
+    #[must_use]
+    pub const fn is_accepting(self) -> bool {
+        matches!(self, Self::Accepting)
+    }
+
+    /// Return `true` if `Draining`.
+    #[must_use]
+    pub const fn is_draining(self) -> bool {
+        matches!(self, Self::Draining)
+    }
+
+    /// Return `true` if `Stopped`.
+    #[must_use]
+    pub const fn is_stopped(self) -> bool {
+        matches!(self, Self::Stopped)
+    }
+
+    /// Return `true` if terminal (`Stopped`).
+    #[must_use]
+    pub const fn is_terminal(self) -> bool {
+        matches!(self, Self::Stopped)
+    }
+
+    /// Exact allowed one-step transitions matching Python `_ALLOWED_DRAIN_TRANSITIONS`.
+    #[must_use]
+    pub const fn allowed_transitions(self) -> &'static [Self] {
+        match self {
+            Self::Accepting => ALLOWED_FROM_ACCEPTING,
+            Self::Draining => ALLOWED_FROM_DRAINING,
+            Self::Stopped => ALLOWED_FROM_STOPPED,
+        }
+    }
+
+    /// Return `true` if transitioning directly from `self` to `target` is permitted.
+    #[must_use]
+    pub fn can_transition_to(self, target: Self) -> bool {
+        self.allowed_transitions().contains(&target)
+    }
+}
+
+impl fmt::Display for InstanceDrainState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Validated timeout policy governing instance draining phases, aligned with Python `DrainPolicy`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DrainPolicy {
+    grace_period: Duration,
+    force_close_timeout: Duration,
+}
+
+impl DrainPolicy {
+    /// Construct a validated [`DrainPolicy`] (`grace_period >= 0`, `force_close_timeout > 0`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::Configuration`] if `force_close_timeout` is zero.
+    pub fn new(grace_period: Duration, force_close_timeout: Duration) -> Result<Self, CoreError> {
+        if force_close_timeout.is_zero() {
+            return Err(CoreError::config_field(
+                "force_close_timeout",
+                "must be strictly positive",
+            ));
+        }
+        Ok(Self {
+            grace_period,
+            force_close_timeout,
+        })
+    }
+
+    /// Construct a validated [`DrainPolicy`] from floating-point seconds, matching Python bounds.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::Configuration`] if `grace_period` is negative/non-finite or
+    /// `force_close_timeout` is non-positive/non-finite or exceeds `Duration` bounds.
+    pub fn from_seconds(grace_seconds: f64, force_close_seconds: f64) -> Result<Self, CoreError> {
+        if !grace_seconds.is_finite() || grace_seconds < 0.0 {
+            return Err(CoreError::config_field(
+                "grace_period",
+                "must be a non-negative finite number",
+            ));
+        }
+        let grace_period = Duration::try_from_secs_f64(grace_seconds).map_err(|_| {
+            CoreError::config_field("grace_period", "exceeds representable Duration bounds")
+        })?;
+
+        if !force_close_seconds.is_finite() || force_close_seconds <= 0.0 {
+            return Err(CoreError::config_field(
+                "force_close_timeout",
+                "must be a strictly positive finite number",
+            ));
+        }
+        let force_close_timeout =
+            Duration::try_from_secs_f64(force_close_seconds).map_err(|_| {
+                CoreError::config_field(
+                    "force_close_timeout",
+                    "exceeds representable Duration bounds",
+                )
+            })?;
+
+        Self::new(grace_period, force_close_timeout)
+    }
+
+    /// Configured graceful drain period.
+    #[must_use]
+    pub const fn grace_period(&self) -> Duration {
+        self.grace_period
+    }
+
+    /// Configured force-close observation timeout.
+    #[must_use]
+    pub const fn force_close_timeout(&self) -> Duration {
+        self.force_close_timeout
+    }
+}
+
+impl Default for DrainPolicy {
+    fn default() -> Self {
+        Self {
+            grace_period: Duration::from_secs(10),
+            force_close_timeout: Duration::from_secs(5),
+        }
+    }
+}
+
+/// Immutable, secret-safe historical summary of an executed instance drain (`GW1.3-B2`).
+///
+/// Guarantees exact conservative cohort partition:
+/// `initial_connections == graceful_completions + force_closed + unresolved_connections`.
+///
+/// Historical reports never change after creation; live capacity changes (such as late worker
+/// exits or authorized quarantine recovery) are observed separately via
+/// [`InstanceDrainCoordinator::admission_snapshot`], [`InstanceDrainCoordinator::telemetry_snapshot`],
+/// and [`InstanceDrainCoordinator::current_unresolved_connections`].
+#[derive(Clone, Copy, PartialEq)]
+pub struct DrainReport {
+    /// Managed connections present when draining began.
+    pub initial_connections: usize,
+    /// Connections that reached `CLOSED` + `ConfirmedClean` + verified lease release in Phase 1.
+    pub graceful_completions: usize,
+    /// Connections that reached `CLOSED` + `ConfirmedClean` + verified lease release in Phase 2.
+    pub force_closed: usize,
+    /// Orthogonal count of cohort connections whose terminal state was `FAILED`.
+    pub failed_outcomes: usize,
+    /// Cohort connections in `FAILED`, non-terminal, unverified termination, or active lease.
+    pub unresolved_connections: usize,
+    /// Active leases remaining in the owned `AdmissionController` at drain completion.
+    pub active_leases_remaining: usize,
+    /// Quarantined leases observed in the owned `AdmissionController` at drain completion.
+    pub quarantined_leases_remaining: usize,
+    /// Whether either Phase 1 (`grace_period`) or Phase 2 (`force_close_timeout`) expired.
+    pub deadline_exceeded: bool,
+    /// Terminal drain state (`STOPPED`).
+    pub final_state: InstanceDrainState,
+    /// Monotonic elapsed seconds of the orchestrated drain.
+    pub duration_seconds: f64,
+}
+
+impl fmt::Display for DrainReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "DrainReport(final_state='{}', initial={}, graceful={}, force_closed={}, failed={}, unresolved={}, active_leases={}, quarantined={}, deadline_exceeded={})",
+            self.final_state.as_str(),
+            self.initial_connections,
+            self.graceful_completions,
+            self.force_closed,
+            self.failed_outcomes,
+            self.unresolved_connections,
+            self.active_leases_remaining,
+            self.quarantined_leases_remaining,
+            self.deadline_exceeded
+        )
+    }
+}
+
+impl fmt::Debug for DrainReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self, f)
+    }
+}
+
+#[derive(Clone)]
+enum ManagedSupervisor {
+    Call(Arc<ConnectionSupervisor>),
+    Principal(Arc<PrincipalConnectionSupervisor>),
+}
+
+impl ManagedSupervisor {
+    fn connection_id(&self) -> &ConnectionId {
+        match self {
+            Self::Call(sup) => sup.connection_id(),
+            Self::Principal(sup) => sup.connection_id(),
+        }
+    }
+
+    fn request_cancellation(&self) {
+        match self {
+            Self::Call(sup) => sup.request_cancellation(),
+            Self::Principal(sup) => sup.request_cancellation(),
+        }
+    }
+
+    fn close(&self, reason: TerminalReason) -> Result<ConnectionOutcome, CoreError> {
+        match self {
+            Self::Call(sup) => sup.close(reason),
+            Self::Principal(sup) => sup.close(reason),
+        }
+    }
+
+    fn wait_closed_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<Option<ConnectionOutcome>, CoreError> {
+        match self {
+            Self::Call(sup) => sup.wait_closed_timeout(timeout),
+            Self::Principal(sup) => sup.wait_closed_timeout(timeout),
+        }
+    }
+
+    fn outcome(&self) -> Result<Option<ConnectionOutcome>, CoreError> {
+        match self {
+            Self::Call(sup) => sup.outcome(),
+            Self::Principal(sup) => sup.outcome(),
+        }
+    }
+
+    fn is_cleanly_closed_and_released(&self) -> bool {
+        let Ok(Some(outcome)) = self.outcome() else {
+            return false;
+        };
+        let Ok(acc) = self.accounting() else {
+            return false;
+        };
+        outcome.state() == ConnectionState::Closed
+            && outcome.termination_confirmation() == TerminationConfirmation::ConfirmedClean
+            && acc.lease_release_state == LeaseReleaseState::Released
+            && !acc.lease_active
+    }
+
+    fn is_failed(&self) -> bool {
+        matches!(self.outcome(), Ok(Some(o)) if o.state() == ConnectionState::Failed)
+    }
+
+    fn accounting(&self) -> Result<crate::supervisor::ResourceAccountingSnapshot, CoreError> {
+        match self {
+            Self::Call(sup) => sup.accounting(),
+            Self::Principal(sup) => sup.accounting(),
+        }
+    }
+
+    fn is_live_unresolved(&self) -> bool {
+        match (self.outcome(), self.accounting()) {
+            (Ok(Some(outcome)), Ok(acc)) => {
+                outcome.state() != ConnectionState::Closed
+                    || outcome.termination_confirmation() != TerminationConfirmation::ConfirmedClean
+                    || acc.lease_active
+                    || acc.outstanding_workers > 0
+                    || acc.unresolved_cleanups > 0
+            }
+            (Ok(None), Ok(_)) => false,
+            (Err(_), _) | (_, Err(_)) => true,
+        }
+    }
+}
+
+struct ManagedEntry {
+    supervisor: ManagedSupervisor,
+    telemetry_recorded: bool,
+}
+
+#[derive(Default)]
+struct TelemetryCounters {
+    admissions_accepted: u64,
+    admissions_rejected_duplicate: u64,
+    admissions_rejected_global_limit: u64,
+    admissions_rejected_tenant_limit: u64,
+    admissions_rejected_draining: u64,
+    admissions_failed_poisoned: u64,
+    closed_total: u64,
+    failed_total: u64,
+    rejected_total: u64,
+    confirmed_clean_total: u64,
+    unverified_termination_total: u64,
+    quarantined_recovered_total: u64,
+}
+
+struct DrainCoordinatorState {
+    drain_state: InstanceDrainState,
+    supervisors: HashMap<ConnectionId, ManagedEntry>,
+    report: Option<DrainReport>,
+    drain_error: Option<CoreError>,
+    counters: TelemetryCounters,
+}
+
+impl DrainCoordinatorState {
+    fn new() -> Self {
+        Self {
+            drain_state: InstanceDrainState::Accepting,
+            supervisors: HashMap::new(),
+            report: None,
+            drain_error: None,
+            counters: TelemetryCounters::default(),
+        }
+    }
+
+    fn transition_to(&mut self, target: InstanceDrainState) -> Result<(), CoreError> {
+        if !self.drain_state.can_transition_to(target) {
+            return Err(CoreError::InvalidDrainTransition {
+                from: self.drain_state.as_str(),
+                to: target.as_str(),
+            });
+        }
+        self.drain_state = target;
+        Ok(())
+    }
+}
+
+/// Instance-scoped coordinator owning an [`AdmissionController`], linearizing admission and
+/// worker startup against graceful draining, and providing bounded-cardinality telemetry and
+/// truthful readiness (`GW1.3-B2`).
+pub struct InstanceDrainCoordinator {
+    controller: AdmissionController,
+    policy: DrainPolicy,
+    supervisor_policy: LifecyclePolicy,
+    telemetry_sink: Arc<dyn TelemetrySink>,
+    draining_flag: Arc<AtomicBool>,
+    state: Mutex<DrainCoordinatorState>,
+    stopped_cvar: Condvar,
+}
+
+struct DrainExecutionGuard<'a> {
+    coordinator: &'a InstanceDrainCoordinator,
+    armed: bool,
+}
+
+impl<'a> DrainExecutionGuard<'a> {
+    const fn new(coordinator: &'a InstanceDrainCoordinator) -> Self {
+        Self {
+            coordinator,
+            armed: true,
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for DrainExecutionGuard<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            // P1-1: Fail closed to STOPPED and wake all single-flight drain/wait_stopped callers
+            // if a panic or unexpected unwind aborts drain execution.
+            if let Ok(mut guard) = self.coordinator.state.lock() {
+                if guard.drain_state != InstanceDrainState::Stopped {
+                    guard.drain_error = Some(CoreError::DrainFailed {
+                        reason: "drain execution aborted unexpectedly",
+                    });
+                    guard.drain_state = InstanceDrainState::Stopped;
+                    self.coordinator.stopped_cvar.notify_all();
+                }
+            }
+        }
+    }
+}
+
+impl InstanceDrainCoordinator {
+    /// Construct a coordinator owning a fresh [`AdmissionController`] sized from `config`.
+    #[must_use]
+    pub fn from_config(
+        config: &CoreConfig,
+        policy: DrainPolicy,
+        supervisor_policy: LifecyclePolicy,
+    ) -> Self {
+        Self {
+            controller: AdmissionController::from_config(config),
+            policy,
+            supervisor_policy,
+            telemetry_sink: Arc::new(NoopTelemetrySink),
+            draining_flag: Arc::new(AtomicBool::new(false)),
+            state: Mutex::new(DrainCoordinatorState::new()),
+            stopped_cvar: Condvar::new(),
+        }
+    }
+
+    /// Construct a coordinator taking ownership of an existing [`AdmissionController`] (`Gate E`).
+    ///
+    /// Fails closed if `controller` is poisoned or already holds any active or quarantined leases
+    /// outside coordinator management.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if `controller` is poisoned, or
+    /// [`CoreError::Configuration`] if `controller` has non-zero active or quarantined leases.
+    pub fn with_controller(
+        controller: AdmissionController,
+        policy: DrainPolicy,
+        supervisor_policy: LifecyclePolicy,
+    ) -> Result<Self, CoreError> {
+        let snap = controller.snapshot()?;
+        let quarantined = controller.quarantined_connections()?;
+        if snap.active_connections != 0 || quarantined != 0 {
+            return Err(CoreError::config_field(
+                "controller",
+                "AdmissionController must have zero active or quarantined leases before coordinator transfer",
+            ));
+        }
+        Ok(Self {
+            controller,
+            policy,
+            supervisor_policy,
+            telemetry_sink: Arc::new(NoopTelemetrySink),
+            draining_flag: Arc::new(AtomicBool::new(false)),
+            state: Mutex::new(DrainCoordinatorState::new()),
+            stopped_cvar: Condvar::new(),
+        })
+    }
+
+    /// Attach a custom pure-`std` [`TelemetrySink`] (builder helper).
+    #[must_use]
+    pub fn with_telemetry_sink(mut self, sink: Arc<dyn TelemetrySink>) -> Self {
+        self.telemetry_sink = sink;
+        self
+    }
+
+    /// Configured default drain policy.
+    #[must_use]
+    pub const fn policy(&self) -> DrainPolicy {
+        self.policy
+    }
+
+    /// Configured default per-connection lifecycle policy.
+    #[must_use]
+    pub const fn supervisor_policy(&self) -> LifecyclePolicy {
+        self.supervisor_policy
+    }
+
+    /// Current drain state.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn state(&self) -> Result<InstanceDrainState, CoreError> {
+        let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        Ok(guard.drain_state)
+    }
+
+    /// Read-only capacity snapshot from the coordinator-owned [`AdmissionController`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if `L2` is poisoned.
+    pub fn admission_snapshot(&self) -> Result<AdmissionSnapshot, CoreError> {
+        self.controller.snapshot()
+    }
+
+    /// Read-only count of active connections for `tenant_id`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if `L2` is poisoned.
+    pub fn active_connections_for_tenant(&self, tenant_id: &TenantId) -> Result<usize, CoreError> {
+        self.controller.active_connections_for_tenant(tenant_id)
+    }
+
+    /// Return `true` if `connection_id` currently holds an active lease in the owned controller.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if `L2` is poisoned.
+    pub fn has_active_connection(&self, connection_id: &ConnectionId) -> Result<bool, CoreError> {
+        self.controller.has_active_connection(connection_id)
+    }
+
+    /// Read-only count of quarantined leases in the owned [`AdmissionController`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if `L2` is poisoned.
+    pub fn quarantined_connections(&self) -> Result<usize, CoreError> {
+        self.controller.quarantined_connections()
+    }
+
+    /// Return `true` if `connection_id` is currently quarantined in the owned controller.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if `L2` is poisoned.
+    pub fn is_quarantined_connection(
+        &self,
+        connection_id: &ConnectionId,
+    ) -> Result<bool, CoreError> {
+        self.controller.is_quarantined_connection(connection_id)
+    }
+
+    /// Return immutable historical [`DrainReport`] once `STOPPED`, or `None` while accepting/draining.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn report(&self) -> Result<Option<DrainReport>, CoreError> {
+        let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        Ok(guard.report)
+    }
+
+    /// Live count of managed supervisors currently unresolved (failed, unverified, or still
+    /// holding an active lease / outstanding worker). Updates dynamically after late worker exits
+    /// without mutating historical [`DrainReport`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn current_unresolved_connections(&self) -> Result<usize, CoreError> {
+        // Snapshot supervisor arcs under L1, then inspect L3 strictly outside L1.
+        let supervisors: Vec<ManagedSupervisor> = {
+            let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+            guard
+                .supervisors
+                .values()
+                .map(|entry| entry.supervisor.clone())
+                .collect()
+        };
+        Ok(supervisors
+            .iter()
+            .filter(|s| s.is_live_unresolved())
+            .count())
+    }
+
+    /// Atomically admit a verified call-scoped connection under `L1 -> L2` linearization.
+    ///
+    /// Once `drain()` has transitioned the coordinator to `DRAINING` or `STOPPED`, returns
+    /// `Err(CoreError::InstanceDraining)` with zero capacity allocation.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::InstanceDraining`], [`CoreError::DuplicateConnectionAdmission`],
+    /// [`CoreError::GlobalCapacityExceeded`], [`CoreError::TenantCapacityExceeded`],
+    /// [`CoreError::AdmissionStatePoisoned`], or [`CoreError::DrainFailed`].
+    pub fn admit_connection(
+        &self,
+        context: VerifiedConnectionContext,
+        supervisor_policy: Option<LifecyclePolicy>,
+    ) -> Result<Arc<ConnectionSupervisor>, CoreError> {
+        let effective_policy = supervisor_policy.unwrap_or(self.supervisor_policy);
+        let conn_id = context.connection_id().clone();
+
+        let (result, pruned_event, event) = {
+            let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+
+            if guard.drain_state == InstanceDrainState::Accepting {
+                let pruned_ev = Self::prune_if_cleanly_closed(&mut guard, &conn_id);
+
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    guard.supervisors.entry(conn_id)
+                {
+                    // L1 -> L2 atomic reservation.
+                    match self.controller.acquire(context) {
+                        Ok(lease) => {
+                            match ConnectionSupervisor::from_admitted_lease_with_drain_flag(
+                                lease,
+                                effective_policy,
+                                Some(Arc::clone(&self.draining_flag)),
+                            ) {
+                                Ok(sup) => {
+                                    let sup_arc = Arc::new(sup);
+                                    slot.insert(ManagedEntry {
+                                        supervisor: ManagedSupervisor::Call(Arc::clone(&sup_arc)),
+                                        telemetry_recorded: false,
+                                    });
+                                    guard.counters.admissions_accepted += 1;
+                                    (Ok(sup_arc), pruned_ev, TelemetryEvent::AdmissionAccepted)
+                                }
+                                Err(err) => {
+                                    let ev = record_admission_error(&mut guard.counters, &err);
+                                    (Err(err), pruned_ev, ev)
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            let ev = record_admission_error(&mut guard.counters, &err);
+                            (Err(err), pruned_ev, ev)
+                        }
+                    }
+                } else {
+                    guard.counters.admissions_rejected_duplicate += 1;
+                    (
+                        Err(CoreError::DuplicateConnectionAdmission),
+                        pruned_ev,
+                        TelemetryEvent::AdmissionRejectedDuplicate,
+                    )
+                }
+            } else {
+                guard.counters.admissions_rejected_draining += 1;
+                (
+                    Err(CoreError::InstanceDraining),
+                    None,
+                    TelemetryEvent::AdmissionRejectedDraining,
+                )
+            }
+        };
+
+        // Emit telemetry strictly outside L1 and L2.
+        if let Some(ev) = pruned_event {
+            self.telemetry_sink.record(ev);
+        }
+        self.telemetry_sink.record(event);
+        result
+    }
+
+    /// Atomically admit a verified non-call principal connection under `L1 -> L2` linearization.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::InstanceDraining`], [`CoreError::DuplicateConnectionAdmission`],
+    /// [`CoreError::GlobalCapacityExceeded`], [`CoreError::TenantCapacityExceeded`],
+    /// [`CoreError::AdmissionStatePoisoned`], or [`CoreError::DrainFailed`].
+    pub fn admit_principal_connection(
+        &self,
+        context: VerifiedPrincipalContext,
+        supervisor_policy: Option<LifecyclePolicy>,
+    ) -> Result<Arc<PrincipalConnectionSupervisor>, CoreError> {
+        let effective_policy = supervisor_policy.unwrap_or(self.supervisor_policy);
+        let conn_id = context.connection_id().clone();
+
+        let (result, pruned_event, event) = {
+            let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+
+            if guard.drain_state == InstanceDrainState::Accepting {
+                let pruned_ev = Self::prune_if_cleanly_closed(&mut guard, &conn_id);
+
+                if let std::collections::hash_map::Entry::Vacant(slot) =
+                    guard.supervisors.entry(conn_id)
+                {
+                    match self.controller.acquire_principal(context) {
+                        Ok(lease) => {
+                            match PrincipalConnectionSupervisor::from_admitted_lease_with_drain_flag(
+                                lease,
+                                effective_policy,
+                                Some(Arc::clone(&self.draining_flag)),
+                            ) {
+                                Ok(sup) => {
+                                    let sup_arc = Arc::new(sup);
+                                    slot.insert(ManagedEntry {
+                                        supervisor: ManagedSupervisor::Principal(Arc::clone(
+                                            &sup_arc,
+                                        )),
+                                        telemetry_recorded: false,
+                                    });
+                                    guard.counters.admissions_accepted += 1;
+                                    (Ok(sup_arc), pruned_ev, TelemetryEvent::AdmissionAccepted)
+                                }
+                                Err(err) => {
+                                    let ev = record_admission_error(&mut guard.counters, &err);
+                                    (Err(err), pruned_ev, ev)
+                                }
+                            }
+                        }
+                        Err(err) => {
+                            let ev = record_admission_error(&mut guard.counters, &err);
+                            (Err(err), pruned_ev, ev)
+                        }
+                    }
+                } else {
+                    guard.counters.admissions_rejected_duplicate += 1;
+                    (
+                        Err(CoreError::DuplicateConnectionAdmission),
+                        pruned_ev,
+                        TelemetryEvent::AdmissionRejectedDuplicate,
+                    )
+                }
+            } else {
+                guard.counters.admissions_rejected_draining += 1;
+                (
+                    Err(CoreError::InstanceDraining),
+                    None,
+                    TelemetryEvent::AdmissionRejectedDraining,
+                )
+            }
+        };
+
+        if let Some(ev) = pruned_event {
+            self.telemetry_sink.record(ev);
+        }
+        self.telemetry_sink.record(event);
+        result
+    }
+
+    /// Coordinator-linearized worker startup for a managed call supervisor (`Gate G`).
+    ///
+    /// Acquires `L1` to verify `InstanceDrainState::Accepting` and that `supervisor` is managed
+    /// by this coordinator, then starts workers under `L3` (`L1 -> L3`). Rejects with
+    /// [`CoreError::InstanceDraining`] if `drain()` has already begun.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::InstanceDraining`], [`CoreError::ConnectionLifecycle`],
+    /// [`CoreError::InvalidConnectionTransition`], or [`CoreError::DrainFailed`].
+    pub fn start_workers_for_call(
+        &self,
+        supervisor: &Arc<ConnectionSupervisor>,
+        count: usize,
+    ) -> Result<Vec<WorkerGuard>, CoreError> {
+        let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        if guard.drain_state != InstanceDrainState::Accepting {
+            return Err(CoreError::InstanceDraining);
+        }
+        let is_managed = guard
+            .supervisors
+            .get(supervisor.connection_id())
+            .is_some_and(
+                |entry| matches!(&entry.supervisor, ManagedSupervisor::Call(s) if Arc::ptr_eq(s, supervisor)),
+            );
+        if !is_managed {
+            return Err(CoreError::ConnectionLifecycle {
+                reason: "supervisor is not managed by this InstanceDrainCoordinator",
+            });
+        }
+        // L1 -> L3 (O(1) state transition and guard allocation; zero callbacks or waits).
+        supervisor.start_workers(count)
+    }
+
+    /// Coordinator-linearized worker startup for a managed principal supervisor (`Gate G`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::InstanceDraining`], [`CoreError::ConnectionLifecycle`],
+    /// [`CoreError::InvalidConnectionTransition`], or [`CoreError::DrainFailed`].
+    pub fn start_workers_for_principal(
+        &self,
+        supervisor: &Arc<PrincipalConnectionSupervisor>,
+        count: usize,
+    ) -> Result<Vec<WorkerGuard>, CoreError> {
+        let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        if guard.drain_state != InstanceDrainState::Accepting {
+            return Err(CoreError::InstanceDraining);
+        }
+        let is_managed = guard
+            .supervisors
+            .get(supervisor.connection_id())
+            .is_some_and(
+                |entry| matches!(&entry.supervisor, ManagedSupervisor::Principal(s) if Arc::ptr_eq(s, supervisor)),
+            );
+        if !is_managed {
+            return Err(CoreError::ConnectionLifecycle {
+                reason: "principal supervisor is not managed by this InstanceDrainCoordinator",
+            });
+        }
+        supervisor.start_workers(count)
+    }
+
+    /// Prune cleanly `Closed` + `ConfirmedClean` + released supervisors from coordinator inventory
+    /// while `Accepting` (keeps memory bounded and records terminal telemetry at most once).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn prune_closed_connections(&self) -> Result<usize, CoreError> {
+        let (pruned, events) = {
+            let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+            if guard.drain_state != InstanceDrainState::Accepting {
+                return Ok(0);
+            }
+            let mut events = Vec::new();
+            let mut to_remove = Vec::new();
+            let DrainCoordinatorState {
+                supervisors,
+                counters,
+                ..
+            } = &mut *guard;
+            for (conn_id, entry) in supervisors.iter_mut() {
+                if let Ok(Some(outcome)) = entry.supervisor.outcome() {
+                    if !entry.telemetry_recorded {
+                        record_terminal_outcome(counters, &outcome);
+                        entry.telemetry_recorded = true;
+                        events.push(TelemetryEvent::ConnectionTerminated {
+                            state: outcome.state(),
+                            reason: outcome.reason(),
+                            confirmation: outcome.termination_confirmation(),
+                        });
+                    }
+                    if entry.supervisor.is_cleanly_closed_and_released() {
+                        to_remove.push(conn_id.clone());
+                    }
+                }
+            }
+            let count = to_remove.len();
+            for id in to_remove {
+                guard.supervisors.remove(&id);
+            }
+            (count, events)
+        };
+
+        for ev in events {
+            self.telemetry_sink.record(ev);
+        }
+        Ok(pruned)
+    }
+
+    fn prune_if_cleanly_closed(
+        guard: &mut DrainCoordinatorState,
+        conn_id: &ConnectionId,
+    ) -> Option<TelemetryEvent> {
+        let should_prune = guard
+            .supervisors
+            .get(conn_id)
+            .is_some_and(|entry| entry.supervisor.is_cleanly_closed_and_released());
+        let mut emitted = None;
+        if should_prune {
+            if let Some(entry) = guard.supervisors.get_mut(conn_id) {
+                if !entry.telemetry_recorded {
+                    if let Ok(Some(outcome)) = entry.supervisor.outcome() {
+                        record_terminal_outcome(&mut guard.counters, &outcome);
+                        entry.telemetry_recorded = true;
+                        emitted = Some(TelemetryEvent::ConnectionTerminated {
+                            state: outcome.state(),
+                            reason: outcome.reason(),
+                            confirmation: outcome.termination_confirmation(),
+                        });
+                    }
+                }
+            }
+            guard.supervisors.remove(conn_id);
+        }
+        emitted
+    }
+
+    /// Initiate single-flight graceful draining and bounded-lane cooperative force-close (`Gate F`).
+    ///
+    /// Idempotent: concurrent or repeated callers share the single drain execution and receive
+    /// the identical immutable [`DrainReport`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned or drain
+    /// orchestration itself failed.
+    pub fn drain(&self, policy: Option<DrainPolicy>) -> Result<DrainReport, CoreError> {
+        enum DrainAction {
+            ReturnCompleted(Result<DrainReport, CoreError>),
+            WaitForInFlight,
+            Execute(DrainPolicy, Vec<ManagedSupervisor>),
+        }
+
+        let action = {
+            let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+
+            match guard.drain_state {
+                InstanceDrainState::Stopped => {
+                    if let Some(err) = guard.drain_error.clone() {
+                        DrainAction::ReturnCompleted(Err(err))
+                    } else if let Some(report) = guard.report {
+                        DrainAction::ReturnCompleted(Ok(report))
+                    } else {
+                        DrainAction::ReturnCompleted(Err(CoreError::DrainFailed {
+                            reason: "coordinator reached STOPPED without DrainReport",
+                        }))
+                    }
+                }
+                InstanceDrainState::Draining => DrainAction::WaitForInFlight,
+                InstanceDrainState::Accepting => {
+                    guard.transition_to(InstanceDrainState::Draining)?;
+                    // P1-2: Signal Gate G drain flag atomically under L1 so direct
+                    // `sup.start_workers()` fails immediately even during grace_period.
+                    self.draining_flag.store(true, Ordering::Release);
+                    let active_policy = policy.unwrap_or(self.policy);
+                    let snapshot: Vec<ManagedSupervisor> = guard
+                        .supervisors
+                        .values()
+                        .map(|e| e.supervisor.clone())
+                        .collect();
+                    DrainAction::Execute(active_policy, snapshot)
+                }
+            }
+        };
+
+        match action {
+            DrainAction::ReturnCompleted(res) => res,
+            DrainAction::WaitForInFlight => self.wait_stopped(),
+            DrainAction::Execute(active_policy, initial_supervisors) => {
+                // P1-1: RAII unwind guard ensures any panic in TelemetrySink or execute_drain
+                // transitions Draining -> Stopped, records DrainFailed, and wakes waiters.
+                let mut exec_guard = DrainExecutionGuard::new(self);
+                self.telemetry_sink
+                    .record(TelemetryEvent::DrainStateChanged {
+                        state: InstanceDrainState::Draining,
+                    });
+                let result = self.execute_drain(active_policy, &initial_supervisors);
+                if result.is_ok() {
+                    exec_guard.disarm();
+                }
+                result
+            }
+        }
+    }
+
+    fn run_force_close_lanes(
+        unclosed_candidates: Vec<ManagedSupervisor>,
+        force_close_timeout: Duration,
+    ) -> bool {
+        if unclosed_candidates.is_empty() {
+            return false;
+        }
+        for sup in &unclosed_candidates {
+            sup.request_cancellation();
+        }
+        let force_deadline = Instant::now().checked_add(force_close_timeout);
+        let lane_count = unclosed_candidates.len().min(MAX_DRAIN_CLOSE_LANES);
+        if lane_count == 1 {
+            let _ = unclosed_candidates[0].close(TerminalReason::Cancelled);
+        } else {
+            let queue = Mutex::new(VecDeque::from(unclosed_candidates));
+            std::thread::scope(|scope| {
+                for _ in 0..lane_count {
+                    scope.spawn(|| loop {
+                        let next = queue.lock().ok().and_then(|mut q| q.pop_front());
+                        let Some(sup) = next else {
+                            break;
+                        };
+                        let _ = sup.close(TerminalReason::Cancelled);
+                    });
+                }
+            });
+        }
+        force_deadline.is_some_and(|dl| Instant::now() >= dl)
+    }
+
+    fn run_graceful_phase(
+        initial_supervisors: &[ManagedSupervisor],
+        start: Instant,
+        grace_period: Duration,
+    ) -> (HashSet<ConnectionId>, bool) {
+        let mut graceful_ids: HashSet<ConnectionId> = HashSet::new();
+        let mut pending: Vec<ManagedSupervisor> = Vec::new();
+        for sup in initial_supervisors {
+            if sup.is_cleanly_closed_and_released() {
+                graceful_ids.insert(sup.connection_id().clone());
+            } else {
+                pending.push(sup.clone());
+            }
+        }
+
+        let mut deadline_exceeded = false;
+        if !pending.is_empty() && !grace_period.is_zero() {
+            let grace_deadline = start.checked_add(grace_period);
+            for sup in &pending {
+                let remaining = grace_deadline.map_or(Duration::MAX, |dl| {
+                    dl.saturating_duration_since(Instant::now())
+                });
+                if remaining.is_zero() {
+                    deadline_exceeded = true;
+                    break;
+                }
+                if let Ok(None) = sup.wait_closed_timeout(remaining) {
+                    deadline_exceeded = true;
+                }
+            }
+        }
+
+        for sup in &pending {
+            if sup.is_cleanly_closed_and_released() {
+                graceful_ids.insert(sup.connection_id().clone());
+            }
+        }
+
+        (graceful_ids, deadline_exceeded)
+    }
+
+    fn execute_drain(
+        &self,
+        policy: DrainPolicy,
+        initial_supervisors: &[ManagedSupervisor],
+    ) -> Result<DrainReport, CoreError> {
+        let start = Instant::now();
+        let initial_count = initial_supervisors.len();
+        let (graceful_ids, mut deadline_exceeded) =
+            Self::run_graceful_phase(initial_supervisors, start, policy.grace_period());
+
+        let graceful_completions = graceful_ids.len();
+        let unclosed_candidates: Vec<ManagedSupervisor> = initial_supervisors
+            .iter()
+            .filter(|s| !graceful_ids.contains(s.connection_id()))
+            .cloned()
+            .collect();
+
+        if Self::run_force_close_lanes(unclosed_candidates, policy.force_close_timeout()) {
+            deadline_exceeded = true;
+        }
+
+        // Phase 3: Conservative cohort accounting (exact mathematical partition).
+        let mut force_closed = 0usize;
+        let mut unresolved_connections = 0usize;
+        let mut failed_outcomes = 0usize;
+
+        for sup in initial_supervisors {
+            if sup.is_failed() {
+                failed_outcomes += 1;
+            }
+            if graceful_ids.contains(sup.connection_id()) {
+                continue;
+            }
+            if sup.is_cleanly_closed_and_released() {
+                force_closed += 1;
+            } else {
+                unresolved_connections += 1;
+            }
+        }
+
+        let active_leases_remaining = self
+            .controller
+            .snapshot()
+            .map_or(unresolved_connections, |s| s.active_connections);
+        let quarantined_leases_remaining = self.controller.quarantined_connections().unwrap_or(0);
+        let duration_seconds = start.elapsed().as_secs_f64();
+
+        let report = DrainReport {
+            initial_connections: initial_count,
+            graceful_completions,
+            force_closed,
+            failed_outcomes,
+            unresolved_connections,
+            active_leases_remaining,
+            quarantined_leases_remaining,
+            deadline_exceeded,
+            final_state: InstanceDrainState::Stopped,
+            duration_seconds,
+        };
+
+        // Record terminal telemetry at most once per managed supervisor, transition to STOPPED,
+        // store immutable report, and wake all single-flight drain waiters.
+        let mut terminal_events = Vec::new();
+        {
+            let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+            let DrainCoordinatorState {
+                supervisors,
+                counters,
+                ..
+            } = &mut *guard;
+            for entry in supervisors.values_mut() {
+                if !entry.telemetry_recorded {
+                    if let Ok(Some(outcome)) = entry.supervisor.outcome() {
+                        record_terminal_outcome(counters, &outcome);
+                        entry.telemetry_recorded = true;
+                        terminal_events.push(TelemetryEvent::ConnectionTerminated {
+                            state: outcome.state(),
+                            reason: outcome.reason(),
+                            confirmation: outcome.termination_confirmation(),
+                        });
+                    }
+                }
+            }
+            guard.transition_to(InstanceDrainState::Stopped)?;
+            guard.report = Some(report);
+            self.stopped_cvar.notify_all();
+        }
+
+        for ev in terminal_events {
+            self.telemetry_sink.record(ev);
+        }
+        self.telemetry_sink
+            .record(TelemetryEvent::DrainStateChanged {
+                state: InstanceDrainState::Stopped,
+            });
+
+        Ok(report)
+    }
+
+    /// Block until the coordinator reaches `STOPPED` and return the immutable [`DrainReport`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned or drain failed.
+    pub fn wait_stopped(&self) -> Result<DrainReport, CoreError> {
+        let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        while guard.drain_state != InstanceDrainState::Stopped {
+            guard = self
+                .stopped_cvar
+                .wait(guard)
+                .map_err(|_| CoreError::DrainFailed {
+                    reason: "coordinator state lock is poisoned",
+                })?;
+        }
+        if let Some(err) = guard.drain_error.clone() {
+            return Err(err);
+        }
+        guard.report.ok_or(CoreError::DrainFailed {
+            reason: "coordinator reached STOPPED without DrainReport",
+        })
+    }
+
+    /// Bounded observation wait for `STOPPED` without detaching threads or mutating state.
+    ///
+    /// Returns `Ok(None)` if draining is still in progress when `timeout` elapses (`Gate F`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned or drain failed.
+    pub fn wait_stopped_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<Option<DrainReport>, CoreError> {
+        let deadline = Instant::now().checked_add(timeout);
+        let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        while guard.drain_state != InstanceDrainState::Stopped {
+            if let Some(dl) = deadline {
+                let remaining = dl.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    return Ok(None);
+                }
+                guard = self
+                    .stopped_cvar
+                    .wait_timeout(guard, remaining)
+                    .map_err(|_| CoreError::DrainFailed {
+                        reason: "coordinator state lock is poisoned",
+                    })?
+                    .0;
+            } else {
+                guard = self
+                    .stopped_cvar
+                    .wait(guard)
+                    .map_err(|_| CoreError::DrainFailed {
+                        reason: "coordinator state lock is poisoned",
+                    })?;
+            }
+        }
+        if let Some(err) = guard.drain_error.clone() {
+            return Err(err);
+        }
+        Ok(guard.report)
+    }
+
+    /// Release a quarantined connection slot inside the coordinator-owned [`AdmissionController`]
+    /// through a host-controlled [`ExternalIsolationAuthorizer`].
+    ///
+    /// Executes strictly outside `L1` and `L2`. Updates live quarantine telemetry without
+    /// modifying any historical [`DrainReport`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`], [`CoreError::IdentityAuthorization`], or
+    /// the authorizer's error if denied/mismatched.
+    pub fn release_quarantined_connection(
+        &self,
+        connection_id: &ConnectionId,
+        authorizer: &dyn ExternalIsolationAuthorizer,
+        boundary: &ExternalIsolationBoundary,
+    ) -> Result<bool, CoreError> {
+        let released =
+            release_quarantined_connection(&self.controller, connection_id, authorizer, boundary)?;
+        if released {
+            if let Ok(mut guard) = self.state.lock() {
+                guard.counters.quarantined_recovered_total += 1;
+            }
+            self.telemetry_sink
+                .record(TelemetryEvent::QuarantinedConnectionRecovered);
+        }
+        Ok(released)
+    }
+
+    /// Return a bounded-cardinality [`CoreTelemetrySnapshot`] (`G17`).
+    ///
+    /// Refreshes any newly terminated managed supervisors' terminal counters at most once each
+    /// before constructing the snapshot.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] or [`CoreError::AdmissionStatePoisoned`] on lock poison.
+    pub fn telemetry_snapshot(&self) -> Result<CoreTelemetrySnapshot, CoreError> {
+        let (drain_state, managed_supervisors, supervisors, counters_snapshot, pending_events) = {
+            let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+            let mut events = Vec::new();
+            {
+                let DrainCoordinatorState {
+                    supervisors,
+                    counters,
+                    ..
+                } = &mut *guard;
+                for entry in supervisors.values_mut() {
+                    if !entry.telemetry_recorded {
+                        if let Ok(Some(outcome)) = entry.supervisor.outcome() {
+                            record_terminal_outcome(counters, &outcome);
+                            entry.telemetry_recorded = true;
+                            events.push(TelemetryEvent::ConnectionTerminated {
+                                state: outcome.state(),
+                                reason: outcome.reason(),
+                                confirmation: outcome.termination_confirmation(),
+                            });
+                        }
+                    }
+                }
+            }
+            let sups: Vec<ManagedSupervisor> = guard
+                .supervisors
+                .values()
+                .map(|e| e.supervisor.clone())
+                .collect();
+            let c = &guard.counters;
+            let copied = (
+                c.admissions_accepted,
+                c.admissions_rejected_duplicate,
+                c.admissions_rejected_global_limit,
+                c.admissions_rejected_tenant_limit,
+                c.admissions_rejected_draining,
+                c.admissions_failed_poisoned,
+                c.closed_total,
+                c.failed_total,
+                c.rejected_total,
+                c.confirmed_clean_total,
+                c.unverified_termination_total,
+                c.quarantined_recovered_total,
+            );
+            (
+                guard.drain_state,
+                guard.supervisors.len(),
+                sups,
+                copied,
+                events,
+            )
+        };
+
+        for ev in pending_events {
+            self.telemetry_sink.record(ev);
+        }
+
+        // Read L2 and L3 strictly outside L1.
+        let admission = self.controller.snapshot()?;
+        let quarantined_connections = self.controller.quarantined_connections()?;
+        let unresolved_connections = supervisors
+            .iter()
+            .filter(|s| s.is_live_unresolved())
+            .count();
+
+        Ok(CoreTelemetrySnapshot {
+            admissions_accepted: counters_snapshot.0,
+            admissions_rejected_duplicate: counters_snapshot.1,
+            admissions_rejected_global_limit: counters_snapshot.2,
+            admissions_rejected_tenant_limit: counters_snapshot.3,
+            admissions_rejected_draining: counters_snapshot.4,
+            admissions_failed_poisoned: counters_snapshot.5,
+            active_connections: admission.active_connections,
+            available_capacity: admission.available_capacity,
+            max_concurrent_connections: admission.max_concurrent_connections,
+            max_connections_per_tenant: admission.max_connections_per_tenant,
+            active_tenants: admission.active_tenants,
+            quarantined_connections,
+            managed_supervisors,
+            unresolved_connections,
+            closed_total: counters_snapshot.6,
+            failed_total: counters_snapshot.7,
+            rejected_total: counters_snapshot.8,
+            confirmed_clean_total: counters_snapshot.9,
+            unverified_termination_total: counters_snapshot.10,
+            quarantined_recovered_total: counters_snapshot.11,
+            drain_state,
+        })
+    }
+
+    /// Evaluate truthful process-local readiness strictly from measured Core state (`G17`).
+    #[must_use]
+    pub fn readiness(&self) -> ReadinessStatus {
+        let Ok(drain_state) = self.state() else {
+            return ReadinessStatus::NotReady(ReadinessReason::CoordinatorPoisoned);
+        };
+        match drain_state {
+            InstanceDrainState::Draining => {
+                return ReadinessStatus::NotReady(ReadinessReason::Draining);
+            }
+            InstanceDrainState::Stopped => {
+                return ReadinessStatus::NotReady(ReadinessReason::Stopped);
+            }
+            InstanceDrainState::Accepting => {}
+        }
+        match self.controller.snapshot() {
+            Ok(snap) => {
+                if snap.available_capacity == 0 {
+                    ReadinessStatus::NotReady(ReadinessReason::GlobalCapacityExhausted)
+                } else {
+                    ReadinessStatus::Ready
+                }
+            }
+            Err(_) => ReadinessStatus::NotReady(ReadinessReason::AdmissionPoisoned),
+        }
+    }
+}
+
+impl fmt::Debug for InstanceDrainCoordinator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.state.lock() {
+            Ok(guard) => f
+                .debug_struct("InstanceDrainCoordinator")
+                .field("state", &guard.drain_state.as_str())
+                .field("managed", &guard.supervisors.len())
+                .finish_non_exhaustive(),
+            Err(_) => f
+                .debug_struct("InstanceDrainCoordinator")
+                .field("poisoned", &true)
+                .finish_non_exhaustive(),
+        }
+    }
+}
+
+fn record_admission_error(counters: &mut TelemetryCounters, err: &CoreError) -> TelemetryEvent {
+    match err {
+        CoreError::DuplicateConnectionAdmission => {
+            counters.admissions_rejected_duplicate += 1;
+            TelemetryEvent::AdmissionRejectedDuplicate
+        }
+        CoreError::GlobalCapacityExceeded { .. } => {
+            counters.admissions_rejected_global_limit += 1;
+            TelemetryEvent::AdmissionRejectedGlobalLimit
+        }
+        CoreError::TenantCapacityExceeded { .. } => {
+            counters.admissions_rejected_tenant_limit += 1;
+            TelemetryEvent::AdmissionRejectedTenantLimit
+        }
+        CoreError::InstanceDraining => {
+            counters.admissions_rejected_draining += 1;
+            TelemetryEvent::AdmissionRejectedDraining
+        }
+        _ => {
+            counters.admissions_failed_poisoned += 1;
+            TelemetryEvent::AdmissionFailedPoisoned
+        }
+    }
+}
+
+fn record_terminal_outcome(counters: &mut TelemetryCounters, outcome: &ConnectionOutcome) {
+    match outcome.state() {
+        ConnectionState::Closed => counters.closed_total += 1,
+        ConnectionState::Failed => counters.failed_total += 1,
+        ConnectionState::Rejected => counters.rejected_total += 1,
+        _ => {}
+    }
+    match outcome.termination_confirmation() {
+        TerminationConfirmation::ConfirmedClean => counters.confirmed_clean_total += 1,
+        TerminationConfirmation::UnverifiedOrUnresolved => {
+            counters.unverified_termination_total += 1;
+        }
+        TerminationConfirmation::NotApplicable => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn poisoned_coordinator_fails_closed_and_reports_not_ready() {
+        let coord = Arc::new(InstanceDrainCoordinator::from_config(
+            &CoreConfig::default(),
+            DrainPolicy::default(),
+            LifecyclePolicy::default(),
+        ));
+        let c_clone = Arc::clone(&coord);
+        let handle = std::thread::spawn(move || {
+            let _guard = c_clone.state.lock().expect("unpoisoned");
+            panic!("intentional panic while holding L1 coordinator lock");
+        });
+        assert!(handle.join().is_err());
+
+        assert!(matches!(coord.state(), Err(CoreError::DrainFailed { .. })));
+        assert!(matches!(
+            coord.drain(None),
+            Err(CoreError::DrainFailed { .. })
+        ));
+        assert!(matches!(
+            coord.telemetry_snapshot(),
+            Err(CoreError::DrainFailed { .. })
+        ));
+        assert_eq!(
+            coord.readiness(),
+            ReadinessStatus::NotReady(ReadinessReason::CoordinatorPoisoned)
+        );
+        let dbg = format!("{coord:?}");
+        assert!(dbg.contains("poisoned: true"));
+    }
+
+    #[test]
+    fn poisoned_owned_admission_controller_rejected_by_with_controller_and_readiness() {
+        let poisoned_ctrl = AdmissionController::with_limits(4, 2).expect("limits");
+        poisoned_ctrl.poison_lock_for_test();
+        assert_eq!(
+            InstanceDrainCoordinator::with_controller(
+                poisoned_ctrl,
+                DrainPolicy::default(),
+                LifecyclePolicy::default(),
+            )
+            .unwrap_err(),
+            CoreError::AdmissionStatePoisoned
+        );
+
+        let coord = InstanceDrainCoordinator::from_config(
+            &CoreConfig::default(),
+            DrainPolicy::default(),
+            LifecyclePolicy::default(),
+        );
+        coord.controller.poison_lock_for_test();
+        assert_eq!(
+            coord.readiness(),
+            ReadinessStatus::NotReady(ReadinessReason::AdmissionPoisoned)
+        );
+    }
+}
