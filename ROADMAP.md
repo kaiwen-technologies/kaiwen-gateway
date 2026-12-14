@@ -77,7 +77,7 @@ Use only these milestone status values:
 | **N2** | Real-Time Notification Delivery (`/ws/events/v1` & recipient-scoped routing) | `Complete` (PR #67 / `6567cb7`) | `N1` |
 | **N3** | Durable Notification Delivery & Recovery (`RedisStreamsDurableStore` worker) | `Complete` (PR #70 / `a26dfa1`) | `N2` |
 | **N4** | Notifications Integration, Performance & Acceptance | `Complete` (PR #72 / `3a33413`) | `N3` |
-| **GW0–GW8** | Proposed Rust Core Transition (`G01`–`G24`; see [`docs/planning/ROADMAP_GW0_GW8.md`](docs/planning/ROADMAP_GW0_GW8.md)) | `Not started` (`GW0` planning docs & baseline evidence `Ready for review`; **`ADR-0011`–`0013` `Proposed`, not accepted or implemented**) | Maintainer acceptance of `ADR-0011`–`0013` |
+| **GW0–GW8** | Proposed Rust Core Transition (`G01`–`G24`; see [`docs/planning/ROADMAP_GW0_GW8.md`](docs/planning/ROADMAP_GW0_GW8.md)) | `In progress` (`GW0` `Complete` PR `#90` / `47f59a6`; `ADR-0011` `Accepted` for phased opt-in Rust core; **`GW1.1` only authorized**; `GW1.2`–`GW8` `Not started`; `ADR-0012`–`0013` `Proposed`) | Per-slice maintainer authorization |
 
 Milestone IDs are stable; do not renumber completed milestones. Update the status table and evidence links after a reviewed change. If a stage is partially complete, keep it `In progress` or `Ready for review` rather than marking it `Complete`.
 

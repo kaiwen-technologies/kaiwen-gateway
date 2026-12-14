@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/kaiwen-core",
+]
+
+[workspace.package]
+version = "0.1.0-alpha.0"
+edition = "2021"
+rust-version = "1.99.1"
+license = "MIT"
+repository = "https://github.com/kaiwen-technologies/kaiwen-gateway"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

@@ -30,7 +30,8 @@ When any planning note conflicts with checked-in repository policy or code, the 
 
 | Document | Purpose | Status |
 | --- | --- | --- |
-| [`GW0_BASELINE_AND_EVIDENCE_REPORT.md`](GW0_BASELINE_AND_EVIDENCE_REPORT.md) | Verified `main` baseline, source-vs-repo contradiction table, public API/CLI/ASGI/wire inventory, local test/build evidence, `#68`/`#75`/`#76` dispositions, Draft PR `#84` interaction, and Open Decisions `D01`–`D14` | GW0 Evidence (`Ready for Maintainer Review`) |
+| [`GW0_BASELINE_AND_EVIDENCE_REPORT.md`](GW0_BASELINE_AND_EVIDENCE_REPORT.md) | Verified `main` baseline, source-vs-repo contradiction table, public API/CLI/ASGI/wire inventory, local test/build evidence, `#68`/`#75`/`#76` dispositions, Draft PR `#84` interaction, and Decisions `D01`–`D14` | GW0 Complete (`PR #90` / `47f59a6`) |
+| [`GW1_1_RUST_DEPENDENCY_INVENTORY.md`](GW1_1_RUST_DEPENDENCY_INVENTORY.md) | `GW1.1` Rust crate dependency inventory (`0` external runtime crates), pinned toolchain, and supply-chain CI tools (`D10`) | `GW1.1` (`In progress`) |
 | [`FEATURE_GROUPS_G01_G24.md`](FEATURE_GROUPS_G01_G24.md) | Complete frozen `G01`–`G20` + `G21`–`G24` feature matrix mapped to `GW0`–`GW8`, current Python `v0.1.0b2` parity, ownership boundaries, and required evidence | `Proposed` |
 | [`ROADMAP_GW0_GW8.md`](ROADMAP_GW0_GW8.md) | Phased `GW0`–`GW8` transition roadmap, exit gates, rollback rules, and bounded `GW1` Rust Core pilot proposal | `Proposed` |
 | [`RUST_ARCHITECTURE_PROPOSAL.md`](RUST_ARCHITECTURE_PROPOSAL.md) | Proposed Rust modular monolith / hexagonal architecture, plane separation, Python/FFI compatibility options, and Operations/Agent/Memory/Speech ownership boundaries | `Proposed` |
@@ -46,6 +47,6 @@ To avoid colliding with open Draft PR `#84` (`feat/conversation-guidance`, which
 | ADR | Title | Status |
 | --- | --- | --- |
 | `ADR-0010` *(Reserved)* | Mid-session conversation guidance (open Draft PR `#84`) | Reserved — not modified here |
-| [`ADR-0011`](../decisions/0011-rust-core-substrate-and-workspace.md) | Rust Core Substrate, Workspace Layout, and Plane Separation | `Proposed` |
+| [`ADR-0011`](../decisions/0011-rust-core-substrate-and-workspace.md) | Rust Core Substrate, Workspace Layout, and Plane Separation | `Accepted` *(phased architecture & `GW1.1` only; `GW1.2`–`GW8` conditional)* |
 | [`ADR-0012`](../decisions/0012-python-rust-compatibility-and-ffi-migration.md) | Python/Rust Public Compatibility, Versioning, and FFI Migration Strategy | `Proposed` |
 | [`ADR-0013`](../decisions/0013-cryptographic-policy-and-pqc-readiness.md) | Cryptographic Policy, TLS/Hybrid-PQ Readiness, and Secret Ownership Boundaries | `Proposed` |

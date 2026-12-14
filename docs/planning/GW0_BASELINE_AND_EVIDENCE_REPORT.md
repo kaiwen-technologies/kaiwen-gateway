@@ -154,21 +154,21 @@ To establish a machine-checkable parity contract before any Rust implementation 
 
 ---
 
-## 7. Open Decisions Register (`D01`–`D14` — Maintainer Approval Required)
+## 7. Open Decisions Register (`D01`–`D14` — Maintainer Dispositions as of `2026-12-13`)
 
-| ID | Decision Required | Default Until Approved |
-| --- | --- | --- |
-| **D01** | Formally accept Rust as an opt-in core substrate (`ADR-0011`) and authorize `GW1`? | Existing Python `v0.1.0b2` remains authoritative |
-| **D02** | Select Python packaging/fallback strategy (`ADR-0012`: Option A pure-Python + `[native]` extra vs Option B platform wheels vs Option C sidecar binary)? | Keep pure-Python `dependencies = []` unchanged |
-| **D03** | Approve exact `GW1` crate split (`crates/kaiwen-core` + fake transport harness for `G01`/`G02`/`G03`/`G15`/`G16`/`G17`) and defer `kaiwen-py` to `GW2`? | No Rust workspace scaffolded |
-| **D04** | Confirm byte-exact vs typed-semantic parity boundary across `__all__`, CLI, and wire protocols? | Preserve all 432 `__all__` symbols & `v1` wire contracts |
-| **D05** | Approve feature-flag shadowing and instant rollback criteria for `GW1`–`GW8`? | Python remains default code path |
-| **D06** | Approve TLS 1.3 + candidate `rustls`/`aws-lc-rs` `X25519MLKEM768` (`PQ-required` fail-closed) profile (`ADR-0013`)? | Existing transport policy unchanged; no PQ/FIPS claim |
-| **D07** | Identify which (if any) durable Gateway data classes require AEAD/envelope encryption or optional KMS? | Zero raw audio/transcript persistence; no mandatory KMS |
-| **D08** | Decide `#76` idle Redis readiness policy (Option A vs B vs C)? | Retain accepted Option A and track `#76` |
-| **D09** | Decide Linux `SIGTERM` (`#75`) and Windows timer (`#68`) closure timing? | Track as beta limitations; gate before stable/production |
-| **D10** | Authorize specific external reference crates/adapters per phase (after SPDX/subtree audit)? | Study register only; zero third-party code copied |
-| **D11** | Confirm cross-product ownership boundaries (IdP, Agent, Memory, Speech, Operations)? | Gateway remains scoped transport / resource server |
-| **D12** | Prioritize post-Python SDK targets (TS/mobile network clients vs native bindings)? | Python primary; other SDKs deferred to `GW7` |
-| **D13** | Explicit push/PR/merge/release authorization for GW0 docs PR and each subsequent phase? | Local branch only; no push, merge, tag, or release |
-| **D14** | Confirm acceptance status of `ADR-0008`/`0009` (on `main`) and Draft PR `#84` (`ADR-0010`) before `GW4` Voice parity? | Preserve all three untouched |
+| ID | Decision Required | Status (`2026-12-13`) | Disposition / Default Until Approved |
+| --- | --- | :---: | --- |
+| **D01** | Adopt `ADR-0011` phased, opt-in Rust core architecture and authorize `GW1.1`? | **ACCEPTED (`GW1.1` only)** | `ADR-0011` accepted for phased opt-in Rust core; only `GW1.1` authorized (`GW1.2`–`GW8` require separate authorization) |
+| **D02** | Select Python packaging/fallback strategy (`ADR-0012`: Option A pure-Python + `[native]` extra vs Option B platform wheels vs Option C sidecar)? | **DEFERRED (`GW2`)** | Pure-Python default + optional native distribution is preferred direction; `ADR-0012` remains `Proposed`; final packaging/ABI feasibility belongs to `GW2` |
+| **D03** | Approve `GW1` workspace (`crates/kaiwen-core`, no speculative crates; fake transport in `GW1.4`)? | **ACCEPTED** | Minimal Cargo workspace + `crates/kaiwen-core` only in `GW1.1`; fake transport belongs to `GW1.4` |
+| **D04** | Confirm byte-exact vs typed-semantic parity boundary across `__all__`, CLI, and wire protocols? | **ACCEPTED WITH PRECISION** | Byte-exact binary framing & specified crypto derivations; normative wire schemas/limits/close codes/observable behavior; semantic typed API/exception compatibility; no arbitrary JSON byte-identity requirement unless canonical format specified |
+| **D05** | Approve feature-flag shadowing and instant rollback criteria for `GW1`–`GW8`? | **ACCEPTED** | Pure Python remains default; any future shadow path must avoid duplicate externally visible effects; runtime fallback tested before activation |
+| **D06** | Approve TLS 1.3 + candidate `rustls`/`aws-lc-rs` `X25519MLKEM768` (`PQ-required` fail-closed) profile (`ADR-0013`)? | **DEFERRED** | `ADR-0013` remains `Proposed`; no TLS/PQ implementation authorized in `GW1.1` |
+| **D07** | Identify which (if any) durable Gateway data classes require AEAD/envelope encryption or optional KMS? | **DEFERRED** | Zero raw audio/transcript persistence; no KMS implementation authorized in `GW1.1` |
+| **D08** | Decide `#76` idle Redis readiness policy (Option A vs B vs C)? | **DEFERRED** | Retain accepted beta Option A and track `#76` |
+| **D09** | Decide Linux `SIGTERM` (`#75`) and Windows timer (`#68`) closure timing? | **DEFERRED** | Preserve existing beta policies and tracked issues `#68`/`#75` |
+| **D10** | Authorize specific external Rust dependencies per slice (after exact-version/license/advisory/transitive/platform review)? | **CONDITIONAL ACCEPT** | Only minimal dependencies needed for `GW1.1` (currently **0 external runtime crates**); not blanket approval to adopt/copy reference repos |
+| **D11** | Confirm cross-product ownership boundaries (IdP, Agent, Memory, Speech, Operations)? | **DEFERRED** | Preserve existing cross-product ownership boundaries |
+| **D12** | Prioritize post-Python SDK targets (TS/mobile network clients vs native bindings)? | **DEFERRED** | Preserve Python primary; other SDKs deferred to `GW7` |
+| **D13** | Explicit push/PR/merge/release authorization for each slice? | **PER-SLICE** | GW0 PR `#90` merged (`47f59a6`); `GW1.1` authorized as Draft PR only (no merge/release) |
+| **D14** | Confirm acceptance status of `ADR-0008`/`0009` (`main`) and Draft PR `#84` (`ADR-0010`) before `GW4` Voice parity? | **DEFERRED** | Preserve PR `#84` and `ADR-0008`–`0010` untouched |
