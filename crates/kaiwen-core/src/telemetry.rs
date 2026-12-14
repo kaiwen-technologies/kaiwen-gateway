@@ -286,6 +286,9 @@ pub enum TelemetryEvent {
     },
     /// A quarantined capacity slot was released via an authorized external isolation handoff.
     QuarantinedConnectionRecovered,
+    /// An unresolved managed supervisor's active lease was released via an authorized external
+    /// isolation handoff (distinct from dropped/quarantined lease recovery).
+    ManagedIsolationRecovered,
 }
 
 /// Pure-`std` telemetry sink port for observing bounded-cardinality Core events (`G17`).
@@ -353,6 +356,9 @@ pub struct CoreTelemetrySnapshot {
     pub unverified_termination_total: u64,
     /// Monotonic count of quarantined capacity slots recovered via authorized isolation handoff.
     pub quarantined_recovered_total: u64,
+    /// Monotonic count of unresolved managed supervisors whose active leases were released via
+    /// authorized external isolation handoff (distinct from quarantined-lease recovery).
+    pub managed_isolation_recovered_total: u64,
     /// Bounded cumulative breakdown of terminal connection outcomes keyed by the finite
     /// `ConnectionState × TerminalReason × TerminationConfirmation` product (`63` fixed slots).
     pub terminal_outcomes: TerminalOutcomeBreakdown,

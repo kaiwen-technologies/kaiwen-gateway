@@ -342,6 +342,17 @@ impl ManagedSupervisor {
         }
     }
 
+    fn request_external_isolation_handoff(
+        &self,
+        authorizer: &dyn ExternalIsolationAuthorizer,
+        boundary: &ExternalIsolationBoundary,
+    ) -> Result<bool, CoreError> {
+        match self {
+            Self::Call(sup) => sup.request_external_isolation_handoff(authorizer, boundary),
+            Self::Principal(sup) => sup.request_external_isolation_handoff(authorizer, boundary),
+        }
+    }
+
     fn is_live_unresolved(&self, drain_state: InstanceDrainState) -> bool {
         match (self.outcome(), self.accounting()) {
             (Ok(Some(outcome)), Ok(acc)) => {
@@ -388,6 +399,7 @@ struct TelemetryCounters {
     confirmed_clean_total: u64,
     unverified_termination_total: u64,
     quarantined_recovered_total: u64,
+    managed_isolation_recovered_total: u64,
     terminal_outcomes: TerminalOutcomeBreakdown,
 }
 
@@ -1313,6 +1325,52 @@ impl InstanceDrainCoordinator {
         Ok(released)
     }
 
+    /// Authorize and execute an external isolation handoff for a connection managed by this
+    /// coordinator (whether still held by a live unresolved supervisor or already quarantined in
+    /// the owned [`AdmissionController`]).
+    ///
+    /// Executes strictly outside `L1`, `L2`, and `L3`, preserves exact reservation-generation
+    /// binding and [`ExternalIsolationAuthorizer`] authority, never converts `FAILED` into
+    /// `CLOSED`, and never mutates any historical [`DrainReport`] or double-counts terminal
+    /// outcomes.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if `L1` is poisoned, [`CoreError::AdmissionStatePoisoned`]
+    /// if `L2` is poisoned, [`CoreError::IdentityAuthorization`] if the authorizer denies or
+    /// mismatches, or [`CoreError::ConnectionLifecycle`] if the supervisor is not in `CLOSING` or
+    /// `FAILED` state (or `L3` is poisoned).
+    pub fn request_external_isolation_handoff(
+        &self,
+        connection_id: &ConnectionId,
+        authorizer: &dyn ExternalIsolationAuthorizer,
+        boundary: &ExternalIsolationBoundary,
+    ) -> Result<bool, CoreError> {
+        // Snapshot the managed supervisor Arc under L1, then drop L1 before invoking L3/authorizer.
+        let managed = {
+            let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+            guard
+                .supervisors
+                .get(connection_id)
+                .map(|entry| entry.supervisor.clone())
+        };
+
+        if let Some(sup) = managed {
+            let released = sup.request_external_isolation_handoff(authorizer, boundary)?;
+            if released {
+                if let Ok(mut guard) = self.state.lock() {
+                    guard.counters.managed_isolation_recovered_total += 1;
+                }
+                self.emit_telemetry(TelemetryEvent::ManagedIsolationRecovered);
+                return Ok(true);
+            }
+        }
+
+        // Fall back to quarantined-lease recovery in the owned AdmissionController.
+        self.release_quarantined_connection(connection_id, authorizer, boundary)
+    }
+
     /// Return a bounded-cardinality [`CoreTelemetrySnapshot`] (`G17`).
     ///
     /// Refreshes any newly terminated managed supervisors' terminal counters at most once each
@@ -1365,6 +1423,7 @@ impl InstanceDrainCoordinator {
                 c.confirmed_clean_total,
                 c.unverified_termination_total,
                 c.quarantined_recovered_total,
+                c.managed_isolation_recovered_total,
                 c.terminal_outcomes,
             );
             (
@@ -1409,7 +1468,8 @@ impl InstanceDrainCoordinator {
             confirmed_clean_total: counters_snapshot.9,
             unverified_termination_total: counters_snapshot.10,
             quarantined_recovered_total: counters_snapshot.11,
-            terminal_outcomes: counters_snapshot.12,
+            managed_isolation_recovered_total: counters_snapshot.12,
+            terminal_outcomes: counters_snapshot.13,
             drain_state,
         })
     }
