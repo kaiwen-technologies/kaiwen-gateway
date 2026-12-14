@@ -34,7 +34,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::config::{
@@ -47,13 +47,56 @@ use crate::identity::{
     VerifiedPrincipalContext,
 };
 
+static NEXT_CONTROLLER_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Monotonic generation token distinguishing distinct reservations for the same `ConnectionId`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 struct LeaseToken(u64);
 
+/// Opaque monotonic reservation identity bound to a single issuing controller instance and
+/// admitted lease generation (`P2`).
+///
+/// Used to bind [`crate::supervisor::ExternalIsolationDecision`] approvals to one exact lease
+/// reservation so stale or cross-controller approvals cannot authorize a different reservation
+/// reusing the same `ConnectionId`.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LeaseReservationId {
+    controller_id: u64,
+    token: u64,
+}
+
+impl LeaseReservationId {
+    const fn new(controller_id: u64, token: LeaseToken) -> Self {
+        Self {
+            controller_id,
+            token: token.0,
+        }
+    }
+
+    pub(crate) const fn token_raw(self) -> u64 {
+        self.token
+    }
+
+    pub(crate) const fn controller_id(self) -> u64 {
+        self.controller_id
+    }
+}
+
+impl fmt::Debug for LeaseReservationId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LeaseReservationId")
+            .field("controller_id", &self.controller_id)
+            .field("token", &self.token)
+            .finish()
+    }
+}
+
 struct ActiveLeaseRecord {
     token: LeaseToken,
     tenant_id: TenantId,
+    /// When `true`, RAII `Drop` MUST NOT release this slot because a supervisor dropped while
+    /// unresolved worker or cleanup obligations remained.
+    quarantined: bool,
 }
 
 struct AdmissionState {
@@ -73,6 +116,7 @@ impl AdmissionState {
 }
 
 struct AdmissionInner {
+    controller_id: u64,
     max_concurrent_connections: usize,
     max_connections_per_tenant: usize,
     state: Mutex<AdmissionState>,
@@ -126,6 +170,7 @@ impl AdmissionInner {
             ActiveLeaseRecord {
                 token,
                 tenant_id: tenant_id.clone(),
+                quarantined: false,
             },
         );
         guard
@@ -195,28 +240,77 @@ impl AdmissionInner {
             if released_flag.load(Ordering::Acquire) {
                 return;
             }
-            let matches_active = guard
+            let record_state = guard
                 .active_leases
                 .get(connection_id)
-                .is_some_and(|record| record.token == token);
-            if matches_active {
-                if let Some(removed) = guard.active_leases.remove(connection_id) {
-                    let current_tenant = guard
-                        .tenant_counts
-                        .get(&removed.tenant_id)
-                        .copied()
-                        .unwrap_or(0);
-                    if current_tenant <= 1 {
-                        guard.tenant_counts.remove(&removed.tenant_id);
-                    } else {
-                        guard
+                .filter(|record| record.token == token)
+                .map(|record| record.quarantined);
+            match record_state {
+                // P1-A: Unresolved quarantined leases MUST remain retained on Drop!
+                Some(true) => return,
+                Some(false) => {
+                    if let Some(removed) = guard.active_leases.remove(connection_id) {
+                        let current_tenant = guard
                             .tenant_counts
-                            .insert(removed.tenant_id, current_tenant - 1);
+                            .get(&removed.tenant_id)
+                            .copied()
+                            .unwrap_or(0);
+                        if current_tenant <= 1 {
+                            guard.tenant_counts.remove(&removed.tenant_id);
+                        } else {
+                            guard
+                                .tenant_counts
+                                .insert(removed.tenant_id, current_tenant - 1);
+                        }
                     }
                 }
+                None => {}
             }
             released_flag.store(true, Ordering::Release);
         }
+    }
+
+    fn quarantine_by_token(&self, connection_id: &ConnectionId, token: LeaseToken) {
+        if let Ok(mut guard) = self.state.lock() {
+            if let Some(record) = guard.active_leases.get_mut(connection_id) {
+                if record.token == token {
+                    record.quarantined = true;
+                }
+            }
+        }
+    }
+
+    fn release_quarantined_by_token(
+        &self,
+        connection_id: &ConnectionId,
+        expected_token: u64,
+    ) -> Result<bool, CoreError> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| CoreError::AdmissionStatePoisoned)?;
+        let matches_quarantined = guard
+            .active_leases
+            .get(connection_id)
+            .is_some_and(|record| record.quarantined && record.token.0 == expected_token);
+        if !matches_quarantined {
+            return Ok(false);
+        }
+        if let Some(removed) = guard.active_leases.remove(connection_id) {
+            let current_tenant = guard
+                .tenant_counts
+                .get(&removed.tenant_id)
+                .copied()
+                .unwrap_or(0);
+            if current_tenant <= 1 {
+                guard.tenant_counts.remove(&removed.tenant_id);
+            } else {
+                guard
+                    .tenant_counts
+                    .insert(removed.tenant_id, current_tenant - 1);
+            }
+        }
+        Ok(true)
     }
 
     fn is_token_active(
@@ -313,6 +407,29 @@ impl AdmissionLease {
         self.inner
             .release_by_token(self.context.connection_id(), self.token, &self.released)
     }
+
+    /// Mark this lease as quarantined so `Drop` will NOT release its capacity slot while
+    /// unresolved obligations remain (`P1-A`).
+    pub(crate) fn quarantine_unresolved(&self) {
+        self.inner
+            .quarantine_by_token(self.context.connection_id(), self.token);
+    }
+
+    /// Verify against the issuing controller (`L2`) that this lease's exact generation token is
+    /// still active (`P1-D`), not merely checking the local `AtomicBool`.
+    pub(crate) fn verify_active_in_controller(&self) -> Result<bool, CoreError> {
+        if !self.is_active() {
+            return Ok(false);
+        }
+        self.inner
+            .is_token_active(self.context.connection_id(), self.token)
+    }
+
+    /// Return the opaque monotonic reservation identity for this lease generation (`P2`).
+    #[must_use]
+    pub fn reservation_id(&self) -> LeaseReservationId {
+        LeaseReservationId::new(self.inner.controller_id, self.token)
+    }
 }
 
 impl Drop for AdmissionLease {
@@ -396,6 +513,29 @@ impl PrincipalAdmissionLease {
         self.inner
             .release_by_token(self.context.connection_id(), self.token, &self.released)
     }
+
+    /// Mark this principal lease as quarantined so `Drop` will NOT release its capacity slot
+    /// while unresolved obligations remain (`P1-A`).
+    pub(crate) fn quarantine_unresolved(&self) {
+        self.inner
+            .quarantine_by_token(self.context.connection_id(), self.token);
+    }
+
+    /// Verify against the issuing controller (`L2`) that this principal lease's exact generation
+    /// token is still active (`P1-D`).
+    pub(crate) fn verify_active_in_controller(&self) -> Result<bool, CoreError> {
+        if !self.is_active() {
+            return Ok(false);
+        }
+        self.inner
+            .is_token_active(self.context.connection_id(), self.token)
+    }
+
+    /// Return the opaque monotonic reservation identity for this lease generation (`P2`).
+    #[must_use]
+    pub fn reservation_id(&self) -> LeaseReservationId {
+        LeaseReservationId::new(self.inner.controller_id, self.token)
+    }
 }
 
 impl Drop for PrincipalAdmissionLease {
@@ -432,6 +572,7 @@ impl AdmissionController {
     pub fn from_config(config: &CoreConfig) -> Self {
         Self {
             inner: Arc::new(AdmissionInner {
+                controller_id: NEXT_CONTROLLER_ID.fetch_add(1, Ordering::Relaxed),
                 max_concurrent_connections: config.max_concurrent_connections() as usize,
                 max_connections_per_tenant: config.max_connections_per_tenant() as usize,
                 state: Mutex::new(AdmissionState::new()),
@@ -469,6 +610,7 @@ impl AdmissionController {
         }
         Ok(Self {
             inner: Arc::new(AdmissionInner {
+                controller_id: NEXT_CONTROLLER_ID.fetch_add(1, Ordering::Relaxed),
                 max_concurrent_connections,
                 max_connections_per_tenant,
                 state: Mutex::new(AdmissionState::new()),
@@ -609,6 +751,86 @@ impl AdmissionController {
         Ok(guard.active_leases.contains_key(connection_id))
     }
 
+    /// Return the number of active leases quarantined in this controller instance due to
+    /// unresolved worker or cleanup obligations (`P1-A` observability).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if the controller lock is poisoned.
+    pub fn quarantined_connections(&self) -> Result<usize, CoreError> {
+        let guard = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| CoreError::AdmissionStatePoisoned)?;
+        Ok(guard
+            .active_leases
+            .values()
+            .filter(|record| record.quarantined)
+            .count())
+    }
+
+    /// Return `true` if `connection_id` is currently quarantined in this controller instance.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if the controller lock is poisoned.
+    pub fn is_quarantined_connection(
+        &self,
+        connection_id: &ConnectionId,
+    ) -> Result<bool, CoreError> {
+        let guard = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| CoreError::AdmissionStatePoisoned)?;
+        Ok(guard
+            .active_leases
+            .get(connection_id)
+            .is_some_and(|record| record.quarantined))
+    }
+
+    pub(crate) fn quarantined_entry(
+        &self,
+        connection_id: &ConnectionId,
+    ) -> Result<Option<(LeaseReservationId, TenantId)>, CoreError> {
+        let guard = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| CoreError::AdmissionStatePoisoned)?;
+        Ok(guard
+            .active_leases
+            .get(connection_id)
+            .filter(|record| record.quarantined)
+            .map(|record| {
+                (
+                    LeaseReservationId::new(self.inner.controller_id, record.token),
+                    record.tenant_id.clone(),
+                )
+            }))
+    }
+
+    pub(crate) fn release_quarantined_connection_by_token(
+        &self,
+        connection_id: &ConnectionId,
+        expected_reservation: LeaseReservationId,
+    ) -> Result<bool, CoreError> {
+        if expected_reservation.controller_id() != self.inner.controller_id {
+            return Ok(false);
+        }
+        self.inner
+            .release_quarantined_by_token(connection_id, expected_reservation.token_raw())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poison_lock_for_test(&self) {
+        let inner = Arc::clone(&self.inner);
+        let handle = std::thread::spawn(move || {
+            let _guard = inner.state.lock().expect("unpoisoned");
+            panic!("intentional test panic to poison AdmissionController lock");
+        });
+        let _ = handle.join();
+    }
+
     /// Return `true` if `lease` was issued by this controller and still matches the active
     /// generation token for its `connection_id`.
     ///
@@ -643,6 +865,7 @@ impl Default for AdmissionController {
     fn default() -> Self {
         Self {
             inner: Arc::new(AdmissionInner {
+                controller_id: NEXT_CONTROLLER_ID.fetch_add(1, Ordering::Relaxed),
                 max_concurrent_connections: DEFAULT_MAX_CONCURRENT_CONNECTIONS as usize,
                 max_connections_per_tenant: DEFAULT_MAX_CONNECTIONS_PER_TENANT as usize,
                 state: Mutex::new(AdmissionState::new()),
