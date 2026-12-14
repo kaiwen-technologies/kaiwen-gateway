@@ -1,11 +1,16 @@
-//! Framework-independent Rust core foundation for Kaiwen Gateway (`GW1.1`).
+//! Framework-independent Rust core contracts for Kaiwen Gateway (`GW1.1` + `GW1.2`).
 //!
-//! This crate intentionally starts with zero external dependencies and
-//! `#![forbid(unsafe_code)]`. Domain models, identity/config validation,
-//! admission control, lifecycle state machines, and hooks are staged for
-//! separately authorized slices (`GW1.2`–`GW1.4`).
+//! Enforces `#![forbid(unsafe_code)]` and zero external runtime dependencies (`D10` Option 1).
+//! Admission control, connection lifecycle supervision, draining, hooks, and fake transport
+//! harnesses are deferred to separately authorized slices (`GW1.3`–`GW1.4`).
 
 #![forbid(unsafe_code)]
+
+pub mod config;
+pub mod error;
+pub mod identity;
+pub mod registry;
+pub mod security;
 
 /// Core module contract version aligned with Python `kaiwen_gateway.core.CORE_CONTRACT_VERSION`.
 pub const CORE_CONTRACT_VERSION: &str = "1.0";

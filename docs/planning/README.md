@@ -31,7 +31,8 @@ When any planning note conflicts with checked-in repository policy or code, the 
 | Document | Purpose | Status |
 | --- | --- | --- |
 | [`GW0_BASELINE_AND_EVIDENCE_REPORT.md`](GW0_BASELINE_AND_EVIDENCE_REPORT.md) | Verified `main` baseline, source-vs-repo contradiction table, public API/CLI/ASGI/wire inventory, local test/build evidence, `#68`/`#75`/`#76` dispositions, Draft PR `#84` interaction, and Decisions `D01`–`D14` | GW0 Complete (`PR #90` / `47f59a6`) |
-| [`GW1_1_RUST_DEPENDENCY_INVENTORY.md`](GW1_1_RUST_DEPENDENCY_INVENTORY.md) | `GW1.1` Rust crate dependency inventory (`0` external runtime crates), pinned toolchain, and supply-chain CI tools (`D10`) | `GW1.1` (`In progress`) |
+| [`GW1_1_RUST_DEPENDENCY_INVENTORY.md`](GW1_1_RUST_DEPENDENCY_INVENTORY.md) | `GW1.1` Rust crate dependency inventory (`0` external runtime crates), pinned toolchain, and supply-chain CI tools (`D10`) | `GW1.1` Complete (`PR #91` / `607da3c`) |
+| [`GW1_2_CORE_PARITY_AND_DEPENDENCIES.md`](GW1_2_CORE_PARITY_AND_DEPENDENCIES.md) | `GW1.2` Rust Core domain/config/identity/registry parity matrix and dev-only `serde_json` dependency inventory (`D10` Option 1) | `GW1.2` (`In progress`) |
 | [`FEATURE_GROUPS_G01_G24.md`](FEATURE_GROUPS_G01_G24.md) | Complete frozen `G01`–`G20` + `G21`–`G24` feature matrix mapped to `GW0`–`GW8`, current Python `v0.1.0b2` parity, ownership boundaries, and required evidence | `Proposed` |
 | [`ROADMAP_GW0_GW8.md`](ROADMAP_GW0_GW8.md) | Phased `GW0`–`GW8` transition roadmap, exit gates, rollback rules, and bounded `GW1` Rust Core pilot proposal | `Proposed` |
 | [`RUST_ARCHITECTURE_PROPOSAL.md`](RUST_ARCHITECTURE_PROPOSAL.md) | Proposed Rust modular monolith / hexagonal architecture, plane separation, Python/FFI compatibility options, and Operations/Agent/Memory/Speech ownership boundaries | `Proposed` |
