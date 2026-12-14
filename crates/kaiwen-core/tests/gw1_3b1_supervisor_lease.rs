@@ -21,8 +21,9 @@ use kaiwen_core::lifecycle::{
     ConnectionState, LifecyclePolicy, TerminalReason, TerminationConfirmation,
 };
 use kaiwen_core::supervisor::{
-    CleanupOutcome, CleanupPhase, ConnectionSupervisor, ExternalIsolationBoundary,
-    PrincipalConnectionSupervisor, WorkerExitStatus,
+    release_quarantined_connection, CleanupOutcome, CleanupPhase, ConnectionSupervisor,
+    ExternalIsolationAuthorizer, ExternalIsolationBoundary, ExternalIsolationDecision,
+    IsolationHandoffRequest, LeaseReleaseState, PrincipalConnectionSupervisor, WorkerExitStatus,
 };
 
 const WATCHDOG: Duration = Duration::from_secs(5);
@@ -75,6 +76,51 @@ impl PrincipalAuthorizationPort for TestPrincipalAuth {
             TenantId::new(&self.tenant_id)?,
             PrincipalId::new(&self.principal_id)?,
             ScopeSet::from_strs(["events:subscribe"], "allowed_scopes")?,
+        ))
+    }
+}
+
+struct ApprovingIsolationAuthorizer {
+    expected_boundary: String,
+}
+impl ExternalIsolationAuthorizer for ApprovingIsolationAuthorizer {
+    fn authorize_isolation_handoff(
+        &self,
+        request: &IsolationHandoffRequest<'_>,
+    ) -> Result<ExternalIsolationDecision, CoreError> {
+        if request.boundary().as_str() != self.expected_boundary {
+            return Err(CoreError::IdentityAuthorization {
+                reason: "untrusted isolation boundary",
+            });
+        }
+        Ok(ExternalIsolationDecision::approve(
+            request.boundary().clone(),
+            request.connection_id().clone(),
+        ))
+    }
+}
+
+struct DenyingIsolationAuthorizer;
+impl ExternalIsolationAuthorizer for DenyingIsolationAuthorizer {
+    fn authorize_isolation_handoff(
+        &self,
+        _request: &IsolationHandoffRequest<'_>,
+    ) -> Result<ExternalIsolationDecision, CoreError> {
+        Err(CoreError::IdentityAuthorization {
+            reason: "external isolation denied by host policy",
+        })
+    }
+}
+
+struct MismatchedConnectionAuthorizer;
+impl ExternalIsolationAuthorizer for MismatchedConnectionAuthorizer {
+    fn authorize_isolation_handoff(
+        &self,
+        request: &IsolationHandoffRequest<'_>,
+    ) -> Result<ExternalIsolationDecision, CoreError> {
+        Ok(ExternalIsolationDecision::approve(
+            request.boundary().clone(),
+            ConnectionId::new("conn-wrong-target").expect("valid id"),
         ))
     }
 }
@@ -390,19 +436,46 @@ fn cleanup_lifo_order_panic_unresolved_and_external_isolation_handoff() {
     assert!(!acc.lease_released);
     assert_eq!(controller.snapshot().unwrap().active_connections, 1);
 
-    // Explicit external isolation boundary handoff discharges unresolved obligation and releases
-    // the lease at most once without rewriting historical outcome.
+    // Explicit host-authorized external isolation handoff discharges unresolved obligation and
+    // releases the lease at most once without rewriting historical outcome (P1-B).
     assert!(ExternalIsolationBoundary::new("").is_err());
     assert!(ExternalIsolationBoundary::new("bad\nboundary").is_err());
     let boundary =
         ExternalIsolationBoundary::new("external-process-reaper-v1").expect("valid boundary");
-    assert_eq!(sup.confirm_external_isolation_handoff(&boundary), Ok(true));
-    assert_eq!(sup.confirm_external_isolation_handoff(&boundary), Ok(false));
+    let authorizer = ApprovingIsolationAuthorizer {
+        expected_boundary: "external-process-reaper-v1".to_owned(),
+    };
+
+    // Denied or mismatched authorizers MUST fail closed and retain capacity.
+    assert!(matches!(
+        sup.request_external_isolation_handoff(&DenyingIsolationAuthorizer, &boundary),
+        Err(CoreError::IdentityAuthorization { .. })
+    ));
+    assert!(matches!(
+        sup.request_external_isolation_handoff(&MismatchedConnectionAuthorizer, &boundary),
+        Err(CoreError::IdentityAuthorization { .. })
+    ));
+    assert_eq!(controller.snapshot().unwrap().active_connections, 1);
+    assert!(!sup.accounting().unwrap().external_isolation_confirmed);
+
+    // Approved host authorizer releases at most once.
+    assert_eq!(
+        sup.request_external_isolation_handoff(&authorizer, &boundary),
+        Ok(true)
+    );
+    assert_eq!(
+        sup.request_external_isolation_handoff(&authorizer, &boundary),
+        Ok(false)
+    );
 
     assert_eq!(sup.outcome().unwrap(), Some(outcome));
     assert_eq!(controller.snapshot().unwrap().active_connections, 0);
     assert!(sup.accounting().unwrap().external_isolation_confirmed);
     assert!(sup.accounting().unwrap().lease_released);
+    assert_eq!(
+        sup.accounting().unwrap().lease_release_state,
+        LeaseReleaseState::Released
+    );
 }
 
 #[test]
@@ -552,9 +625,15 @@ fn external_isolation_handoff_during_closing_releases_lease_without_claiming_con
     entered.wait();
     assert_eq!(sup.state(), Ok(ConnectionState::Closing));
 
-    // Perform external isolation handoff WHILE Closing -> releases lease immediately.
+    // Perform host-authorized external isolation handoff WHILE Closing -> releases lease.
     let boundary = ExternalIsolationBoundary::new("reaper-closing-handoff").expect("valid");
-    assert_eq!(sup.confirm_external_isolation_handoff(&boundary), Ok(true));
+    let authorizer = ApprovingIsolationAuthorizer {
+        expected_boundary: "reaper-closing-handoff".to_owned(),
+    };
+    assert_eq!(
+        sup.request_external_isolation_handoff(&authorizer, &boundary),
+        Ok(true)
+    );
     assert_eq!(controller.snapshot().unwrap().active_connections, 0);
 
     // Let cleanup finish with FailedResourceUnresolved -> outcome MUST be Failed +
@@ -588,4 +667,125 @@ fn large_duration_waits_do_not_overflow_panic() {
         .wait_closed_timeout(Duration::MAX)
         .expect("ok")
         .is_some());
+}
+
+#[test]
+fn p1_a_dropping_final_supervisor_with_unresolved_cleanup_quarantines_capacity_call_and_principal()
+{
+    let controller = AdmissionController::with_limits(4, 2).expect("limits");
+    let conn_id = ConnectionId::new("conn-p1a-unresolved").expect("valid");
+
+    // 1. Call supervisor: admit -> unresolved cleanup -> close -> confirm active -> DROP final handle!
+    let sup = ConnectionSupervisor::new(
+        call_ctx(conn_id.as_str(), "tenant-p1a", "call-p1a"),
+        LifecyclePolicy::default(),
+    );
+    assert_eq!(sup.admit(&controller), Ok(true));
+    sup.register_cleanup(|| CleanupOutcome::FailedResourceUnresolved)
+        .unwrap();
+
+    let outcome = sup.close(TerminalReason::Normal).expect("close");
+    assert_eq!(outcome.state(), ConnectionState::Failed);
+    assert_eq!(
+        outcome.termination_confirmation(),
+        TerminationConfirmation::UnverifiedOrUnresolved
+    );
+    assert_eq!(controller.snapshot().unwrap().active_connections, 1);
+
+    // Drop the FINAL external supervisor handle while unresolved_cleanups == 1!
+    drop(sup);
+
+    // Capacity MUST remain durably reserved & observable as quarantined in AdmissionController!
+    assert_eq!(controller.snapshot().unwrap().active_connections, 1);
+    assert_eq!(controller.quarantined_connections(), Ok(1));
+    assert_eq!(controller.is_quarantined_connection(&conn_id), Ok(true));
+    assert_eq!(controller.has_active_connection(&conn_id), Ok(true));
+
+    // Re-admitting the same connection_id MUST still be rejected as duplicate.
+    assert_eq!(
+        controller
+            .acquire(call_ctx(conn_id.as_str(), "tenant-p1a", "call-dup"))
+            .unwrap_err(),
+        CoreError::DuplicateConnectionAdmission
+    );
+
+    // Denied authorizer CANNOT release the quarantined slot.
+    let boundary = ExternalIsolationBoundary::new("host-reaper-v1").expect("valid");
+    assert!(matches!(
+        release_quarantined_connection(
+            &controller,
+            &conn_id,
+            &DenyingIsolationAuthorizer,
+            &boundary
+        ),
+        Err(CoreError::IdentityAuthorization { .. })
+    ));
+    assert_eq!(controller.quarantined_connections(), Ok(1));
+
+    // Approved host authorizer releases the quarantined slot cleanly and idempotently.
+    let authorizer = ApprovingIsolationAuthorizer {
+        expected_boundary: "host-reaper-v1".to_owned(),
+    };
+    assert_eq!(
+        release_quarantined_connection(&controller, &conn_id, &authorizer, &boundary),
+        Ok(true)
+    );
+    assert_eq!(
+        release_quarantined_connection(&controller, &conn_id, &authorizer, &boundary),
+        Ok(false)
+    );
+    assert_eq!(controller.snapshot().unwrap().active_connections, 0);
+    assert_eq!(controller.quarantined_connections(), Ok(0));
+
+    // 2. Principal supervisor: same P1-A drop-quarantine + authorized release.
+    let p_conn_id = ConnectionId::new("conn-p1a-principal").expect("valid");
+    let p_sup = PrincipalConnectionSupervisor::new(
+        principal_ctx(p_conn_id.as_str(), "tenant-p1a", "user-p1a"),
+        LifecyclePolicy::default(),
+    );
+    assert_eq!(p_sup.admit(&controller), Ok(true));
+    p_sup
+        .register_cleanup(|| CleanupOutcome::FailedResourceUnresolved)
+        .unwrap();
+    let _ = p_sup.close(TerminalReason::Normal).expect("close");
+    drop(p_sup);
+
+    assert_eq!(controller.snapshot().unwrap().active_connections, 1);
+    assert_eq!(controller.quarantined_connections(), Ok(1));
+    assert_eq!(
+        release_quarantined_connection(&controller, &p_conn_id, &authorizer, &boundary),
+        Ok(true)
+    );
+    assert_eq!(controller.snapshot().unwrap().active_connections, 0);
+}
+
+#[test]
+fn p1_b_external_isolation_denied_while_worker_remains_live_retains_capacity() {
+    let controller = AdmissionController::with_limits(4, 2).expect("limits");
+    let sup = ConnectionSupervisor::new(
+        call_ctx("conn-p1b-live-worker", "tenant-b", "call-b"),
+        LifecyclePolicy::from_seconds(1.0, 0.02).expect("policy"),
+    );
+    assert_eq!(sup.admit(&controller), Ok(true));
+    let mut guards = sup.start_workers(1).expect("start");
+    let worker = guards.pop().unwrap();
+
+    // Timeout leaves worker live and lease retained.
+    let outcome = sup.close(TerminalReason::Normal).expect("close");
+    assert_eq!(outcome.state(), ConnectionState::Failed);
+    assert_eq!(controller.snapshot().unwrap().active_connections, 1);
+
+    // Denied handoff while worker is live MUST leave capacity reserved and accounting intact.
+    let boundary = ExternalIsolationBoundary::new("untrusted-boundary").expect("valid");
+    let err = sup
+        .request_external_isolation_handoff(&DenyingIsolationAuthorizer, &boundary)
+        .unwrap_err();
+    assert!(matches!(err, CoreError::IdentityAuthorization { .. }));
+    assert_eq!(controller.snapshot().unwrap().active_connections, 1);
+    assert_eq!(sup.accounting().unwrap().outstanding_workers, 1);
+    assert!(!sup.accounting().unwrap().external_isolation_confirmed);
+
+    // Late worker exit still releases cleanly.
+    worker.finish(WorkerExitStatus::Cancelled).expect("exit");
+    assert_eq!(controller.snapshot().unwrap().active_connections, 0);
 }

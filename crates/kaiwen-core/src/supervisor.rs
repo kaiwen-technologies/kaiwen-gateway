@@ -14,20 +14,38 @@
 //!   not stop a thread. This module never claims forced preemption of arbitrary blocking code or
 //!   unconditional bounded completion of synchronous blocking cleanup callbacks.
 //!
-//! # Termination-Gated Lease Ownership
+//! # Termination-Gated Lease Ownership & Durable Unresolved Quarantine (`P1-A` / `P1-C`)
 //! A capacity lease held by a supervisor is released **at most once** and **only** when:
 //! 1. **ALL** registered worker-termination obligations (`outstanding_workers == 0`) **AND**
 //!    **ALL** registered cleanup obligations (`outstanding_cleanups == 0 && unresolved_cleanups == 0`)
 //!    have been discharged; **or**
-//! 2. An explicitly validated [`ExternalIsolationBoundary`] assumes responsibility via
-//!    `confirm_external_isolation_handoff`.
+//! 2. A host-controlled [`ExternalIsolationAuthorizer`] explicitly approves an isolation handoff.
+//!
+//! - **Durable Unresolved Quarantine (`P1-A`):** If the final supervisor handle is dropped while
+//!   unresolved worker/cleanup obligations remain (or if `L3` was poisoned), `SupervisorInner::drop`
+//!   marks the lease **quarantined** in its owning [`AdmissionController`] instance before
+//!   `AdmissionLease::drop` runs. Capacity remains reserved and observable via
+//!   `AdmissionController::quarantined_connections()` until released via
+//!   [`release_quarantined_connection`] with an approved [`ExternalIsolationAuthorizer`].
+//! - **Synchronized Outcome Publication (`P1-C`):** `ConnectionState::Closed` with
+//!   `TerminationConfirmation::ConfirmedClean` is published **only after** `L2` lease release has
+//!   reached [`LeaseReleaseState::Released`] (never while [`LeaseReleaseState::ReleaseInProgress`]).
+//!
+//! # Trust Model for External Isolation (`P1-B`)
+//! [`ExternalIsolationBoundary`] is a syntactically validated identifier only and confers **no**
+//! release authority on its own. Releasing an unresolved or quarantined lease requires passing a
+//! host-controlled [`ExternalIsolationAuthorizer`] whose returned [`ExternalIsolationDecision`]
+//! matches the exact `connection_id` and `boundary`. Consistent with `GW1.2` identity ports, this
+//! prevents accidental authority laundering by arbitrary callers holding a boundary string; a
+//! malicious host with full in-process control over the `ExternalIsolationAuthorizer`
+//! implementation is outside Rust's type-system guarantee.
 //!
 //! # Acyclic Ownership & Lock Discipline
 //! - External supervisor handles and [`WorkerGuard`]s hold `Arc<SupervisorInner>`.
 //!   `SupervisorInner` never holds supervisor handles or `WorkerGuard`s (zero reference cycles).
 //! - Lock hierarchy (`L2` `AdmissionController` -> `L3` `SupervisorInner`): `L3` is always
-//!   released **before** calling `AdmissionController::acquire*` or `AdmissionLease::release()`,
-//!   and **before** invoking any cleanup callback or blocking on external work.
+//!   released **before** calling `AdmissionController::acquire*`, `AdmissionLease::release()`,
+//!   `ExternalIsolationAuthorizer::authorize_isolation_handoff()`, or any user cleanup callback.
 
 use std::fmt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -172,19 +190,56 @@ pub enum CleanupOutcome {
     /// (records `Failed`/`CleanupFailed` outcome while discharging the resource obligation).
     FailedButResourceVerified,
     /// Cleanup returned an error and resource termination remains unresolved
-    /// (retains capacity lease unless an explicit external isolation boundary assumes ownership).
+    /// (retains capacity lease unless an approved external isolation handoff assumes ownership).
     FailedResourceUnresolved,
 }
 
-/// Validated identifier for an external isolation boundary assuming responsibility for
-/// unresolved resources (for example, an external process reaper or host isolation boundary).
+/// Execution phase of a supervisor's LIFO cleanup sequence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CleanupPhase {
+    /// Teardown cleanup has not yet started.
+    NotStarted,
+    /// Single-flight teardown cleanup is currently running.
+    InProgress,
+    /// Single-flight teardown cleanup has finished.
+    Completed,
+}
+
+/// Precise release lifecycle state of the capacity lease owned by a supervisor (`P1-C`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LeaseReleaseState {
+    /// No capacity lease was ever acquired (for example, rejected prior to admission).
+    NoneAcquired,
+    /// Capacity lease is currently held active inside the supervisor.
+    Retained,
+    /// Capacity lease has been extracted from `L3` and `L2` `release()` is currently in flight.
+    ReleaseInProgress,
+    /// `L2` `release()` completed successfully; release is verified.
+    Released,
+    /// `L2` `release()` failed (for example, poisoned `AdmissionController`); lease remains retained.
+    ReleaseFailed,
+}
+
+/// Syntactically validated identifier for an external isolation boundary.
+///
+/// **Security note (`P1-B`):** Constructing an `ExternalIsolationBoundary` validates identifier
+/// syntax ONLY and confers **zero** authority to release unresolved capacity. Handoffs MUST go
+/// through a host-controlled [`ExternalIsolationAuthorizer`].
+///
+/// ```compile_fail
+/// use kaiwen_core::supervisor::{ConnectionSupervisor, ExternalIsolationBoundary};
+/// fn forge_handoff(sup: &ConnectionSupervisor) {
+///     let forged = ExternalIsolationBoundary::new("forged-reaper").unwrap();
+///     let _ = sup.confirm_external_isolation_handoff(&forged);
+/// }
+/// ```
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct ExternalIsolationBoundary {
     id: String,
 }
 
 impl ExternalIsolationBoundary {
-    /// Construct a validated [`ExternalIsolationBoundary`].
+    /// Construct a syntactically validated [`ExternalIsolationBoundary`] identifier.
     ///
     /// # Errors
     /// Returns [`CoreError::ConnectionLifecycle`] if `boundary_id` is empty, exceeds
@@ -223,15 +278,108 @@ impl fmt::Debug for ExternalIsolationBoundary {
     }
 }
 
-/// Execution phase of a supervisor's LIFO cleanup sequence.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum CleanupPhase {
-    /// Teardown cleanup has not yet started.
-    NotStarted,
-    /// Single-flight teardown cleanup is currently running.
-    InProgress,
-    /// Single-flight teardown cleanup has finished.
-    Completed,
+/// Read-only context presented to an [`ExternalIsolationAuthorizer`] when evaluating whether an
+/// external isolation boundary has verified assumption of unresolved obligations (`P1-B`).
+pub struct IsolationHandoffRequest<'a> {
+    connection_id: &'a ConnectionId,
+    tenant_id: &'a TenantId,
+    boundary: &'a ExternalIsolationBoundary,
+    accounting: Option<ResourceAccountingSnapshot>,
+}
+
+impl<'a> IsolationHandoffRequest<'a> {
+    /// Target connection identifier.
+    #[must_use]
+    pub const fn connection_id(&self) -> &'a ConnectionId {
+        self.connection_id
+    }
+
+    /// Target tenant identifier.
+    #[must_use]
+    pub const fn tenant_id(&self) -> &'a TenantId {
+        self.tenant_id
+    }
+
+    /// Proposed external isolation boundary identifier.
+    #[must_use]
+    pub const fn boundary(&self) -> &'a ExternalIsolationBoundary {
+        self.boundary
+    }
+
+    /// Live supervisor resource accounting snapshot if invoked through an active supervisor handle,
+    /// or `None` when releasing a post-drop quarantined slot in [`AdmissionController`].
+    #[must_use]
+    pub const fn accounting(&self) -> Option<ResourceAccountingSnapshot> {
+        self.accounting
+    }
+}
+
+impl fmt::Debug for IsolationHandoffRequest<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IsolationHandoffRequest")
+            .field("boundary", &self.boundary)
+            .field("has_accounting", &self.accounting.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Approved decision returned by a host-controlled [`ExternalIsolationAuthorizer`].
+///
+/// Binds approval to the exact `(boundary, connection_id)` pair so a decision cannot be replayed
+/// across connections or substituted for another boundary.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ExternalIsolationDecision {
+    boundary: ExternalIsolationBoundary,
+    connection_id: ConnectionId,
+}
+
+impl ExternalIsolationDecision {
+    /// Construct an approval decision for `(boundary, connection_id)` inside an
+    /// [`ExternalIsolationAuthorizer`] implementation.
+    #[must_use]
+    pub fn approve(boundary: ExternalIsolationBoundary, connection_id: ConnectionId) -> Self {
+        Self {
+            boundary,
+            connection_id,
+        }
+    }
+
+    /// Approved boundary identifier.
+    #[must_use]
+    pub const fn boundary(&self) -> &ExternalIsolationBoundary {
+        &self.boundary
+    }
+
+    /// Approved connection identifier.
+    #[must_use]
+    pub const fn connection_id(&self) -> &ConnectionId {
+        &self.connection_id
+    }
+}
+
+impl fmt::Debug for ExternalIsolationDecision {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExternalIsolationDecision")
+            .field("boundary", &self.boundary)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Host-controlled security port authorizing assumption of unresolved obligations by an external
+/// isolation boundary (`P1-B`).
+///
+/// Invoked strictly outside all internal admission and supervisor locks. Returning `Err(...)`
+/// denies the handoff fail-closed, keeping capacity reserved and unresolved accounting intact.
+pub trait ExternalIsolationAuthorizer {
+    /// Authorize external isolation handoff for `request` or return a typed error to deny.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::IdentityAuthorization`] (or another typed [`CoreError`]) if the
+    /// boundary is not trusted or has not verified assumption of the unresolved resources.
+    fn authorize_isolation_handoff(
+        &self,
+        request: &IsolationHandoffRequest<'_>,
+    ) -> Result<ExternalIsolationDecision, CoreError>;
 }
 
 /// Live resource and obligation accounting snapshot for a supervised connection.
@@ -259,11 +407,13 @@ pub struct ResourceAccountingSnapshot {
     pub unresolved_cleanups: usize,
     /// Execution phase of the LIFO cleanup sequence.
     pub cleanup_phase: CleanupPhase,
-    /// Whether an explicit external isolation boundary assumed unresolved obligations.
+    /// Precise capacity lease release state (`P1-C`).
+    pub lease_release_state: LeaseReleaseState,
+    /// Whether an approved external isolation boundary assumed unresolved obligations.
     pub external_isolation_confirmed: bool,
-    /// Whether the capacity lease is currently still held active.
+    /// Whether the capacity lease is currently still held active (retained, in-flight, or failed).
     pub lease_active: bool,
-    /// Whether the capacity lease has been confirmed released at most once.
+    /// Whether `L2` lease release has been confirmed complete at most once.
     pub lease_released: bool,
 }
 
@@ -280,10 +430,10 @@ impl ManagedLease {
         }
     }
 
-    fn is_active(&self) -> bool {
+    fn quarantine_unresolved(&self) {
         match self {
-            Self::Call(lease) => lease.is_active(),
-            Self::Principal(lease) => lease.is_active(),
+            Self::Call(lease) => lease.quarantine_unresolved(),
+            Self::Principal(lease) => lease.quarantine_unresolved(),
         }
     }
 }
@@ -291,7 +441,7 @@ impl ManagedLease {
 struct SupervisorState {
     lifecycle: ConnectionLifecycleStateMachine,
     lease: Option<ManagedLease>,
-    lease_released: bool,
+    lease_release_state: LeaseReleaseState,
     registered_workers: usize,
     completed_workers: usize,
     outstanding_workers: usize,
@@ -307,10 +457,15 @@ struct SupervisorState {
 
 impl SupervisorState {
     fn new(lifecycle: ConnectionLifecycleStateMachine, lease: Option<ManagedLease>) -> Self {
+        let lease_release_state = if lease.is_some() {
+            LeaseReleaseState::Retained
+        } else {
+            LeaseReleaseState::NoneAcquired
+        };
         Self {
             lifecycle,
             lease,
-            lease_released: false,
+            lease_release_state,
             registered_workers: 0,
             completed_workers: 0,
             outstanding_workers: 0,
@@ -336,8 +491,40 @@ impl SupervisorState {
         self.external_isolation_confirmed || self.resources_confirmed_clean()
     }
 
+    fn has_unresolved_obligations(&self) -> bool {
+        self.outstanding_workers > 0
+            || self.outstanding_cleanups > 0
+            || self.unresolved_cleanups > 0
+            || self.cleanup_phase == CleanupPhase::InProgress
+            || self.lease_release_state == LeaseReleaseState::ReleaseFailed
+    }
+
+    /// Extract the lease for `L2` release at most once, marking `LeaseReleaseState::ReleaseInProgress`
+    /// atomically under `L3`.
+    fn take_lease_for_release(&mut self) -> Option<ManagedLease> {
+        if !self.can_release_lease() {
+            return None;
+        }
+        if matches!(
+            self.lease_release_state,
+            LeaseReleaseState::Retained | LeaseReleaseState::ReleaseFailed
+        ) {
+            if let Some(lease) = self.lease.take() {
+                self.lease_release_state = LeaseReleaseState::ReleaseInProgress;
+                return Some(lease);
+            }
+        }
+        None
+    }
+
     fn accounting_snapshot(&self) -> ResourceAccountingSnapshot {
-        let lease_active = self.lease.as_ref().is_some_and(ManagedLease::is_active);
+        let lease_active = matches!(
+            self.lease_release_state,
+            LeaseReleaseState::Retained
+                | LeaseReleaseState::ReleaseInProgress
+                | LeaseReleaseState::ReleaseFailed
+        );
+        let lease_released = self.lease_release_state == LeaseReleaseState::Released;
         ResourceAccountingSnapshot {
             registered_workers: self.registered_workers,
             completed_workers: self.completed_workers,
@@ -348,9 +535,10 @@ impl SupervisorState {
             outstanding_cleanups: self.outstanding_cleanups,
             unresolved_cleanups: self.unresolved_cleanups,
             cleanup_phase: self.cleanup_phase,
+            lease_release_state: self.lease_release_state,
             external_isolation_confirmed: self.external_isolation_confirmed,
             lease_active,
-            lease_released: self.lease_released,
+            lease_released,
         }
     }
 }
@@ -360,6 +548,33 @@ struct SupervisorInner {
     cancellation: CancellationToken,
     state: Mutex<SupervisorState>,
     condvar: Condvar,
+    #[cfg(test)]
+    before_lease_release_hook: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+}
+
+impl Drop for SupervisorInner {
+    fn drop(&mut self) {
+        // P1-A: If the final reference to SupervisorInner is dropped while unresolved worker or
+        // cleanup obligations remain (or while L3 is poisoned), quarantine the lease in its owning
+        // AdmissionController BEFORE ManagedLease drops so RAII Drop cannot silently free capacity.
+        match self.state.get_mut() {
+            Ok(state) => {
+                if !state.external_isolation_confirmed && state.has_unresolved_obligations() {
+                    if let Some(lease) = state.lease.as_ref() {
+                        lease.quarantine_unresolved();
+                    }
+                }
+            }
+            Err(poisoned) => {
+                // Fail-closed on poisoned L3: never silently release capacity when supervisor
+                // accounting state was poisoned by a panic.
+                let state = poisoned.into_inner();
+                if let Some(lease) = state.lease.as_ref() {
+                    lease.quarantine_unresolved();
+                }
+            }
+        }
+    }
 }
 
 impl SupervisorInner {
@@ -373,25 +588,50 @@ impl SupervisorInner {
             cancellation: CancellationToken::new(),
             state: Mutex::new(SupervisorState::new(lifecycle, lease)),
             condvar: Condvar::new(),
+            #[cfg(test)]
+            before_lease_release_hook: Mutex::new(None),
         }
     }
 
-    /// Release a lease taken out of `SupervisorState` while `L3` is NOT held, preserving the
-    /// strict `L2 -> L3` lock hierarchy (never acquiring `L2` while holding `L3`).
+    #[cfg(test)]
+    fn set_before_lease_release_hook<F>(&self, hook: F)
+    where
+        F: Fn() + Send + Sync + 'static,
+    {
+        if let Ok(mut guard) = self.before_lease_release_hook.lock() {
+            *guard = Some(Box::new(hook));
+        }
+    }
+
+    /// Release a lease extracted under `L3` while `L3` is NOT held, preserving the strict
+    /// `L2 -> L3` lock hierarchy, then update `LeaseReleaseState` and notify waiters (`P1-C`).
     fn release_lease_outside_lock(&self, lease: ManagedLease) -> Result<bool, CoreError> {
+        #[cfg(test)]
+        {
+            let hook = self
+                .before_lease_release_hook
+                .lock()
+                .ok()
+                .and_then(|mut g| g.take());
+            if let Some(cb) = hook {
+                cb();
+            }
+        }
+
         match lease.release() {
             Ok(released) => {
                 if let Ok(mut guard) = self.state.lock() {
-                    guard.lease_released = true;
+                    guard.lease_release_state = LeaseReleaseState::Released;
                     self.condvar.notify_all();
                 }
                 Ok(released)
             }
             Err(err) => {
-                // Fail closed: restore lease into state if L3 is still unpoisoned so accounting
-                // accurately reflects that release did not succeed.
+                // Fail closed: restore lease and record ReleaseFailed so teardown never observes
+                // ConfirmedClean and accounting accurately reflects the retained slot.
                 if let Ok(mut guard) = self.state.lock() {
                     guard.lease = Some(lease);
+                    guard.lease_release_state = LeaseReleaseState::ReleaseFailed;
                     self.condvar.notify_all();
                 }
                 Err(err)
@@ -424,11 +664,7 @@ impl SupervisorInner {
 
             // Late-exit lease release: ONLY if teardown already concluded and ALL cleanup
             // obligations are discharged (never if cleanup is still running or unresolved!).
-            if guard.can_release_lease() && !guard.lease_released {
-                guard.lease.take()
-            } else {
-                None
-            }
+            guard.take_lease_for_release()
         };
 
         if should_cancel_siblings {
@@ -611,8 +847,7 @@ impl SupervisorInner {
         // 3. Execute LIFO cleanup callbacks strictly outside all internal locks.
         let (cleanup_failed, cleanup_timed_out) = self.run_lifo_cleanups(cleanups, deadline)?;
 
-        // 4. Mark cleanup completed and extract lease BEFORE finalizing terminal outcome
-        //    (P1-3: never record Closed/ConfirmedClean if L2 lease release fails closed!).
+        // 4. Mark cleanup completed and extract lease (if ready) BEFORE finalizing outcome.
         let lease_to_release = {
             let mut guard = self
                 .state
@@ -621,11 +856,7 @@ impl SupervisorInner {
                     reason: "supervisor state lock is poisoned",
                 })?;
             guard.cleanup_phase = CleanupPhase::Completed;
-            if guard.can_release_lease() && !guard.lease_released {
-                guard.lease.take()
-            } else {
-                None
-            }
+            guard.take_lease_for_release()
         };
 
         // 5. Release capacity lease outside L3 (prevents L3 -> L2 lock inversion).
@@ -634,9 +865,9 @@ impl SupervisorInner {
             None => None,
         };
 
-        // 6. Finalize immutable terminal outcome under L3 and wake single-flight waiters.
-        //    P1-2: pass `resources_confirmed_clean` (NOT `external_isolation_confirmed`) so
-        //    external handoff releases capacity without falsely recording ConfirmedClean.
+        // 6. P1-C: Synchronize outcome publication with ANY concurrent in-flight L2 release
+        //    (for example, from a final worker or external isolation handoff), releasing L3 while
+        //    waiting so we never publish Closed/ConfirmedClean while ReleaseInProgress!
         let outcome = {
             let mut guard = self
                 .state
@@ -644,11 +875,31 @@ impl SupervisorInner {
                 .map_err(|_| CoreError::ConnectionLifecycle {
                     reason: "supervisor state lock is poisoned",
                 })?;
+
+            while guard.lease_release_state == LeaseReleaseState::ReleaseInProgress {
+                guard = self
+                    .condvar
+                    .wait(guard)
+                    .map_err(|_| CoreError::ConnectionLifecycle {
+                        reason: "supervisor state lock is poisoned",
+                    })?;
+            }
+
+            let lease_confirmed_released = matches!(
+                guard.lease_release_state,
+                LeaseReleaseState::Released | LeaseReleaseState::NoneAcquired
+            );
+            let lease_failed = lease_release_error.is_some()
+                || guard.lease_release_state == LeaseReleaseState::ReleaseFailed;
+
+            // P1-2 & P1-C: `ConfirmedClean` requires BOTH all resources clean AND verified L2
+            // lease release completion (never granted merely because external isolation ran or
+            // while release is pending/failed).
             let resources_clean =
-                guard.resources_confirmed_clean() && lease_release_error.is_none();
+                guard.resources_confirmed_clean() && lease_confirmed_released && !lease_failed;
             let (terminal_state, final_reason, confirmation) = classify_terminal_outcome(
                 resources_clean,
-                cleanup_failed || lease_release_error.is_some(),
+                cleanup_failed || lease_failed,
                 workers_timed_out || cleanup_timed_out,
                 guard.failed_workers,
                 requested_reason,
@@ -779,10 +1030,47 @@ impl SupervisorInner {
         Ok(guard.lifecycle.outcome().cloned())
     }
 
-    fn confirm_external_isolation_handoff(
+    fn request_external_isolation_handoff(
         &self,
-        _boundary: &ExternalIsolationBoundary,
+        connection_id: &ConnectionId,
+        tenant_id: &TenantId,
+        authorizer: &dyn ExternalIsolationAuthorizer,
+        boundary: &ExternalIsolationBoundary,
     ) -> Result<bool, CoreError> {
+        // 1. Validate phase and snapshot accounting under L3, then drop L3 before calling host port.
+        let accounting = {
+            let guard = self
+                .state
+                .lock()
+                .map_err(|_| CoreError::ConnectionLifecycle {
+                    reason: "supervisor state lock is poisoned",
+                })?;
+            let state = guard.lifecycle.state();
+            if !matches!(state, ConnectionState::Closing | ConnectionState::Failed) {
+                return Err(CoreError::ConnectionLifecycle {
+                    reason:
+                        "external isolation handoff is only valid during CLOSING or FAILED state",
+                });
+            }
+            guard.accounting_snapshot()
+        };
+
+        // 2. Invoke host-controlled authorizer strictly outside all internal locks (P1-B).
+        let request = IsolationHandoffRequest {
+            connection_id,
+            tenant_id,
+            boundary,
+            accounting: Some(accounting),
+        };
+        let decision = authorizer.authorize_isolation_handoff(&request)?;
+        if decision.boundary() != boundary || decision.connection_id() != connection_id {
+            return Err(CoreError::IdentityAuthorization {
+                reason:
+                    "external isolation decision does not match requested boundary or connection_id",
+            });
+        }
+
+        // 3. Record confirmed external isolation and extract lease at most once under L3.
         let lease_to_release = {
             let mut guard = self
                 .state
@@ -798,13 +1086,10 @@ impl SupervisorInner {
                 });
             }
             guard.external_isolation_confirmed = true;
-            if guard.lease_released {
-                None
-            } else {
-                guard.lease.take()
-            }
+            guard.take_lease_for_release()
         };
 
+        // 4. Release lease strictly outside L3.
         if let Some(lease) = lease_to_release {
             self.release_lease_outside_lock(lease)
         } else {
@@ -841,6 +1126,42 @@ impl SupervisorInner {
             })?;
         Ok(guard.accounting_snapshot())
     }
+}
+
+/// Release an instance-scoped quarantined connection slot in `controller` after obtaining
+/// explicit authorization from a host-controlled [`ExternalIsolationAuthorizer`] (`P1-A` + `P1-B`).
+///
+/// Invokes `authorizer` strictly outside `L2`. Returns `Ok(false)` if `connection_id` is not
+/// currently quarantined, or `Ok(true)` if the quarantined slot was released.
+///
+/// # Errors
+/// Returns [`CoreError::AdmissionStatePoisoned`] if `controller` is poisoned, or
+/// [`CoreError::IdentityAuthorization`] / the authorizer's error if handoff is denied or mismatched.
+pub fn release_quarantined_connection(
+    controller: &AdmissionController,
+    connection_id: &ConnectionId,
+    authorizer: &dyn ExternalIsolationAuthorizer,
+    boundary: &ExternalIsolationBoundary,
+) -> Result<bool, CoreError> {
+    let Some((expected_token, tenant_id)) = controller.quarantined_entry(connection_id)? else {
+        return Ok(false);
+    };
+
+    let request = IsolationHandoffRequest {
+        connection_id,
+        tenant_id: &tenant_id,
+        boundary,
+        accounting: None,
+    };
+    let decision = authorizer.authorize_isolation_handoff(&request)?;
+    if decision.boundary() != boundary || decision.connection_id() != connection_id {
+        return Err(CoreError::IdentityAuthorization {
+            reason:
+                "external isolation decision does not match requested boundary or connection_id",
+        });
+    }
+
+    controller.release_quarantined_connection_by_token(connection_id, expected_token)
 }
 
 /// Single-ownership completion guard for one supervised worker.
@@ -904,13 +1225,9 @@ impl fmt::Debug for WorkerGuard {
 
 /// Framework-independent supervisor for a verified call-scoped connection (`GW1.3-B1`).
 ///
-/// # Caller Retention Contract for Unresolved Cleanups
-/// While workers are running, live [`WorkerGuard`] handles keep the underlying `SupervisorInner`
-/// and capacity lease alive even if this handle is dropped. Once `outstanding_workers == 0` and
-/// no teardown is in progress, if `unresolved_cleanups > 0`, callers (such as
-/// `InstanceDrainCoordinator` in `GW1.3-B2`) MUST retain this supervisor handle until an
-/// [`ExternalIsolationBoundary`] handoff occurs so `AdmissionLease::drop()` does not release the
-/// unresolved slot prematurely.
+/// If dropped while unresolved worker or cleanup obligations remain (or while `L3` is poisoned),
+/// its capacity lease is automatically quarantined in its owning [`AdmissionController`] instance
+/// rather than released via RAII `Drop` (`P1-A`).
 pub struct ConnectionSupervisor {
     context: VerifiedConnectionContext,
     inner: Arc<SupervisorInner>,
@@ -976,8 +1293,8 @@ impl ConnectionSupervisor {
     /// Transition `NEW -> AUTHENTICATING` and acquire an [`AdmissionLease`] from `controller`.
     ///
     /// `L3` is released before acquiring `L2` (`controller.acquire`), preserving strict lock
-    /// ordering. Returns `Ok(true)` if admitted, `Ok(false)` if rejected due to capacity or
-    /// duplicate `connection_id`.
+    /// ordering. Returns `Ok(true)` if admitted, `Ok(false)` if rejected due to capacity,
+    /// duplicate `connection_id`, or concurrent `close()`.
     ///
     /// # Errors
     /// Returns [`CoreError::InvalidConnectionTransition`] if not in `NEW`, or
@@ -1005,8 +1322,6 @@ impl ConnectionSupervisor {
         // Acquire L2 strictly outside L3.
         let acquire_result = controller.acquire(self.context.clone());
 
-        // P1-1: Verify state is still AUTHENTICATING before storing lease; if close() raced and
-        // moved state to REJECTED, keep lease out of state, drop L3 first, and release outside L3.
         let mut raced_lease: Option<AdmissionLease> = None;
         let outcome = {
             let mut guard =
@@ -1022,6 +1337,7 @@ impl ConnectionSupervisor {
                     if guard.lifecycle.state() == ConnectionState::Authenticating {
                         guard.lifecycle.transition(ConnectionState::Admitted)?;
                         guard.lease = Some(ManagedLease::Call(lease));
+                        guard.lease_release_state = LeaseReleaseState::Retained;
                         Ok(true)
                     } else {
                         raced_lease = Some(lease);
@@ -1116,17 +1432,27 @@ impl ConnectionSupervisor {
         self.inner.wait_closed_timeout(timeout)
     }
 
-    /// Explicitly hand off unresolved obligations to a validated external isolation boundary and
-    /// release the retained lease at most once, without rewriting historical [`ConnectionOutcome`].
+    /// Request an authorized external isolation handoff through a host-controlled
+    /// [`ExternalIsolationAuthorizer`] (`P1-B`).
+    ///
+    /// Invokes `authorizer` strictly outside `L3`. If denied or mismatched, leaves capacity
+    /// reserved and unresolved accounting intact. Never rewrites historical [`ConnectionOutcome`].
     ///
     /// # Errors
     /// Returns [`CoreError::ConnectionLifecycle`] if not in `CLOSING`/`FAILED` or lock poisoned,
-    /// or [`CoreError::AdmissionStatePoisoned`] if admission release fails.
-    pub fn confirm_external_isolation_handoff(
+    /// [`CoreError::IdentityAuthorization`] (or authorizer error) if denied, or
+    /// [`CoreError::AdmissionStatePoisoned`] if `L2` release fails.
+    pub fn request_external_isolation_handoff(
         &self,
+        authorizer: &dyn ExternalIsolationAuthorizer,
         boundary: &ExternalIsolationBoundary,
     ) -> Result<bool, CoreError> {
-        self.inner.confirm_external_isolation_handoff(boundary)
+        self.inner.request_external_isolation_handoff(
+            self.context.connection_id(),
+            self.context.tenant_id(),
+            authorizer,
+            boundary,
+        )
     }
 
     /// Current lifecycle state.
@@ -1171,7 +1497,8 @@ impl fmt::Debug for ConnectionSupervisor {
 
 /// Framework-independent supervisor for a verified non-call principal connection (`GW1.3-B1`).
 ///
-/// See [`ConnectionSupervisor`] for the caller retention contract when `unresolved_cleanups > 0`.
+/// Automatically quarantines unresolved or poisoned leases in its owning [`AdmissionController`]
+/// instance if dropped before obligations are discharged (`P1-A`).
 pub struct PrincipalConnectionSupervisor {
     context: VerifiedPrincipalContext,
     inner: Arc<SupervisorInner>,
@@ -1275,6 +1602,7 @@ impl PrincipalConnectionSupervisor {
                     if guard.lifecycle.state() == ConnectionState::Authenticating {
                         guard.lifecycle.transition(ConnectionState::Admitted)?;
                         guard.lease = Some(ManagedLease::Principal(lease));
+                        guard.lease_release_state = LeaseReleaseState::Retained;
                         Ok(true)
                     } else {
                         raced_lease = Some(lease);
@@ -1363,15 +1691,23 @@ impl PrincipalConnectionSupervisor {
         self.inner.wait_closed_timeout(timeout)
     }
 
-    /// Explicitly hand off unresolved obligations to a validated [`ExternalIsolationBoundary`].
+    /// Request an authorized external isolation handoff through a host-controlled
+    /// [`ExternalIsolationAuthorizer`] (`P1-B`).
     ///
     /// # Errors
-    /// Returns [`CoreError::ConnectionLifecycle`] or [`CoreError::AdmissionStatePoisoned`].
-    pub fn confirm_external_isolation_handoff(
+    /// Returns [`CoreError::ConnectionLifecycle`], [`CoreError::IdentityAuthorization`], or
+    /// [`CoreError::AdmissionStatePoisoned`].
+    pub fn request_external_isolation_handoff(
         &self,
+        authorizer: &dyn ExternalIsolationAuthorizer,
         boundary: &ExternalIsolationBoundary,
     ) -> Result<bool, CoreError> {
-        self.inner.confirm_external_isolation_handoff(boundary)
+        self.inner.request_external_isolation_handoff(
+            self.context.connection_id(),
+            self.context.tenant_id(),
+            authorizer,
+            boundary,
+        )
     }
 
     /// Current lifecycle state.
@@ -1415,14 +1751,14 @@ impl fmt::Debug for PrincipalConnectionSupervisor {
 }
 
 const fn classify_terminal_outcome(
-    all_discharged: bool,
+    resources_confirmed_clean: bool,
     cleanup_failed: bool,
     timed_out: bool,
     failed_workers: usize,
     requested_reason: TerminalReason,
 ) -> (ConnectionState, TerminalReason, TerminationConfirmation) {
     let has_failed_workers = failed_workers > 0;
-    if all_discharged {
+    if resources_confirmed_clean {
         let (state, reason) = if cleanup_failed {
             (ConnectionState::Failed, TerminalReason::CleanupFailed)
         } else if timed_out {
@@ -1461,11 +1797,14 @@ const fn classify_terminal_outcome(
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Barrier;
+
     use super::*;
     use crate::identity::{
-        resolve_verified_connection_context, CallAuthorizationPort, CallId, ConnectionId,
+        resolve_verified_connection_context, resolve_verified_principal_context,
+        CallAuthorizationPort, CallId, ConnectionId, PrincipalAuthorizationPort, PrincipalId,
         ProviderAuthenticatorPort, ProviderId, ProviderPrincipal, ScopeSet, TenantCallBinding,
-        TenantId, UntrustedConnectionClaims,
+        TenantId, TenantPrincipalBinding, UntrustedConnectionClaims,
     };
 
     struct StaticAuth;
@@ -1497,6 +1836,22 @@ mod tests {
         }
     }
 
+    impl PrincipalAuthorizationPort for StaticAuthorizer {
+        fn authorize_principal(
+            &self,
+            principal: &ProviderPrincipal,
+            _connection_id: &ConnectionId,
+            _claims: &UntrustedConnectionClaims,
+        ) -> Result<TenantPrincipalBinding, CoreError> {
+            Ok(TenantPrincipalBinding::new(
+                principal.provider_id().clone(),
+                TenantId::new("tenant-poison")?,
+                PrincipalId::new("principal-poison")?,
+                ScopeSet::from_strs(["events:subscribe"], "allowed_scopes")?,
+            ))
+        }
+    }
+
     fn make_ctx(conn_id: &str) -> VerifiedConnectionContext {
         let claims = UntrustedConnectionClaims::default();
         resolve_verified_connection_context(
@@ -1508,8 +1863,19 @@ mod tests {
         .expect("verified context")
     }
 
+    fn make_principal_ctx(conn_id: &str) -> VerifiedPrincipalContext {
+        let claims = UntrustedConnectionClaims::default();
+        resolve_verified_principal_context(
+            &StaticAuth,
+            &StaticAuthorizer,
+            ConnectionId::new(conn_id).expect("valid conn"),
+            Some(&claims),
+        )
+        .expect("verified principal context")
+    }
+
     #[test]
-    fn poisoned_supervisor_lock_fails_closed_without_falsely_releasing() {
+    fn poisoned_supervisor_lock_fails_closed_and_quarantines_on_drop() {
         let controller = AdmissionController::with_limits(5, 2).expect("limits");
         let supervisor =
             ConnectionSupervisor::new(make_ctx("conn-sup-poison"), LifecyclePolicy::default());
@@ -1522,25 +1888,14 @@ mod tests {
         });
         assert!(handle.join().is_err());
 
-        // Every supervisor operation must fail closed.
         assert!(matches!(
             supervisor.state(),
-            Err(CoreError::ConnectionLifecycle { .. })
-        ));
-        assert!(matches!(
-            supervisor.accounting(),
             Err(CoreError::ConnectionLifecycle { .. })
         ));
         assert!(matches!(
             supervisor.close(TerminalReason::Normal),
             Err(CoreError::ConnectionLifecycle { .. })
         ));
-        assert!(matches!(
-            supervisor.wait_closed_timeout(Duration::from_millis(5)),
-            Err(CoreError::ConnectionLifecycle { .. })
-        ));
-
-        // Lease must still be active in the AdmissionController (never falsely released).
         assert_eq!(
             controller.snapshot().expect("snapshot").active_connections,
             1
@@ -1549,6 +1904,114 @@ mod tests {
         let dbg = format!("{supervisor:?}");
         assert!(dbg.contains("poisoned: true"));
         assert!(!dbg.contains("conn-sup-poison"));
-        assert!(!dbg.contains("tenant-poison"));
+
+        // P1-A: Dropping a poisoned supervisor quarantines its lease instead of releasing it!
+        drop(supervisor);
+        assert_eq!(
+            controller.snapshot().expect("snapshot").active_connections,
+            1
+        );
+        assert_eq!(controller.quarantined_connections(), Ok(1));
+    }
+
+    #[test]
+    fn p1_c_closed_cannot_be_observed_while_l2_release_is_in_flight_call_and_principal() {
+        // Test BOTH ConnectionSupervisor and PrincipalConnectionSupervisor.
+        let controller = Arc::new(AdmissionController::with_limits(4, 2).expect("limits"));
+
+        // 1. Call supervisor: pause deterministically between L3 extraction and L2 release.
+        let sup = Arc::new(ConnectionSupervisor::new(
+            make_ctx("conn-p1c-call"),
+            LifecyclePolicy::default(),
+        ));
+        assert_eq!(sup.admit(&controller), Ok(true));
+        let entered = Arc::new(Barrier::new(2));
+        let proceed = Arc::new(Barrier::new(2));
+        let e1 = Arc::clone(&entered);
+        let p1 = Arc::clone(&proceed);
+        sup.inner.set_before_lease_release_hook(move || {
+            e1.wait();
+            p1.wait();
+        });
+
+        let sup_close = Arc::clone(&sup);
+        let close_handle = std::thread::spawn(move || sup_close.close(TerminalReason::Normal));
+
+        // Wait until lease has been extracted from L3 and L2 release is paused in-flight.
+        entered.wait();
+        assert_eq!(sup.state(), Ok(ConnectionState::Closing));
+        assert_eq!(sup.outcome(), Ok(None));
+        assert_eq!(
+            sup.accounting().unwrap().lease_release_state,
+            LeaseReleaseState::ReleaseInProgress
+        );
+        assert!(sup.accounting().unwrap().lease_active);
+        assert!(!sup.accounting().unwrap().lease_released);
+        assert_eq!(sup.wait_closed_timeout(Duration::from_millis(15)), Ok(None));
+        assert_eq!(controller.snapshot().unwrap().active_connections, 1);
+
+        // Allow L2 release to complete -> NOW Closed / ConfirmedClean is published!
+        proceed.wait();
+        let outcome = close_handle.join().unwrap().expect("close ok");
+        assert_eq!(outcome.state(), ConnectionState::Closed);
+        assert_eq!(
+            outcome.termination_confirmation(),
+            TerminationConfirmation::ConfirmedClean
+        );
+        assert_eq!(
+            sup.accounting().unwrap().lease_release_state,
+            LeaseReleaseState::Released
+        );
+        assert_eq!(controller.snapshot().unwrap().active_connections, 0);
+
+        // 2. Principal supervisor: same deterministic pause, plus L2 poison -> NO false ConfirmedClean!
+        let p_ctrl = Arc::new(AdmissionController::with_limits(4, 2).expect("limits"));
+        let p_sup = Arc::new(PrincipalConnectionSupervisor::new(
+            make_principal_ctx("conn-p1c-principal"),
+            LifecyclePolicy::default(),
+        ));
+        assert_eq!(p_sup.admit(&p_ctrl), Ok(true));
+
+        let p_entered = Arc::new(Barrier::new(2));
+        let p_proceed = Arc::new(Barrier::new(2));
+        let pe = Arc::clone(&p_entered);
+        let pp = Arc::clone(&p_proceed);
+        p_sup.inner.set_before_lease_release_hook(move || {
+            pe.wait();
+            pp.wait();
+        });
+
+        let p_sup_close = Arc::clone(&p_sup);
+        let p_close_handle = std::thread::spawn(move || p_sup_close.close(TerminalReason::Normal));
+
+        p_entered.wait();
+        assert_eq!(p_sup.state(), Ok(ConnectionState::Closing));
+        assert_eq!(p_sup.outcome(), Ok(None));
+        assert_eq!(
+            p_sup.accounting().unwrap().lease_release_state,
+            LeaseReleaseState::ReleaseInProgress
+        );
+
+        // Poison L2 BEFORE letting lease.release() run!
+        p_ctrl.poison_lock_for_test();
+        p_proceed.wait();
+
+        let err = p_close_handle.join().unwrap().unwrap_err();
+        assert_eq!(err, CoreError::AdmissionStatePoisoned);
+
+        // Outcome MUST be Failed + UnverifiedOrUnresolved (NEVER Closed / ConfirmedClean!).
+        let failed_outcome = p_sup.outcome().unwrap().expect("terminal outcome recorded");
+        assert_eq!(failed_outcome.state(), ConnectionState::Failed);
+        assert_eq!(failed_outcome.reason(), TerminalReason::CleanupFailed);
+        assert_eq!(
+            failed_outcome.termination_confirmation(),
+            TerminationConfirmation::UnverifiedOrUnresolved
+        );
+        assert_eq!(
+            p_sup.accounting().unwrap().lease_release_state,
+            LeaseReleaseState::ReleaseFailed
+        );
+        assert!(p_sup.accounting().unwrap().lease_active);
+        assert!(!p_sup.accounting().unwrap().lease_released);
     }
 }

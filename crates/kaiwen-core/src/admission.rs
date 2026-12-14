@@ -54,6 +54,9 @@ struct LeaseToken(u64);
 struct ActiveLeaseRecord {
     token: LeaseToken,
     tenant_id: TenantId,
+    /// When `true`, RAII `Drop` MUST NOT release this slot because a supervisor dropped while
+    /// unresolved worker or cleanup obligations remained.
+    quarantined: bool,
 }
 
 struct AdmissionState {
@@ -126,6 +129,7 @@ impl AdmissionInner {
             ActiveLeaseRecord {
                 token,
                 tenant_id: tenant_id.clone(),
+                quarantined: false,
             },
         );
         guard
@@ -195,28 +199,77 @@ impl AdmissionInner {
             if released_flag.load(Ordering::Acquire) {
                 return;
             }
-            let matches_active = guard
+            let record_state = guard
                 .active_leases
                 .get(connection_id)
-                .is_some_and(|record| record.token == token);
-            if matches_active {
-                if let Some(removed) = guard.active_leases.remove(connection_id) {
-                    let current_tenant = guard
-                        .tenant_counts
-                        .get(&removed.tenant_id)
-                        .copied()
-                        .unwrap_or(0);
-                    if current_tenant <= 1 {
-                        guard.tenant_counts.remove(&removed.tenant_id);
-                    } else {
-                        guard
+                .filter(|record| record.token == token)
+                .map(|record| record.quarantined);
+            match record_state {
+                // P1-A: Unresolved quarantined leases MUST remain retained on Drop!
+                Some(true) => return,
+                Some(false) => {
+                    if let Some(removed) = guard.active_leases.remove(connection_id) {
+                        let current_tenant = guard
                             .tenant_counts
-                            .insert(removed.tenant_id, current_tenant - 1);
+                            .get(&removed.tenant_id)
+                            .copied()
+                            .unwrap_or(0);
+                        if current_tenant <= 1 {
+                            guard.tenant_counts.remove(&removed.tenant_id);
+                        } else {
+                            guard
+                                .tenant_counts
+                                .insert(removed.tenant_id, current_tenant - 1);
+                        }
                     }
                 }
+                None => {}
             }
             released_flag.store(true, Ordering::Release);
         }
+    }
+
+    fn quarantine_by_token(&self, connection_id: &ConnectionId, token: LeaseToken) {
+        if let Ok(mut guard) = self.state.lock() {
+            if let Some(record) = guard.active_leases.get_mut(connection_id) {
+                if record.token == token {
+                    record.quarantined = true;
+                }
+            }
+        }
+    }
+
+    fn release_quarantined_by_token(
+        &self,
+        connection_id: &ConnectionId,
+        expected_token: u64,
+    ) -> Result<bool, CoreError> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| CoreError::AdmissionStatePoisoned)?;
+        let matches_quarantined = guard
+            .active_leases
+            .get(connection_id)
+            .is_some_and(|record| record.quarantined && record.token.0 == expected_token);
+        if !matches_quarantined {
+            return Ok(false);
+        }
+        if let Some(removed) = guard.active_leases.remove(connection_id) {
+            let current_tenant = guard
+                .tenant_counts
+                .get(&removed.tenant_id)
+                .copied()
+                .unwrap_or(0);
+            if current_tenant <= 1 {
+                guard.tenant_counts.remove(&removed.tenant_id);
+            } else {
+                guard
+                    .tenant_counts
+                    .insert(removed.tenant_id, current_tenant - 1);
+            }
+        }
+        Ok(true)
     }
 
     fn is_token_active(
@@ -313,6 +366,13 @@ impl AdmissionLease {
         self.inner
             .release_by_token(self.context.connection_id(), self.token, &self.released)
     }
+
+    /// Mark this lease as quarantined so `Drop` will NOT release its capacity slot while
+    /// unresolved obligations remain (`P1-A`).
+    pub(crate) fn quarantine_unresolved(&self) {
+        self.inner
+            .quarantine_by_token(self.context.connection_id(), self.token);
+    }
 }
 
 impl Drop for AdmissionLease {
@@ -395,6 +455,13 @@ impl PrincipalAdmissionLease {
     pub fn release(&self) -> Result<bool, CoreError> {
         self.inner
             .release_by_token(self.context.connection_id(), self.token, &self.released)
+    }
+
+    /// Mark this principal lease as quarantined so `Drop` will NOT release its capacity slot
+    /// while unresolved obligations remain (`P1-A`).
+    pub(crate) fn quarantine_unresolved(&self) {
+        self.inner
+            .quarantine_by_token(self.context.connection_id(), self.token);
     }
 }
 
@@ -607,6 +674,78 @@ impl AdmissionController {
             .lock()
             .map_err(|_| CoreError::AdmissionStatePoisoned)?;
         Ok(guard.active_leases.contains_key(connection_id))
+    }
+
+    /// Return the number of active leases quarantined in this controller instance due to
+    /// unresolved worker or cleanup obligations (`P1-A` observability).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if the controller lock is poisoned.
+    pub fn quarantined_connections(&self) -> Result<usize, CoreError> {
+        let guard = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| CoreError::AdmissionStatePoisoned)?;
+        Ok(guard
+            .active_leases
+            .values()
+            .filter(|record| record.quarantined)
+            .count())
+    }
+
+    /// Return `true` if `connection_id` is currently quarantined in this controller instance.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if the controller lock is poisoned.
+    pub fn is_quarantined_connection(
+        &self,
+        connection_id: &ConnectionId,
+    ) -> Result<bool, CoreError> {
+        let guard = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| CoreError::AdmissionStatePoisoned)?;
+        Ok(guard
+            .active_leases
+            .get(connection_id)
+            .is_some_and(|record| record.quarantined))
+    }
+
+    pub(crate) fn quarantined_entry(
+        &self,
+        connection_id: &ConnectionId,
+    ) -> Result<Option<(u64, TenantId)>, CoreError> {
+        let guard = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| CoreError::AdmissionStatePoisoned)?;
+        Ok(guard
+            .active_leases
+            .get(connection_id)
+            .filter(|record| record.quarantined)
+            .map(|record| (record.token.0, record.tenant_id.clone())))
+    }
+
+    pub(crate) fn release_quarantined_connection_by_token(
+        &self,
+        connection_id: &ConnectionId,
+        expected_token: u64,
+    ) -> Result<bool, CoreError> {
+        self.inner
+            .release_quarantined_by_token(connection_id, expected_token)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn poison_lock_for_test(&self) {
+        let inner = Arc::clone(&self.inner);
+        let handle = std::thread::spawn(move || {
+            let _guard = inner.state.lock().expect("unpoisoned");
+            panic!("intentional test panic to poison AdmissionController lock");
+        });
+        let _ = handle.join();
     }
 
     /// Return `true` if `lease` was issued by this controller and still matches the active
