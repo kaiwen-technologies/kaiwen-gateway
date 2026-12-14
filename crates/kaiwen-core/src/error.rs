@@ -63,6 +63,45 @@ pub enum CoreError {
         /// Sanitized authorization failure reason.
         reason: &'static str,
     },
+    /// Connection ID already holds an active lease in this `AdmissionController`.
+    /// Raw connection identifiers are intentionally omitted from formatted errors.
+    DuplicateConnectionAdmission,
+    /// Process-local global concurrent connection ceiling has been reached.
+    GlobalCapacityExceeded {
+        /// Configured global ceiling.
+        limit: usize,
+        /// Current active connection count.
+        current: usize,
+    },
+    /// Process-local per-tenant concurrent connection ceiling has been reached.
+    /// Raw tenant identifiers are intentionally omitted from formatted errors.
+    TenantCapacityExceeded {
+        /// Configured per-tenant ceiling.
+        limit: usize,
+        /// Current active connection count for the tenant.
+        current: usize,
+    },
+    /// Capacity lease operation is invalid (for example, cross-controller lease misuse).
+    InvalidLease {
+        /// Sanitized reason omitting raw identifiers.
+        reason: &'static str,
+    },
+    /// Internal admission lock was poisoned by a panic; controller fails closed without
+    /// silently resetting accounting state.
+    AdmissionStatePoisoned,
+    /// Attempted an invalid state transition in the connection lifecycle state machine.
+    InvalidConnectionTransition {
+        /// Current canonical state name.
+        from: &'static str,
+        /// Requested canonical target state name.
+        to: &'static str,
+    },
+    /// Connection lifecycle contract violation (for example, non-terminal outcome or
+    /// claiming `CLOSED` with unverified termination).
+    ConnectionLifecycle {
+        /// Sanitized static reason omitting raw identifiers or exception text.
+        reason: &'static str,
+    },
 }
 
 impl CoreError {
@@ -134,6 +173,42 @@ impl fmt::Display for CoreError {
             }
             Self::IdentityAuthorization { reason } => {
                 write!(f, "Identity authorization failed: {reason}")
+            }
+            Self::DuplicateConnectionAdmission => {
+                write!(
+                    f,
+                    "Connection admission rejected: duplicate active connection_id"
+                )
+            }
+            Self::GlobalCapacityExceeded { limit, current } => {
+                write!(
+                    f,
+                    "Connection admission rejected: global capacity exceeded ({current}/{limit})"
+                )
+            }
+            Self::TenantCapacityExceeded { limit, current } => {
+                write!(
+                    f,
+                    "Connection admission rejected: per-tenant capacity exceeded ({current}/{limit})"
+                )
+            }
+            Self::InvalidLease { reason } => {
+                write!(f, "Invalid admission lease: {reason}")
+            }
+            Self::AdmissionStatePoisoned => {
+                write!(
+                    f,
+                    "Admission controller state is poisoned; failing closed without resetting accounting"
+                )
+            }
+            Self::InvalidConnectionTransition { from, to } => {
+                write!(
+                    f,
+                    "Invalid connection lifecycle transition from {from} to {to}"
+                )
+            }
+            Self::ConnectionLifecycle { reason } => {
+                write!(f, "Connection lifecycle error: {reason}")
             }
         }
     }

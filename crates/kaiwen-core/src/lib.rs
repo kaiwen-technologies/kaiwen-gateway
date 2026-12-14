@@ -1,14 +1,17 @@
-//! Framework-independent Rust core contracts for Kaiwen Gateway (`GW1.1` + `GW1.2`).
+//! Framework-independent Rust core contracts for Kaiwen Gateway (`GW1.1` + `GW1.2` + `GW1.3-A`).
 //!
 //! Enforces `#![forbid(unsafe_code)]` and zero external runtime dependencies (`D10` Option 1).
-//! Admission control, connection lifecycle supervision, draining, hooks, and fake transport
-//! harnesses are deferred to separately authorized slices (`GW1.3`–`GW1.4`).
+//! Worker task supervision, `ConnectionSupervisor` execution, `InstanceDrainCoordinator`,
+//! hooks, and fake transport harnesses are deferred to separately authorized slices
+//! (`GW1.3-B`–`GW1.4`).
 
 #![forbid(unsafe_code)]
 
+pub mod admission;
 pub mod config;
 pub mod error;
 pub mod identity;
+pub mod lifecycle;
 pub mod registry;
 pub mod security;
 
