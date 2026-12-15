@@ -134,14 +134,29 @@ Covers: valid authenticated session, invalid/forged credentials, single-use repl
 
 **Recommendation for `GW2.2-B`:** Adopt **Option 1 — Single Supervised Session Task** for `/ws/synthetic/v1` (smallest ownership model satisfying full-duplex control framing, bounded backpressure, and strict socket-drop-before-`WorkerGuard::finish()` fidelity). Revisit split reader/writer only when `GW3` Events pub/sub push or `GW4` Voice streaming requires independent concurrent writers.
 
-### `GW2.2-B` Ownership & Lifecycle Contract
-1. **Upgrade Handoff & Pre-Upgrade Cancellation:**
-   - Acquire `ConnectionSupervisor` (`admit_connection`), reserve `(tenant_id, call_id)` in `ActiveCallRegistry`, register supervisor cleanup callback (which releases the `ActiveCallReservation` ONLY inside verified cleanup), run `on_connected` (rolling back cleanly on veto/panic), and start `1` `WorkerGuard` via `coordinator.start_workers_for_call(&supervisor, 1)` **before** returning HTTP `101`.
-   - Spawn the supervised session task owning `(hyper::upgrade::OnUpgrade, WorkerGuard, Arc<ConnectionSupervisor>, ActiveCallReservation)`.
-   - If the client drops TCP or `WorkerGuard::cancellation_token()` triggers **before** `on_upgrade.await` completes, the task aborts the upgrade, calls `worker_guard.finish(WorkerExitStatus::Cancelled)`, and triggers `supervisor.close(TerminalReason::Cancelled)` — releasing both the admission lease and the active-call reservation cleanly.
+### `GW2.2-B` Ownership & Lifecycle Contract (Corrected Pre/Post-Upgrade Invariant)
+1. **Transactional Admission & Upgrade Handoff (Private Ownership Boundary):**
+   - `GW2.2-A`'s `SyntheticPreUpgradeAuthenticator::authorize_pre_upgrade` remains pure authorization (zero capacity leases or active-call reservations).
+   - The live `/ws/synthetic/v1` ingress handler never accepts caller-constructed or cloned `AuthorizedSyntheticUpgrade` values; it executes `authorize_pre_upgrade` internally on the live Hyper request under bounded `pending_handshake` and `auth_op` semaphores, then acquires `ConnectionSupervisor` (`admit_connection`), reserves `(tenant_id, call_id)` in `ActiveCallRegistry`, registers supervisor cleanup, runs `on_connected` (rolling back explicitly without discarding errors on veto/panic), and starts `1` `WorkerGuard` via `coordinator.start_workers_for_call(&supervisor, 1)` **before** returning HTTP `101`.
+   - **Mandatory `OnUpgrade` Termination Invariant:** Dropping `hyper::upgrade::OnUpgrade`, cancelling a future, expiring a timeout, or calling `JoinHandle::abort()` does **not** prove that Hyper has relinquished or closed the underlying OS TCP socket.
+   - Every accepted TCP socket is wrapped in a zero-unsafe `TrackedTcpStream` carrying an `OwnedSemaphorePermit` (so HTTP TCP connection permits follow actual socket ownership across HTTP-to-WebSocket upgrades) and a `SocketDropTracker` (`AtomicBool` + `Notify`) that transitions to `dropped = true` **only** when the OS `TcpStream` is actually dropped.
+   - If upgrade fails, times out, or is cancelled **before** `on_upgrade.await` completes, the session task drops `OnUpgrade`, signals connection teardown, and waits boundedly for `SocketDropTracker` to confirm actual socket drop. Only if `socket_tracker.is_dropped() == true` may cleanup release the `ActiveCallReservation` and return `CleanupOutcome::ConfirmedClean`. If `socket_tracker.is_dropped()` remains `false`, cleanup retains the `ActiveCallReservation` and returns `CleanupOutcome::FailedResourceUnresolved`, keeping the Core capacity lease retained and surfacing `ShutdownOutcome::Unresolved`.
 2. **Socket Ownership & Termination Guarantee:**
-   - The session task owns `WebSocketStream<TokioIo<Upgraded>>` directly.
-   - On exit (normal `session.end`, protocol error, idle timeout, or `cancellation_token`), the task attempts a bounded close frame (`1s` timeout), explicitly drops `WebSocketStream` (closing the underlying TCP socket), and **only then** calls `worker_guard.finish(...)`.
-   - A Tokio `JoinHandle::abort()` request is **never** treated as resource termination: capacity leases and active-call reservations remain held until `WorkerGuard::finish` AND cleanup callbacks complete (or an authorized `ExternalIsolationBoundary` handoff occurs).
-3. **Rollback & Unresolved Call Ownership:**
+   - The single supervised session task owns `WebSocketStream<TokioIo<Upgraded>>` (which owns `TrackedTcpStream`) directly.
+   - On exit (RFC 6455 close, protocol/size error, idle timeout, or `cancellation_token`), the task attempts a bounded close frame (`close_timeout`), explicitly drops `WebSocketStream` (synchronously dropping `TrackedTcpStream` and setting `socket_tracker.dropped = true`), verifies `socket_tracker.is_dropped() == true`, and **only then** calls `worker_guard.finish(...)` and `supervisor.close(...)`.
+   - A Tokio `JoinHandle::abort()` request is **never** treated as resource termination: capacity leases and active-call reservations remain held until `WorkerGuard::finish` AND verified cleanup callbacks complete (or an authorized `ExternalIsolationBoundary` handoff occurs).
+3. **Rollback, Blocking Auth Deadlines & Unresolved Call Ownership:**
    - If cleanup returns `CleanupOutcome::FailedResourceUnresolved`, both the `AdmissionController` lease AND the `ActiveCallRegistry` reservation remain retained (never freed early), preventing a second connection from hijacking an unresolved call.
+   - If a synchronous host hook exceeds `auth_deadline`, the HTTP request is rejected (`503`), a request-aborted flag prevents late authorization results from acquiring admission resources, the `auth_op` semaphore permit remains held until the blocking callback actually exits, and shutdown tracks outstanding blocking auth operations rather than reporting `ShutdownOutcome::Clean` prematurely.
+4. **GW2.2-B Transport-Only Scope (Deferred GW2.2-C Application Messages):**
+   - `GW2.2-B` qualifies loopback-only `/ws/synthetic/v1` RFC 6455 transport behavior: authenticated HTTP `101`, `Ping` -> `Pong`, `Close` handshake, binary rejection (`1003`), oversized frame/message rejection (`1009`), malformed UTF-8 (`1007`) / protocol error (`1002`), idle timeout (`1000`), and graceful drain (`1000`).
+   - Application-level synthetic control messages (`session.ready`, `session.ping`/`session.pong`, `session.end`, `call.start`/`call.started`, `call.end`/`call.ended`) are explicitly **deferred to `GW2.2-C`**; text frames in `GW2.2-B` close cleanly with `1008 Policy Violation` rather than inventing a competing protocol.
+
+---
+
+## H. `GW2.2-B` WebSocket Dependency Decision (`D10`)
+
+- **Approved minimal additions in `crates/kaiwen-transport/Cargo.toml` only (`kaiwen-core` remains zero external runtime dependencies):**
+  - `tokio-tungstenite = { version = "0.30.0", default-features = false }` (MIT, MSRV `1.85`, zero TLS crates, zero `url`, zero `axum`/`tower`; dev-dependencies enable `features = ["handshake"]` solely for real loopback WebSocket client tests).
+  - `futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }` (MIT OR Apache-2.0, MSRV `1.71`, zero proc-macros, zero `bilock`).
+- **Verification:** `cargo audit` clean (0 advisories); all 16 newly locked transitive crates satisfy unchanged `deny.toml` (`MIT`, `Apache-2.0`, `ISC`, `Unicode-3.0`); `#![forbid(unsafe_code)]` preserved workspace-wide.

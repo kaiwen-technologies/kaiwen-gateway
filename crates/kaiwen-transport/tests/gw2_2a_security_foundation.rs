@@ -734,9 +734,24 @@ fn gw22a_r1_p1a_linearized_replay_expiry_pruning_capacity_and_clock_rollback() {
     );
 }
 
+struct VerifiedBoundaryAuthorizer;
+
+impl kaiwen_core::supervisor::ExternalIsolationAuthorizer for VerifiedBoundaryAuthorizer {
+    fn authorize_isolation_handoff(
+        &self,
+        request: &kaiwen_core::supervisor::IsolationHandoffRequest<'_>,
+    ) -> Result<kaiwen_core::supervisor::ExternalIsolationDecision, CoreError> {
+        Ok(kaiwen_core::supervisor::ExternalIsolationDecision::approve(
+            request.boundary().clone(),
+            request.connection_id().clone(),
+            request.reservation_id(),
+        ))
+    }
+}
+
 #[test]
 fn gw22a_r1_p1b_verified_termination_releases_call_while_unresolved_retains_both() {
-    use kaiwen_core::supervisor::CleanupOutcome;
+    use kaiwen_core::supervisor::{CleanupOutcome, ExternalIsolationBoundary};
 
     let fixture = load_token_fixture();
     let secret = fixture["test_only_secret"].as_str().unwrap();
@@ -802,19 +817,54 @@ fn gw22a_r1_p1b_verified_termination_releases_call_while_unresolved_retains_both
         Err(TransportError::ActiveCallConflict)
     );
 
-    // Explicit authorized cleanup releases active_call only after termination/isolation handling.
+    // Exercise actual Core ExternalIsolationAuthorizer handoff before releasing active_call.
+    let boundary = ExternalIsolationBoundary::new("test-isolation-boundary-1").unwrap();
+    assert!(coord
+        .request_external_isolation_handoff(
+            auth.verified_context.connection_id(),
+            &VerifiedBoundaryAuthorizer,
+            &boundary,
+        )
+        .unwrap());
+    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
     assert_eq!(active_calls.release(&res), Ok(true));
     assert_eq!(active_calls.len().unwrap(), 0);
+}
 
-    // 2. Clean termination path: verified cleanup releases active_call and Core lease together.
+#[test]
+fn gw22a_r1_p1b_clean_termination_releases_call_and_lease() {
+    use kaiwen_core::supervisor::CleanupOutcome;
+
+    let fixture = load_token_fixture();
+    let secret = fixture["test_only_secret"].as_str().unwrap();
+    let now = fixture["clock_now"].as_f64().unwrap();
+    let verifier = Arc::new(
+        SyntheticTokenVerifier::new(
+            secret.as_bytes().to_vec(),
+            Some(Arc::new(ReplayCache::with_default_capacity())),
+            Arc::new(FixedClock(now)),
+        )
+        .unwrap(),
+    );
+    let pipeline = SyntheticPreUpgradeAuthenticator::new(
+        enabled_policy(),
+        verifier,
+        Arc::new(HookRegistry::new()),
+    )
+    .unwrap();
+    let coord = InstanceDrainCoordinator::from_config(
+        &CoreConfig::default(),
+        DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+        LifecyclePolicy::default(),
+    );
+    let active_calls = Arc::new(ActiveCallRegistry::with_default_capacity());
     let clean_tok = sign_test_token(
         secret.as_bytes(),
         r#"{"pvd":"prov-py-1","tnt":"tenant-py-1","cll":"call-clean-1","scp":["voice.stream"],"iat":1700000000,"exp":1700000300,"jti":"jti-clean-1"}"#,
     );
-    let clean_req = build_valid_ws_request(&clean_tok);
     let clean_auth = pipeline
         .authorize_pre_upgrade(
-            &clean_req,
+            &build_valid_ws_request(&clean_tok),
             &ConnectionId::new("conn-clean-1").unwrap(),
             &coord,
         )
@@ -836,15 +886,14 @@ fn gw22a_r1_p1b_verified_termination_releases_call_while_unresolved_retains_both
             CleanupOutcome::ConfirmedClean
         })
         .unwrap();
-    let clean_outcome = clean_sup
-        .close(kaiwen_core::lifecycle::TerminalReason::Normal)
-        .unwrap();
     assert_eq!(
-        clean_outcome.state(),
+        clean_sup
+            .close(kaiwen_core::lifecycle::TerminalReason::Normal)
+            .unwrap()
+            .state(),
         kaiwen_core::lifecycle::ConnectionState::Closed
     );
-    // Clean session released its lease (1 unresolved lease from step 1 remains) and active_call=0.
-    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 1);
+    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
     assert_eq!(active_calls.len().unwrap(), 0);
 }
 

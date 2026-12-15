@@ -50,7 +50,10 @@ use tokio::task::JoinSet;
 
 use crate::bind::LoopbackBindTarget;
 use crate::error::TransportError;
-use crate::http::{handle_http_request, GatewayHttpState};
+use crate::handshake::SYNTHETIC_WS_PATH;
+use crate::http::{handle_http_request, has_websocket_upgrade_header, GatewayHttpState};
+use crate::limits::DEFAULT_MAX_HANDSHAKE_HEADERS;
+use crate::ws::{SignalFlag, SocketDropTracker, TrackedTcpStream};
 
 /// Default bounded grace window for in-flight HTTP/1.1 connections after shutdown is triggered.
 pub const DEFAULT_HTTP_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
@@ -365,6 +368,7 @@ impl LoopbackHttpServer {
         state.mark_started();
 
         let graceful = GracefulShutdown::new();
+        let upgradeable = UpgradeableHttpTracker::new();
         let mut conn_tasks: JoinSet<()> = JoinSet::new();
         let mut accept_tracker = AcceptErrorTracker::new(accept_error_policy);
         let mut accept_failed_closed = false;
@@ -382,7 +386,13 @@ impl LoopbackHttpServer {
                     match accept_res {
                         Ok((stream, _peer)) => {
                             accept_tracker.on_success();
-                            spawn_http_connection(stream, &state, &graceful, &mut conn_tasks);
+                            spawn_http_connection(
+                                stream,
+                                &state,
+                                &graceful,
+                                &upgradeable,
+                                &mut conn_tasks,
+                            );
                         }
                         Err(err) => match accept_tracker.on_error(&err) {
                             AcceptErrorDecision::ContinueImmediate => {}
@@ -412,6 +422,7 @@ impl LoopbackHttpServer {
         let outcome = finalize_shutdown(
             &state,
             graceful,
+            upgradeable,
             conn_tasks,
             http_shutdown_timeout,
             http_abort_reconcile_timeout,
@@ -431,27 +442,127 @@ fn spawn_http_connection(
     stream: TcpStream,
     state: &Arc<GatewayHttpState>,
     graceful: &GracefulShutdown,
+    upgradeable: &UpgradeableHttpTracker,
     conn_tasks: &mut JoinSet<()>,
 ) {
-    let io = TokioIo::new(stream);
+    // Enforce runtime HTTP/WS TCP connection concurrency bound when synthetic ingress is enabled.
+    // The permit attaches to `TrackedTcpStream` so it follows actual OS-socket ownership across
+    // HTTP-to-WebSocket upgrades and is released only when the socket is dropped.
+    let conn_permit = if let Some(ingress) = state.synthetic_ws_ingress() {
+        let Some(permit) = ingress.try_acquire_http_conn_permit() else {
+            drop(stream);
+            return;
+        };
+        Some(permit)
+    } else {
+        None
+    };
+
+    let socket_tracker = Arc::new(SocketDropTracker::new());
+    let conn_abort = Arc::new(SignalFlag::new());
+    let tracked = TrackedTcpStream::new(stream, Arc::clone(&socket_tracker), conn_permit);
+    let io = TokioIo::new(tracked);
+
     let req_state = Arc::clone(state);
+    let req_tracker = Arc::clone(&socket_tracker);
+    let req_abort = Arc::clone(&conn_abort);
     let service = service_fn(move |req: hyper::Request<Incoming>| {
         let st = Arc::clone(&req_state);
-        async move { Ok::<_, Infallible>(handle_http_request(&st, &req)) }
+        let trk = Arc::clone(&req_tracker);
+        let abt = Arc::clone(&req_abort);
+        async move {
+            if let Some(ingress) = st.synthetic_ws_ingress() {
+                if has_websocket_upgrade_header(req.headers())
+                    || req.uri().path() == SYNTHETIC_WS_PATH
+                {
+                    let resp = ingress
+                        .handle_upgrade_request(req, st.coordinator(), trk, abt)
+                        .await;
+                    return Ok::<_, Infallible>(resp);
+                }
+            }
+            Ok::<_, Infallible>(handle_http_request(&st, &req))
+        }
     });
+
+    let max_headers = state
+        .synthetic_ws_ingress()
+        .map_or(DEFAULT_MAX_HANDSHAKE_HEADERS, |i| {
+            i.policy().limits.max_handshake_headers
+        });
 
     let mut builder = http1::Builder::new();
     builder
         .timer(TokioTimer::new())
-        .header_read_timeout(DEFAULT_HTTP_HEADER_READ_TIMEOUT);
+        .header_read_timeout(DEFAULT_HTTP_HEADER_READ_TIMEOUT)
+        .max_headers(max_headers);
 
-    let conn = builder.serve_connection(io, service);
-    let fut = graceful.watch(conn);
-    conn_tasks.spawn(async move {
-        let _ = fut.await;
-    });
-    // Notify observers ONLY after the socket is registered in both `GracefulShutdown` and `JoinSet`.
+    if state.synthetic_ws_ingress().is_some() {
+        let conn = builder.serve_connection(io, service).with_upgrades();
+        let shut = Arc::clone(&upgradeable.shutdown);
+        let active = Arc::clone(&upgradeable.active);
+        let done = Arc::clone(&upgradeable.done);
+        active.fetch_add(1, Ordering::AcqRel);
+        conn_tasks.spawn(async move {
+            struct ActiveGuard {
+                active: Arc<std::sync::atomic::AtomicUsize>,
+                done: Arc<Notify>,
+            }
+            impl Drop for ActiveGuard {
+                fn drop(&mut self) {
+                    if self.active.fetch_sub(1, Ordering::AcqRel) == 1 {
+                        self.done.notify_waiters();
+                    }
+                }
+            }
+            let _guard = ActiveGuard { active, done };
+            tokio::pin!(conn);
+            tokio::select! {
+                _ = conn.as_mut() => {}
+                () = conn_abort.wait() => {}
+                () = shut.wait() => {
+                    conn.as_mut().graceful_shutdown();
+                    tokio::select! {
+                        _ = conn.as_mut() => {}
+                        () = conn_abort.wait() => {}
+                    }
+                }
+            }
+        });
+    } else {
+        let conn = builder.serve_connection(io, service);
+        let fut = graceful.watch(conn);
+        conn_tasks.spawn(async move {
+            let _ = fut.await;
+        });
+    }
+    // Notify observers ONLY after the socket is registered in both graceful tracking and `JoinSet`.
     state.notify_http_connection_registered();
+}
+
+/// Tracks upgradeable HTTP/1.1 connections for graceful shutdown without `unsafe` or lost wakeups.
+#[derive(Clone, Default)]
+struct UpgradeableHttpTracker {
+    shutdown: Arc<SignalFlag>,
+    active: Arc<std::sync::atomic::AtomicUsize>,
+    done: Arc<Notify>,
+}
+
+impl UpgradeableHttpTracker {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    async fn shutdown_and_wait(&self) {
+        self.shutdown.trigger();
+        loop {
+            let notified = self.done.notified();
+            if self.active.load(Ordering::Acquire) == 0 {
+                return;
+            }
+            notified.await;
+        }
+    }
 }
 
 /// Core shutdown finalization shared by normal shutdown and persistent-accept fail-closed paths:
@@ -466,6 +577,7 @@ fn spawn_http_connection(
 async fn finalize_shutdown(
     state: &Arc<GatewayHttpState>,
     graceful: GracefulShutdown,
+    upgradeable: UpgradeableHttpTracker,
     conn_tasks: JoinSet<()>,
     http_shutdown_timeout: Duration,
     http_abort_reconcile_timeout: Duration,
@@ -473,6 +585,7 @@ async fn finalize_shutdown(
     finalize_shutdown_with_runner(
         state,
         graceful,
+        upgradeable,
         conn_tasks,
         http_shutdown_timeout,
         http_abort_reconcile_timeout,
@@ -484,6 +597,7 @@ async fn finalize_shutdown(
 async fn finalize_shutdown_with_runner<F>(
     state: &Arc<GatewayHttpState>,
     graceful: GracefulShutdown,
+    upgradeable: UpgradeableHttpTracker,
     mut conn_tasks: JoinSet<()>,
     http_shutdown_timeout: Duration,
     http_abort_reconcile_timeout: Duration,
@@ -494,6 +608,11 @@ where
         kaiwen_core::draining::PendingDrain,
     ) -> tokio::task::JoinHandle<Result<DrainReport, kaiwen_core::error::CoreError>>,
 {
+    let graceful_all = async move {
+        graceful.shutdown().await;
+        upgradeable.shutdown_and_wait().await;
+    };
+
     // 1. Synchronously close authoritative Core admission under L1 BEFORE HTTP teardown.
     //    If L1 is poisoned, fail closed immediately while still tearing down HTTP sockets.
     let pending_drain = match state.coordinator().begin_drain(None) {
@@ -502,7 +621,7 @@ where
             state.mark_shutdown_failed();
             state.mark_http_teardown_started();
             let _ = reconcile_http_tasks(
-                graceful.shutdown(),
+                graceful_all,
                 &mut conn_tasks,
                 http_shutdown_timeout,
                 http_abort_reconcile_timeout,
@@ -514,13 +633,17 @@ where
         }
     };
 
-    // 2. Offload potentially blocking drain execution off Tokio executor threads.
+    // 2. Notify live WebSocket tasks of shutdown immediately and offload potentially blocking
+    //    drain execution off Tokio executor threads.
+    if let Some(ingress) = state.synthetic_ws_ingress() {
+        ingress.notify_shutdown();
+    }
     let drain_task = spawn_finish(pending_drain);
 
     // 3. Bounded HTTP graceful teardown + explicit abort reconciliation (P2-A).
     state.mark_http_teardown_started();
     let http_teardown = reconcile_http_tasks(
-        graceful.shutdown(),
+        graceful_all,
         &mut conn_tasks,
         http_shutdown_timeout,
         http_abort_reconcile_timeout,
@@ -530,10 +653,27 @@ where
     // 4. Await authoritative Core drain completion (never abandon an in-flight drain task).
     let drain_join = drain_task.await;
 
+    // 5. Verify zero remaining in-flight blocking auth ops or live WebSocket tasks before
+    //    allowing `ShutdownOutcome::Clean`.
+    let (rem_auth, rem_ws) = if let Some(ingress) = state.synthetic_ws_ingress() {
+        ingress
+            .wait_for_in_flight_work(http_abort_reconcile_timeout)
+            .await
+    } else {
+        (0, 0)
+    };
+
     if http_teardown.tasks_unreconciled > 0 {
         state.mark_shutdown_failed();
         return ShutdownOutcome::DrainFailed {
             reason: "aborted HTTP tasks did not reconcile within bounded timeout",
+        };
+    }
+
+    if rem_auth > 0 || rem_ws > 0 {
+        state.mark_shutdown_failed();
+        return ShutdownOutcome::DrainFailed {
+            reason: "in-flight authentication or WebSocket tasks did not complete within bounded timeout",
         };
     }
 
@@ -751,6 +891,7 @@ mod tests {
             finalize_shutdown_with_runner(
                 &st_shutdown,
                 GracefulShutdown::new(),
+                UpgradeableHttpTracker::new(),
                 JoinSet::new(),
                 Duration::from_millis(50),
                 Duration::from_millis(100),
