@@ -490,7 +490,11 @@ enum PendingDrainAction {
 ///
 /// If a `PendingDrain` owning the active drain execution is dropped without calling
 /// [`PendingDrain::finish`], its `Drop` implementation transitions `Draining -> Stopped` with
-/// [`CoreError::DrainFailed`] and wakes all single-flight waiters.
+/// [`CoreError::DrainFailed`] and wakes all single-flight waiters. Abandoning an
+/// execution-owning `PendingDrain` is strictly a **fail-closed drain failure**, NOT successful
+/// resource termination: admitted leases are not prematurely released and no clean
+/// [`DrainReport`] is fabricated. Dropping a secondary `WaitForInFlight` `PendingDrain`
+/// safely no-ops without cancelling or invalidating the primary execution.
 pub struct PendingDrain {
     coordinator: Arc<InstanceDrainCoordinator>,
     action: Option<PendingDrainAction>,

@@ -21,7 +21,14 @@
 //! 4. Shutdown trigger (`ShutdownHandle::trigger()` / `SIGTERM`) and Core `L1` acquisition
 //!    are **not** atomically simultaneous (an async accept-loop wakeup hop exists), and
 //!    uncooperative synchronous cleanup callbacks cannot be forcibly preempted by Tokio.
-//! 5. Current `GW2.1` HTTP tasks do **not** own `kaiwen-core` admission `WorkerGuard`s;
+//! 5. **Caller & Cancellation Contract:** Orderly shutdown is guaranteed only when the caller
+//!    drives `serve_until_shutdown(...).await` (or `serve_with_policies(...).await`) to
+//!    completion via [`ShutdownHandle`]. Externally cancelling or dropping the async server
+//!    future (for example via `JoinHandle::abort()` or `tokio::select!` dropping the future)
+//!    bypasses normal awaited teardown and does **not** guarantee orderly drain completion;
+//!    callers and future `GW2.2` adapters must trigger [`ShutdownHandle`] and await the server
+//!    future rather than dropping it.
+//! 6. Current `GW2.1` HTTP tasks do **not** own `kaiwen-core` admission `WorkerGuard`s;
 //!    future WebSocket task-lifetime fidelity belongs to `GW2.2`.
 
 use std::convert::Infallible;

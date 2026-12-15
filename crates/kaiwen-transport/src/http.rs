@@ -134,15 +134,23 @@ impl GatewayHttpState {
         }
     }
 
-    /// Record that the server has passed the authoritative Core admission-closure gate and
-    /// entered bounded HTTP teardown.
+    /// Record that the server has entered bounded HTTP connection teardown.
+    ///
+    /// **Observability precision (`GW2.1`):** This marker is set on both normal shutdown
+    /// (after `begin_drain()` succeeds) and fail-closed shutdown (when `begin_drain()` fails,
+    /// e.g. poisoned `L1`), so it indicates entry into HTTP teardown only and does **not** by
+    /// itself imply successful Core admission-gate closure. Inspect `coordinator.state()` or
+    /// `ShutdownOutcome` to verify whether Core drain initiation succeeded.
     pub(crate) fn mark_http_teardown_started(&self) {
         self.http_teardown_started.store(true, Ordering::Release);
         self.http_teardown_notify.notify_waiters();
     }
 
-    /// Await deterministically until the server has passed the Core admission-closure gate and
-    /// entered bounded HTTP teardown.
+    /// Await deterministically until the server has entered bounded HTTP connection teardown.
+    ///
+    /// Indicates entry into HTTP teardown only (set on both normal and `begin_drain()`-error
+    /// fail-closed paths); inspect `coordinator.state()` or `ShutdownOutcome` to confirm Core
+    /// admission-gate status.
     pub async fn wait_for_http_teardown_started(&self) {
         loop {
             let notified = self.http_teardown_notify.notified();
