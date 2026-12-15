@@ -1,140 +1,147 @@
 # GW2.2 Design Package — Authenticated WebSocket Transport Foundation
 
-- **Status:** **Design Proposal Only — NOT Authorized for Implementation** (requires separate maintainer sign-off on `D10` WebSocket dependency selection and `GW2.2` scope before modifying any Cargo manifest or Rust code)
-- **Baseline:** `main` at `3d6b41ce25ee31f7cf6d69a51bf7dc504adc592e` (`GW2.1` loopback HTTP & process-shutdown pilot complete; `GW2` phase itself incomplete)
+- **Status:** **Design Accepted in Principle — Only `GW2.2-A` (Security Foundation) Authorized for Experimental Draft Implementation** (`GW2.2-B/C/D` remain design-only pending separate maintainer authorization)
+- **Baseline:** `main` at `82aa6eac96fc11162c794d5d7adf4692db937b6f` (`GW2.1` loopback HTTP & process-shutdown pilot complete; `GW2` phase itself incomplete)
+- **Workspace Rust MSRV:** `1.99.1` (`Cargo.toml` `[workspace.package] rust-version = "1.99.1"`)
 - **Authoritative Python References:**
   - `src/kaiwen_gateway/transports/synthetic/{endpoint,protocol,auth,tokens,adapter}.py`
   - `src/kaiwen_gateway/transports/events/{endpoint,protocol}.py`
   - `src/kaiwen_gateway/server/app.py`
-- **Strict Non-Goals:** No `GW2.2` code implementation in this package; no `GW2.3` PyO3/FFI; no `GW3` Events/Notifications broker migration; no `GW4` Voice media hot-path migration; no `ADR-0013` TLS/PQC/KMS; no non-loopback listener exposure; Python `kaiwen-gateway==0.1.0b2` remains authoritative default.
+- **Strict Non-Goals:** No live WebSocket ingress in `GW2.2-A`; no `GW2.3` PyO3/FFI; no `GW3` Events/Notifications broker migration; no `GW4` Voice media hot-path migration; no `ADR-0013` TLS/PQC/KMS; no non-loopback listener exposure; Python `kaiwen-gateway==0.1.0b2` remains authoritative default.
 
 ---
 
-## A. WebSocket Dependency Selection (`D10` Evaluation)
+## 0. Provisional `GW2.2` Implementation Work Packages
 
-All candidates were queried live from `crates.io` (`cargo info`) against workspace MSRV (`1.85`), `deny.toml` license allowlist (`MIT`, `Apache-2.0`, `ISC`, `Unicode-3.0`), `#![forbid(unsafe_code)]`, and direct `hyper 1.13.1` + `hyper-util 0.1.22` integration. No `Cargo.toml` or `Cargo.lock` changes were made.
+*(Provisional work packages inside frozen roadmap phase `GW2 — Transport and Python migration`, NOT new top-level roadmap phases.)*
 
-| Candidate | Version | License | `deny.toml` Compatible? | MSRV | Direct Hyper Integration | `unsafe` / Maintenance Assessment | Recommendation |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`tokio-tungstenite`** (+ `tungstenite`) | `0.30.0` (`tungstenite 0.30.0`) | `MIT` (`tungstenite`: `MIT OR Apache-2.0`) | **YES** (zero `deny.toml` changes; transitive `sha1`, `data-encoding`, `utf-8`, `futures-util` are `MIT`/`Apache-2.0`) | `1.85` (exact workspace match) | Direct via `hyper::upgrade::on(req)` + `WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(WebSocketConfig))` + `tungstenite::handshake::derive_accept_key(key)` (~30 LOC RFC 6455 HTTP `101` response builder) | Pure safe Rust framing, mature `snapview` ecosystem, explicit `WebSocketConfig` max frame/message limits, zero TLS features enabled (`default-features = false, features = ["handshake"]`) | **RECOMMENDED** |
-| **`hyper-tungstenite`** | `0.30.0` | **`BSD-2-Clause`** | **NO** (conflicts with existing `deny.toml` allowlist) | `unknown` | Wraps `hyper::upgrade::on` + `tokio-tungstenite` | Thin convenience wrapper (~150 LOC) not worth weakening `deny.toml` | **REJECTED** (license conflict) |
-| **`fastwebsockets`** | `0.10.0` | `Apache-2.0` | **YES** (pending full transitive check of `simdutf8`, `base64`, `pin-project`) | `unknown` | `upgrade` feature integrates with `hyper`/`hyper-util` | Default `simd` feature relies on internal `unsafe` SIMD masking/UTF-8; reader/writer splitting requires `unstable-split` feature | **NOT RECOMMENDED** for initial pilot |
-
-**Recommendation:** Approve `tokio-tungstenite = "0.30.0"` (`default-features = false, features = ["handshake"]`, plus `futures-util` for `StreamExt::split` / `SinkExt`) in `crates/kaiwen-transport` only, keeping `crates/kaiwen-core` at **0 external runtime dependencies** and `deny.toml` **100% unchanged**.
-
----
-
-## B. Authentication Before Transport Acceptance
-
-Grounded strictly in Python `synthetic/endpoint.py`, `synthetic/auth.py`, and `events/endpoint.py`:
-
-### Ordered Admission & Handshake Pipeline (Fail-Closed at Every Step)
-1. **Route & Enablement Check:** Verify ingress mode is enabled and security policy invariants hold (`enforce_call_exclusivity == true` and `enable_replay_protection == true`). Deferred routes (`/ws/synthetic-media/v1`, `/ws/events/v1`) remain fail-closed (`403` pre-upgrade or `404` when disabled).
-2. **Coordinator Viability Pre-Check:** Reject immediately if `coordinator.state() != Accepting` or `state.is_terminating_or_stopped()` (note: authoritative linearization still occurs under `L1` at step 7).
-3. **Credential Extraction & Query-Param Prohibition:**
-   - Reject any request carrying forbidden query parameters (`token`, `access_token`, `authorization`) — never log query strings or raw tokens.
-   - Extract `Authorization: Bearer <token>` header; reject missing, non-`Bearer `, or empty tokens.
-   - Assign host-generated `ConnectionId` (`conn_syn_<16-hex>`); never trust client-supplied connection IDs.
-4. **Veto-Only `before_connect` Hook (`HookRegistry`):** Construct read-only `PreConnectView` (redacted, zero raw credentials) and invoke `before_connect`. Any veto or panic aborts pre-upgrade with zero capacity allocated.
-5. **Cryptographic Token Verification & Core Identity Resolution:**
-   - Verify bearer token via configured provider-neutral verifier (fail-closed on expired, forged, malformed, or replayed token; single-use replay protection).
-   - Resolve `VerifiedConnectionContext` via `kaiwen_core::identity::resolve_verified_connection_context(authenticator, authorizer, connection_id, untrusted_claims)` (enforcing authenticate-before-authorize).
-   - Enforce required scope: `verified_context.require_scope("voice.stream")` for `/ws/synthetic/v1`.
-6. **Veto-Only `on_authenticated` Hook:** Invoke with verified context view; any veto or panic aborts pre-upgrade with zero capacity allocated.
-7. **Atomic Core Admission (`InstanceDrainCoordinator::admit_connection`):**
-   - Acquires `L1 -> L2` atomically; enforces coordinator `Accepting` state, duplicate connection ID, global capacity, and per-tenant capacity.
-8. **Active Call Exclusivity Registration:**
-   - Register `(tenant_id, call_id) -> connection_id` atomically before completing HTTP `101`; on collision, close supervisor (`TerminalReason::StartupFailed`) so capacity lease releases cleanly.
-9. **Veto-Only `on_connected` Hook (Post-Admission):**
-   - If `on_connected` vetoes or panics, execute the exact GW1.4 4-way rollback (`RollbackStatus::CleanlyReleased | ReleasedWithFailedOutcome | RetainedUnresolved | RollbackError`), unregister active call, and never complete HTTP `101`.
-10. **HTTP `101 Switching Protocols` Upgrade:**
-    - Validate RFC 6455 headers (`Upgrade: websocket`, `Connection: Upgrade`, `Sec-WebSocket-Version: 13`, non-empty `Sec-WebSocket-Key`), compute `Sec-WebSocket-Accept`, return `101` response, and spawn upgrade handoff task.
-
-### Pre-Handshake HTTP Rejection vs. Post-Upgrade WebSocket Close Codes
-- **Pre-Upgrade Rejection (Preferred Security Boundary in Rust Hyper):**
-  - Unlike Starlette/ASGI (which often calls `websocket.close(code=1008)` prior to `accept()`, translated by Uvicorn to HTTP `403`), direct `hyper` explicitly rejects **before** sending HTTP `101 Switching Protocols` with secret-safe HTTP status codes:
-    - Disabled ingress / misconfigured policy / missing or invalid `Bearer` / replay / missing scope / call exclusivity collision / hook veto → HTTP `403 Forbidden` (or `401 Unauthorized` for missing/invalid auth if aligned in compatibility fixture; default `403` matches Uvicorn's pre-accept close behavior).
-    - Coordinator draining / stopped / capacity exceeded → HTTP `503 Service Unavailable`.
-    - Invalid RFC 6455 upgrade headers → HTTP `400 Bad Request` / `426 Upgrade Required`.
-- **Post-Upgrade WebSocket Close Codes (Exact Python Parity):**
-  - `1000` Normal Closure: `session.end` by client, `60s` idle timeout, or graceful server shutdown (`Server shutting down`).
-  - `1003` Unsupported Data: inbound binary frame on text-only `/ws/synthetic/v1`.
-  - `1007` Invalid Frame Payload Data: invalid UTF-8, invalid JSON, `NaN`/`Infinity` non-finite numbers, or malformed schema (`InvalidJsonError`, `InvalidMessageFormatError`).
-  - `1008` Policy Violation: unsupported event name (`UnsupportedEventError`), invalid call state transition (`InvalidCallStateTransitionError`), unsupported operation (`UnsupportedOperationError`).
-  - `1009` Message Too Big: frame exceeding `64 KiB` (`MAX_FRAME_SIZE_BYTES = 65_536`).
-  - `1011` Internal Error: unexpected post-upgrade worker/lifecycle error.
-  - All close reasons truncated to RFC 6455 §5.5 `<= 123` UTF-8 bytes and strictly secret-safe.
+| Package | Title | Scope | Status |
+| :--- | :--- | :--- | :--- |
+| **`GW2.2-A`** | Authentication, Handshake & Security Foundation | Synthetic HMAC-SHA256 token verification, atomic bounded replay protection, `ProviderAuthenticatorPort`/`CallAuthorizationPort` adapters, instance-local `(tenant_id, call_id)` active-call exclusivity, pure RFC 6455 handshake validation, bounded resource limits, cross-language Python token fixtures. Live WS routes remain fail-closed (`403`). | **Authorized (Experimental Draft)** |
+| **`GW2.2-B`** | WebSocket Transport & Supervised Resource Ownership | Add approved `tokio-tungstenite` framing crate, HTTP `101` upgrade handoff, supervised WebSocket session task + `WorkerGuard` + cleanup/rollback/unresolved ownership, real TCP/WS lifecycle & `SIGTERM` integration. | Design prepared (Section G); **Not yet authorized** |
+| **`GW2.2-C`** | Synthetic Control Protocol Parity | Full `/ws/synthetic/v1` text-only JSON frame vocabulary (`session.ready`, `session.ping`/`pong`, `session.end`, `call.start`/`started`, `call.end`/`ended`), telephony state transitions, strict JSON/close-code parity. | **Not yet authorized** |
+| **`GW2.2-D`** | End-to-End Security, Lifecycle & Process Qualification | Cross-language security & conformance suite, Linux `SIGTERM` with active WS sessions, rollback/unresolved qualification, independent security review before `GW2.2` merge. | **Not yet authorized** |
 
 ---
 
-## C. Actual WebSocket Task & Socket Ownership
+## A. WebSocket Dependency Selection (`D10` Evaluation — Deferred to `GW2.2-B`)
 
-1. **Upgrade Ownership Transfer:** Before returning HTTP `101`, acquire `WorkerGuard`s via `coordinator.start_workers_for_call(&supervisor, 2)` (1 for reader task, 1 for writer task) — respecting Gate G (rejected immediately if `begin_drain()` has already flipped `draining_flag`). Transfer `hyper::upgrade::on(req)` + `WorkerGuard`s + `Arc<ConnectionSupervisor>` into the upgraded session task.
-2. **Split Reader / Writer Task Lifecycle:**
-   - Upon `hyper::upgrade::on(req).await` completing, wrap `TokioIo::new(upgraded)` in `WebSocketStream::from_raw_socket(..., Role::Server, Some(ws_config))` and split into `(ws_sink, ws_stream)`.
-   - **Writer task** owns `ws_sink`, `writer_guard: WorkerGuard`, and `mpsc::Receiver<OutboundFrame>` (bounded channel). Enforces per-send timeout (`5s`). On `writer_guard.cancellation_token()` or channel close, sends bounded RFC 6455 close frame (`1000`, `1s` timeout), flushes/shuts down TCP half, and calls `writer_guard.finish(...)`.
-   - **Reader task** owns `ws_stream`, `reader_guard: WorkerGuard`, and `mpsc::Sender<OutboundFrame>`. Races `ws_stream.next()` against `idle_timeout` (`60s`) and `reader_guard.cancellation_token()`. Validates frames, dispatches control events, and calls `reader_guard.finish(...)` on exit.
-3. **No Lease Release on Abort Request Alone:**
-   - `JoinSet::abort_all()` or `supervisor.request_cancellation()` NEVER releases an admission lease.
-   - Admission leases are released **only** by `kaiwen-core`'s termination-gated `ConnectionSupervisor` after BOTH `WorkerGuard`s finish AND all registered cleanup callbacks (active-call unregistration, socket shutdown) report safe completion (or authorized `ExternalIsolationBoundary` handoff).
-4. **Cleanup & At-Most-Once `on_disconnect`:**
-   - Register cleanup callback on `ConnectionSupervisor` to unregister active call `(tenant_id, call_id)` and drop/close transport handles.
-   - `on_disconnect` hook fires at most once per admitted connection, outside all Core locks (`L1`/`L2`/`L3`), matching GW1.4 Gate H/I.
-5. **Bounded Queues & Backpressure:**
-   - Outbound per-connection channel strictly bounded (`capacity = 32` control frames). If full or send exceeds `5s`, close connection cleanly (`1008`/`1000` backpressure policy) without unbounded heap growth.
-6. **Shutdown Ordering:**
-   - Preserves GW2.1-R2 invariant: `coordinator.begin_drain(None)` runs synchronously under `L1` **before** HTTP/WS teardown, immediately blocking new upgrades and Gate G worker starts, while `PendingDrain::finish()` on `spawn_blocking` cancels active WS `WorkerGuard`s, awaits graceful/force close, and reports any unresolved connections honestly (`exit_code == 1`).
+No WebSocket framing crate is added to `Cargo.toml` in `GW2.2-A` (zero unused dependencies). For `GW2.2-B`, candidates were audited via `cargo info` against workspace MSRV (`1.99.1`), `deny.toml` (`MIT`, `Apache-2.0`, `ISC`, `Unicode-3.0`), `#![forbid(unsafe_code)]`, and direct `hyper 1.13.1` + `hyper-util 0.1.22`:
+
+| Candidate | Version | License | `deny.toml` Compatible? | Crate MSRV | Direct Hyper Integration | Recommendation |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| **`tokio-tungstenite`** (+ `tungstenite`) | `0.30.0` (`tungstenite 0.30.0`) | `MIT` (`tungstenite`: `MIT OR Apache-2.0`) | **YES** (conditional on full locked transitive audit in `GW2.2-B`) | `1.85` (`<= 1.99.1`) | Direct via `hyper::upgrade::on(req)` + `WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(WebSocketConfig))` | **PREFERRED for `GW2.2-B`** (`default-features = false, features = ["handshake"]`; evaluate minimal `futures-util` features `["sink"]` vs single-task direct polling) |
+| **`hyper-tungstenite`** | `0.30.0` | **`BSD-2-Clause`** | **NO** (conflicts with `deny.toml`) | `unknown` | Wraps `hyper::upgrade::on` + `tokio-tungstenite` | **REJECTED** |
+| **`fastwebsockets`** | `0.10.0` | `Apache-2.0` | Pending transitive audit | `unknown` | `upgrade` feature | **NOT RECOMMENDED** (default SIMD `unsafe`, `unstable-split`) |
+
+*(Cryptographic dependencies for `GW2.2-A` token verification and RFC 6455 key acceptance are audited separately in [`GW2_2_A_CRYPTO_DEPENDENCY_DECISION.md`](./GW2_2_A_CRYPTO_DEPENDENCY_DECISION.md).)*
 
 ---
 
-## D. Initial Route Scope (`/ws/synthetic/v1` First)
+## B. Authentication & Handshake Validation Order (Fail-Closed)
 
-- **Authorized First Route:** `/ws/synthetic/v1` (text-only JSON control protocol `v1`, matching `src/kaiwen_gateway/transports/synthetic/{protocol,endpoint}.py`):
-  - Server → Client on connect: `{"event":"session.ready","protocol_version":"v1","connection_id":"...","tenant_id":"...","call_id":"...","allowed_scopes":[...]}`.
-  - Client → Server supported events:
-    - `session.ping` (optional `seq`: integer `0..=2_147_483_647`, rejecting booleans) → `session.pong` (echoing `seq` if present).
-    - `session.end` → terminates synthetic call state, sends WS close `1000 "Session ended by client"`.
-    - `call.start` (optional `stream_id <= 128` chars, optional `metadata <= 32` entries, keys `<= 64` chars, scalar values with string `<= 256` chars) → `call.started`.
-    - `call.end` (optional `reason <= 128` chars, optional `code 0..=65535`) → `call.ended`.
-  - Strict JSON parsing: reject `NaN`, `Infinity`, `-Infinity`, non-object payloads, missing/empty `event`, unknown events (`1008`), and binary frames (`1003`).
-- **Explicitly Deferred Routes (Fail Closed in `GW2.2`):**
-  - `/ws/synthetic-media/v1` (Voice media hot-path → `GW4`).
-  - `/ws/events/v1` (Events broker / Notifications delivery → `GW3`).
-  - Neither deferred route may pretend to be ready or accept upgrades in `GW2.2`.
+### Ordered Pre-Upgrade Pipeline (Handshake Syntax BEFORE Token Consumption)
+1. **Route & Ingress Enablement Check:** Verify target route (`/ws/synthetic/v1`) and ingress policy (`enforce_call_exclusivity == true`, `enable_replay_protection == true`). Deferred routes (`/ws/synthetic-media/v1`, `/ws/events/v1`) fail closed immediately.
+2. **RFC 6455 Opening Handshake & Header Hygiene Validation (BEFORE Token Consumption or Admission):**
+   - Require `GET` method and `HTTP/1.1`.
+   - Enforce bounded header count/byte limits and reject duplicate/conflicting security-sensitive headers (`Authorization`, `Upgrade`, `Sec-WebSocket-Version`, `Sec-WebSocket-Key`).
+   - Require `Upgrade` containing `websocket`, `Connection` containing `upgrade`, `Sec-WebSocket-Version: 13`, and canonical `Sec-WebSocket-Key` decoding to exactly 16 raw bytes.
+   - Reject forbidden query-parameter credential carriers (`token`, `access_token`, `authorization`, including case-insensitive and percent-encoded forms) — **intentional security hardening** stricter than Python `/ws/synthetic/v1` (which did not explicitly reject query params on synthetic, though `/ws/events/v1` did).
+   - **Invariant:** A malformed RFC 6455 handshake MUST NOT consume a valid single-use bearer token or allocate admission capacity.
+3. **Coordinator Viability Pre-Check:** Reject immediately if `coordinator.state() != Accepting` or `state.is_terminating_or_stopped()` (authoritative linearization still enforced under `L1` at step 8).
+4. **Credential Extraction & Host `ConnectionId` Assignment:**
+   - Extract single `Authorization: Bearer <token>` header (bounded to `<= 4096` token bytes). Never place raw bearer credentials in `UntrustedConnectionClaims`, `PreConnectView`, logs, `Debug`, or `Display`.
+   - Assign host-generated `ConnectionId` (`conn_syn_<16-hex>`).
+5. **Veto-Only `before_connect` Hook (`HookRegistry::run_before_connect`):** Read-only `PreConnectView` (zero raw secrets). Any veto or panic aborts pre-upgrade with zero token consumption and zero capacity allocated.
+6. **Authoritative Cryptographic Verification, Atomic Replay Consumption & Core Identity Resolution:**
+   - Verify HMAC-SHA256 signature in constant time, decode payload, validate temporal bounds (`iat`, `exp`, `<= 3600s` lifespan, `30s` future skew), validate Core identity/scope fields, and atomically check-and-consume `token_id` in the process-local bounded `ReplayCache`.
+   - Resolve `VerifiedConnectionContext` via `kaiwen_core::identity::resolve_verified_connection_context` using request-scoped `ProviderAuthenticatorPort` + `CallAuthorizationPort` derived from the **single** verified token result (verification/consumption cannot execute twice).
+   - Enforce required scope `voice.stream`.
+7. **Veto-Only `after_authorize` Hook (`HookRegistry::run_after_authorize`):** Read-only `AuthorizedConnectionView` of the verified context. Any veto or panic aborts pre-upgrade with zero capacity allocated. *(Note: uses the existing Rust Core `after_authorize` stage, NOT an invented `on_authenticated` API.)*
+8. **Atomic Core Admission (`InstanceDrainCoordinator::admit_connection`):** Enforces coordinator `Accepting`, duplicate connection ID, global capacity, and per-tenant capacity under `L1 -> L2`.
+9. **Instance-Local Active-Call Exclusivity (`ActiveCallRegistry::acquire`):** Atomically reserves `(tenant_id, call_id)` with owner + monotonic generation token. On collision, roll back supervisor before returning HTTP rejection.
+10. **Veto-Only `on_connected` Hook (`HookRegistry::run_on_connected`):** If vetoed or panicked, execute transport-level supervisor rollback + conservative cleanup (retaining active-call reservation if termination remains unresolved; note GW1.4's `RollbackStatus` is a test-harness type, not an existing production transport API).
+11. **HTTP `101 Switching Protocols` Upgrade (`GW2.2-B` only):** Live `GW2.2-A` server does NOT emit HTTP `101` — all WebSocket routes remain fail-closed (`403`).
+
+### HTTP Rejection Codes vs. Post-Upgrade WebSocket Close Frames
+- **Pre-Upgrade HTTP Rejections (before HTTP `101`; intentional security hardening vs. Starlette's pre-accept `websocket.close(1008)` which Uvicorn translates to HTTP `403`):**
+  - Malformed RFC 6455 handshake / wrong method / invalid `Sec-WebSocket-Key` / duplicate conflicting headers → HTTP `400 Bad Request` (or `426 Upgrade Required` for missing upgrade tokens).
+  - Disabled ingress / forbidden query credentials / invalid or replayed token / missing `voice.stream` scope / hook veto / active-call collision → HTTP `403 Forbidden` (secret-safe static body).
+  - Coordinator draining / stopped / global or per-tenant admission capacity exceeded → HTTP `503 Service Unavailable` (note: single-tenant capacity exhaustion rejects that tenant's connection with `503` without marking global `/ready` unavailable; `/ready` reports `capacity_exceeded` only when global `available_capacity == 0`, matching Python `app.py`).
+- **Post-Upgrade WebSocket Close Frames (`GW2.2-B/C`, exact Python parity):**
+  - `1000` Normal Closure (`session.end`, `60s` idle timeout, graceful shutdown)
+  - `1003` Unsupported Data (binary frame on text-only `/ws/synthetic/v1`)
+  - `1007` Invalid Frame Payload Data (invalid UTF-8/JSON, non-finite numbers, malformed schema)
+  - `1008` Policy Violation (unsupported event, invalid call state transition)
+  - `1009` Message Too Big (`> 64 KiB`)
+  - `1011` Internal Error
+  - Close reason strictly truncated to `<= 123` UTF-8 bytes (RFC 6455 §5.5).
 
 ---
 
-## E. Resource & Security Limits (Initial Loopback-Only Pilot)
+## C. Active-Call Exclusivity & Unresolved Termination Invariant
 
-| Limit / Control | `GW2.2` Default | Enforcement Layer |
+- Key: `(TenantId, CallId)` inside process-local bounded `ActiveCallRegistry`.
+- Each reservation binds `(ConnectionId, generation: u64)`.
+- **Stale cleanup protection:** Releasing a reservation requires matching `(tenant_id, call_id, connection_id, generation)`; a stale cleanup can never remove a newer reservation.
+- **Unresolved retention:** Active-call ownership is released ONLY when supervisor cleanup confirms safe termination (or authorized `ExternalIsolationBoundary` handoff). A cancellation request alone NEVER releases active-call ownership, preventing an unresolved old connection and a new connection from simultaneously owning the same call.
+
+---
+
+## D. Initial Route Scope (`/ws/synthetic/v1` in `GW2.2-B/C`)
+
+- First route: `/ws/synthetic/v1` (text-only JSON control protocol `v1`: `session.ready`, `session.ping`/`session.pong`, `session.end`, `call.start`/`call.started`, `call.end`/`call.ended`, `64 KiB` max frame, `60s` idle timeout, strict finite-float JSON).
+- Deferred routes (`/ws/synthetic-media/v1`, `/ws/events/v1`) fail closed until `GW4`/`GW3`.
+
+---
+
+## E. Bounded Resource & Security Defaults (`GW2.2-A` `TransportResourceLimits`)
+
+> **Implementation Precision Note (`GW2.2-A R1`):** `TransportResourceLimits` currently defines validated configuration bounds used by `handshake.rs`, `replay.rs`, and `active_calls.rs`. Runtime HTTP accept/handshake/auth semaphore enforcement and live HTTP `101` upgrade ownership are deferred to `GW2.2-B`. `auth_deadline` bounds async awaiting only and does not forcibly terminate blocking host hook callbacks. `ReplayCache` and `ActiveCallRegistry` are strictly process-local (not distributed). `tokens.rs` enforces intentionally stricter Rust parsing than Python where noted: canonical unpadded URL-safe Base64 (no trailing `=`), strict string-or-null `jti` (unlike Python's `str(raw_jti)` coercion), and process-local monotonic `high_water_now` replay temporal linearization. `SHA-1` is isolated strictly to RFC 6455 `Sec-WebSocket-Accept` derivation.
+>
+> **Pre-Upgrade Ownership Contract (`GW2.2-A R1 P1-B` — Option A Selected):** `GW2.2-A` separates verified pre-upgrade authorization (`SyntheticPreUpgradeAuthenticator::authorize_pre_upgrade` returning `AuthorizedSyntheticUpgrade` with **zero** capacity leases or active-call reservations) from transactional resource acquisition (`admit_connection`, `ActiveCallRegistry::acquire`, supervisor cleanup registration, `on_connected` rollback, `WorkerGuard`, and HTTP `101` handoff), which belongs to `GW2.2-B` where the live session task owns those resources. This prevents any public `GW2.2-A` result from silently dropping or losing resource ownership obligations.
+
+| Parameter | Default | `GW2.2-A` Status |
 | :--- | :--- | :--- |
-| Listener bind scope | Loopback-only (`127.0.0.1` / `::1`) | `LoopbackBindTarget` (`bind.rs`) |
-| Max concurrent HTTP connections | `256` (configurable `Arc<Semaphore>`) | Accept loop (`server.rs`) |
-| Max pending pre-upgrade handshakes | `64` (configurable `Arc<Semaphore>`) | Upgrade handler |
-| HTTP header size & read timeout | `8 KiB` max headers, `5s` `header_read_timeout` | `hyper::server::conn::http1::Builder` |
-| Max WebSocket frame & message size | `64 KiB` (`65_536` bytes) | `tungstenite::protocol::WebSocketConfig` + protocol validator |
-| Max JSON nesting depth | `16` levels | Bounded JSON depth pre-check before/during `serde_json` |
-| Session idle timeout | `60s` (`DEFAULT_IDLE_TIMEOUT_SECONDS`) | Reader task `tokio::time::timeout` |
-| Per-frame write / close timeout | `5s` write, `1s` close frame | Writer task `tokio::time::timeout` |
-| Outbound per-connection queue capacity | `32` frames (bounded `mpsc`) | Writer channel backpressure |
-| Task cleanup reconciliation | `2s` graceful + `500ms` abort reconcile | `reconcile_http_tasks` + `ConnectionSupervisor` |
-| Diagnostics & errors | Secret-safe static reasons; zero raw tokens, headers, or query params | `TransportError` + `CoreError` |
+| Max concurrent HTTP connections | `256` | Validated config bound (runtime semaphore deferred to `GW2.2-B`) |
+| Max pending handshakes | `64` | Validated config bound (runtime semaphore deferred to `GW2.2-B`) |
+| Max concurrent auth operations | `64` | Validated config bound (runtime semaphore deferred to `GW2.2-B`) |
+| Replay cache capacity | `10_000` (valid `1..=1_000_000`) | Enforced in process-local `ReplayCache` (monotonic `high_water_now`, fails closed when full after pruning expired entries) |
+| Active-call reservation capacity | `10_000` (valid `1..=1_000_000`) | Enforced in process-local `ActiveCallRegistry` (instance-ID + owner + generation bound, fails closed when full) |
+| Max HTTP header & query bytes | `8_192` (`8 KiB`) | Enforced in `handshake.rs` |
+| Max credential / token bytes | `4_096` (`4 KiB`) | Enforced in `handshake.rs` & `tokens.rs` |
+| Auth deadline | `5s` | Validated config bound (does not forcibly preempt blocking host hooks) |
+| Loopback bind policy | `127.0.0.1` / `::1` only | Enforced in `bind.rs` |
 
 ---
 
-## F. Deterministic Acceptance Matrix (`GW2.2` Exit Gate)
+## F. Deterministic Acceptance Matrix (`GW2.2-B/C/D` Target)
 
-| # | Scenario | Expected Verification |
+Covers: valid authenticated session, invalid/forged credentials, single-use replay, unauthorized tenant/scope, duplicate active call, global & per-tenant capacity, concurrent connect + `begin_drain()`, worker cancellation, failed cleanup + unresolved active-call retention, malformed/oversized/binary frames, close-code parity, and real Linux `SIGTERM` with active WebSocket sessions.
+
+---
+
+## G. Recommended `GW2.2-B` WebSocket Session Ownership Design
+
+### Architecture Comparison: Single Supervised Session Task vs. Split Reader/Writer Tasks
+
+| Dimension | Option 1: Single Supervised Session Task (`tokio::select!`) | Option 2: Split Reader + Writer Tasks (`StreamExt::split`) |
 | :--- | :--- | :--- |
-| 1 | Valid authenticated `/ws/synthetic/v1` session | Receives `session.ready`, `session.ping`/`session.pong` (with `seq`), `call.start`/`call.started`, `call.end`/`call.ended`, `session.end` → close `1000`, lease released (`active_connections == 0`). |
-| 2 | Invalid / missing / malformed credentials | Rejected pre-upgrade (`403`), zero capacity allocated, zero raw token in logs/errors. |
-| 3 | Token replay | Second connect with same single-use token rejected pre-upgrade (`403`), zero capacity allocated. |
-| 4 | Unauthorized tenant or missing `voice.stream` scope | Rejected pre-upgrade (`403`), zero capacity allocated. |
-| 5 | Duplicate active `(tenant_id, call_id)` | Second concurrent connect rejected pre-upgrade (`403`), first session unaffected, zero leaked leases. |
-| 6 | Global and per-tenant capacity exhaustion | Rejected pre-upgrade (`503`), `/ready` reflects `capacity_exceeded`, existing sessions unaffected. |
-| 7 | Concurrent WS connect racing with `begin_drain()` | Deterministic barrier proves zero post-`Draining` admissions and zero post-`Draining` `WorkerGuard` starts. |
-| 8 | Worker cancellation & cooperative shutdown | Active WS session receives close `1000`, both `WorkerGuard`s finish, lease released cleanly. |
-| 9 | Failed cleanup & unresolved resource retention | `CleanupOutcome::FailedResourceUnresolved` retains lease, reports `ShutdownOutcome::Unresolved` (`exit_code == 1`), never `Clean`. |
-| 10 | Malformed JSON, non-finite float, deep nesting, binary frame, oversized `> 64 KiB` frame | Exact close codes `1007`, `1003`, `1009` with RFC 6455 `<= 123`-byte secret-safe reasons. |
-| 11 | `on_connected` veto / panic rollback & at-most-once `on_disconnect` | Pre-upgrade rejection, 4-way rollback verified, `on_disconnect` called at most once outside locks. |
-| 12 | Real Linux POSIX `SIGTERM` with active WS session | Disposable subprocess with `WatchedChild` watchdog receives `kill -TERM <pid>`, closes active WS client (`1000`), drains Core cleanly, exits `0` (and exits `1` for unresolved cleanup). |
+| **`WorkerGuard` count & coordination** | **1 `WorkerGuard`** per WS session; single task owns the entire `WebSocketStream` directly (`&mut ws`) — zero `Arc<Mutex>` or channel-close coordination races. | 2 `WorkerGuard`s + bounded `mpsc` channel + `futures-util` `Sink` split lock (`BiLock`). |
+| **Full-duplex & backpressure** | For `/ws/synthetic/v1` (strict request/response control protocol: `session.ready`, `ping -> pong`, `call.start -> call.started`, `call.end -> call.ended`), `tokio::select!` over `ws.next()`, `idle_timer`, `cancel_token`, and an optional small outbound queue (`VecDeque`, cap 32) handles full-duplex cleanly while bounding writes with `tokio::time::timeout(5s, ws.send(...))`. | Needed primarily for high-throughput asynchronous fan-out (e.g., `GW3` Events pub/sub broker push or `GW4` bidirectional Voice audio). |
+| **Socket drop & termination fidelity** | **Strict & simple:** Dropping/closing `ws` happens inside the single task *before* calling `worker_guard.finish(...)`, guaranteeing the TCP socket is closed/dropped before the worker obligation completes. | Requires joining BOTH tasks before socket drop is guaranteed (since `BiLock` keeps the underlying `TokioIo<Upgraded>` alive until both halves drop). |
+| **Extra dependencies** | Minimal (`tokio-tungstenite` + `futures-util` `sink` only). | Requires `futures-util` `alloc`/`sink` split machinery. |
+
+**Recommendation for `GW2.2-B`:** Adopt **Option 1 — Single Supervised Session Task** for `/ws/synthetic/v1` (smallest ownership model satisfying full-duplex control framing, bounded backpressure, and strict socket-drop-before-`WorkerGuard::finish()` fidelity). Revisit split reader/writer only when `GW3` Events pub/sub push or `GW4` Voice streaming requires independent concurrent writers.
+
+### `GW2.2-B` Ownership & Lifecycle Contract
+1. **Upgrade Handoff & Pre-Upgrade Cancellation:**
+   - Acquire `ConnectionSupervisor` (`admit_connection`), reserve `(tenant_id, call_id)` in `ActiveCallRegistry`, register supervisor cleanup callback (which releases the `ActiveCallReservation` ONLY inside verified cleanup), run `on_connected` (rolling back cleanly on veto/panic), and start `1` `WorkerGuard` via `coordinator.start_workers_for_call(&supervisor, 1)` **before** returning HTTP `101`.
+   - Spawn the supervised session task owning `(hyper::upgrade::OnUpgrade, WorkerGuard, Arc<ConnectionSupervisor>, ActiveCallReservation)`.
+   - If the client drops TCP or `WorkerGuard::cancellation_token()` triggers **before** `on_upgrade.await` completes, the task aborts the upgrade, calls `worker_guard.finish(WorkerExitStatus::Cancelled)`, and triggers `supervisor.close(TerminalReason::Cancelled)` — releasing both the admission lease and the active-call reservation cleanly.
+2. **Socket Ownership & Termination Guarantee:**
+   - The session task owns `WebSocketStream<TokioIo<Upgraded>>` directly.
+   - On exit (normal `session.end`, protocol error, idle timeout, or `cancellation_token`), the task attempts a bounded close frame (`1s` timeout), explicitly drops `WebSocketStream` (closing the underlying TCP socket), and **only then** calls `worker_guard.finish(...)`.
+   - A Tokio `JoinHandle::abort()` request is **never** treated as resource termination: capacity leases and active-call reservations remain held until `WorkerGuard::finish` AND cleanup callbacks complete (or an authorized `ExternalIsolationBoundary` handoff occurs).
+3. **Rollback & Unresolved Call Ownership:**
+   - If cleanup returns `CleanupOutcome::FailedResourceUnresolved`, both the `AdmissionController` lease AND the `ActiveCallRegistry` reservation remain retained (never freed early), preventing a second connection from hijacking an unresolved call.

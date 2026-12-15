@@ -5,13 +5,15 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 publish = false
-description = "Experimental GW2.1 loopback HTTP health/readiness and process-shutdown transport spike for Kaiwen Gateway"
+description = "Experimental GW2.1/GW2.2-A loopback HTTP health/readiness, process-shutdown, and WebSocket auth/handshake security foundation for Kaiwen Gateway"
 
 [lints]
 workspace = true
 
 [dependencies]
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bytes = "1.12.2"
+hmac = { version = "0.13.0", features = ["zeroize"] }
 http = "1.6.0"
 http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["http1", "server"] }
@@ -19,4 +21,7 @@ hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "toki
 kaiwen-core = { path = "../kaiwen-core", version = "=0.1.0-alpha.0" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha1 = { version = "0.11.0", default-features = false }
+sha2 = { version = "0.11.3", default-features = false, features = ["zeroize"] }
 tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
