@@ -1,15 +1,22 @@
-//! Experimental `GW2.1` loopback-only Rust HTTP transport and process shutdown harness.
+//! Experimental `GW2.1` / `GW2.2-A` loopback-only Rust HTTP transport, process shutdown
+//! harness, and WebSocket authentication/handshake security foundation.
 //!
 //! Enforces `#![forbid(unsafe_code)]`, strict `kaiwen-transport -> kaiwen-core` acyclic
-//! dependency direction, loopback-only listener binding, and fail-closed `/ready` semantics
-//! (`503 ingress_disabled` until an authorized ingress is implemented in `GW2.2`+).
+//! dependency direction, loopback-only listener binding, and fail-closed `/ready` (`503
+//! ingress_disabled`) and WebSocket upgrade (`403`) semantics until `GW2.2-B`+ is authorized.
 //!
-//! **Experimental Boundary:** This crate is a `GW2.1` pilot spike; Python
-//! `kaiwen-gateway==0.1.0b2` remains the authoritative default runtime.
+//! **Experimental Boundary:** Python `kaiwen-gateway==0.1.0b2` remains the authoritative
+//! default runtime.
 
 #![forbid(unsafe_code)]
 
+pub mod active_calls;
+pub mod auth;
 pub mod bind;
 pub mod error;
+pub mod handshake;
 pub mod http;
+pub mod limits;
+pub mod replay;
 pub mod server;
+pub mod tokens;

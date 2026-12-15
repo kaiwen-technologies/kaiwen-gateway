@@ -1,0 +1,106 @@
+{
+  "fixture_schema_version": "gw2.2a.synthetic.tokens.v1",
+  "authoritative_python_version": "0.1.0b2",
+  "test_only_secret": "gw22a-test-only-signing-secret-key-0123456789",
+  "test_only_wrong_secret": "gw22a-wrong-test-signing-secret-key-9876543210",
+  "clock_now": 1700000000.0,
+  "constants": {
+    "min_secret_key_bytes": 16,
+    "max_token_length_bytes": 4096,
+    "max_token_lifespan_seconds": 3600.0,
+    "max_future_skew_seconds": 30.0,
+    "default_token_ttl_seconds": 300.0,
+    "max_replay_cache_size": 10000,
+    "required_synthetic_scope": "voice.stream"
+  },
+  "rfc6455_accept_vector": {
+    "sec_websocket_key": "dGhlIHNhbXBsZSBub25jZQ==",
+    "expected_sec_websocket_accept": "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+  },
+  "valid_tokens": [
+    {
+      "name": "valid_with_ref",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTEiLCJleHAiOjE3MDAwMDAzMDAuMCwiaWF0IjoxNzAwMDAwMDAwLjAsImp0aSI6Imp0aS12YWxpZC0wMDEiLCJwdmQiOiJwcm92LXB5LTEiLCJyZWYiOiJwY3ItcHktOTkiLCJzY3AiOlsidm9pY2UuY29udHJvbCIsInZvaWNlLnN0cmVhbSJdLCJ0bnQiOiJ0ZW5hbnQtcHktMSJ9.N69MGhj7pAmTJ76J2YvHah3CvUwdJm92gjLlLJ2TF-w",
+      "expected": {
+        "provider_id": "prov-py-1",
+        "tenant_id": "tenant-py-1",
+        "call_id": "call-py-1",
+        "allowed_scopes": [
+          "voice.control",
+          "voice.stream"
+        ],
+        "provider_call_ref": "pcr-py-99",
+        "token_id": "jti-valid-001",
+        "issued_at": 1700000000.0,
+        "expires_at": 1700000300.0
+      }
+    },
+    {
+      "name": "valid_without_ref",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTIiLCJleHAiOjE3MDAwMDAwNjAuMCwiaWF0IjoxNzAwMDAwMDAwLjAsImp0aSI6Imp0aS12YWxpZC0wMDIiLCJwdmQiOiJwcm92LXB5LTIiLCJzY3AiOlsidm9pY2Uuc3RyZWFtIl0sInRudCI6InRlbmFudC1weS0yIn0.tqRo7Tas99qi67-NOdAzw48MEW-ISXXA3B8hYpUJcLw",
+      "expected": {
+        "provider_id": "prov-py-2",
+        "tenant_id": "tenant-py-2",
+        "call_id": "call-py-2",
+        "allowed_scopes": [
+          "voice.stream"
+        ],
+        "provider_call_ref": null,
+        "token_id": "jti-valid-002",
+        "issued_at": 1700000000.0,
+        "expires_at": 1700000060.0
+      }
+    },
+    {
+      "name": "valid_no_jti_uses_sig_fallback",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTExIiwiZXhwIjoxNzAwMDAwMDYwLjAsImlhdCI6MTcwMDAwMDAwMC4wLCJwdmQiOiJwcm92LXB5LTEiLCJzY3AiOlsidm9pY2Uuc3RyZWFtIl0sInRudCI6InRlbmFudC1weS0xIn0.TtTrYtwVlFbbt3DcdsJoBj9rhL0EaHwznt9-FqrZrh0",
+      "expected": {
+        "provider_id": "prov-py-1",
+        "tenant_id": "tenant-py-1",
+        "call_id": "call-py-11",
+        "allowed_scopes": [
+          "voice.stream"
+        ],
+        "provider_call_ref": null,
+        "token_id": "TtTrYtwVlFbbt3DcdsJoBj9rhL0EaHwznt9-FqrZrh0",
+        "issued_at": 1700000000.0,
+        "expires_at": 1700000060.0
+      }
+    }
+  ],
+  "missing_voice_stream_token": "eyJjbGwiOiJjYWxsLXB5LTMiLCJleHAiOjE3MDAwMDAzMDAuMCwiaWF0IjoxNzAwMDAwMDAwLjAsImp0aSI6Imp0aS1uby12b2ljZS1zY29wZSIsInB2ZCI6InByb3YtcHktMSIsInNjcCI6WyJldmVudHMuc3Vic2NyaWJlIl0sInRudCI6InRlbmFudC1weS0xIn0.iO0GCxiVSrt9gmbb7OiVVlkHZ8vefNTSy8CISL_fyGo",
+  "rejected_tokens": [
+    {
+      "name": "forged_signature",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTEiLCJleHAiOjE3MDAwMDAzMDAuMCwiaWF0IjoxNzAwMDAwMDAwLjAsImp0aSI6Imp0aS12YWxpZC0wMDEiLCJwdmQiOiJwcm92LXB5LTEiLCJyZWYiOiJwY3ItcHktOTkiLCJzY3AiOlsidm9pY2UuY29udHJvbCIsInZvaWNlLnN0cmVhbSJdLCJ0bnQiOiJ0ZW5hbnQtcHktMSJ9.N69MGhj7pAmTJ76J2YvHah3CvUwdJm92gjLlLJ2TF-A"
+    },
+    {
+      "name": "wrong_signing_key",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTQiLCJleHAiOjE3MDAwMDAzMDAuMCwiaWF0IjoxNzAwMDAwMDAwLjAsImp0aSI6Imp0aS13cm9uZy1rZXkiLCJwdmQiOiJwcm92LXB5LTEiLCJzY3AiOlsidm9pY2Uuc3RyZWFtIl0sInRudCI6InRlbmFudC1weS0xIn0.RKVU1HOJuGblH622Dgw8USYZn29vpa7ccxZPWyOlL-s"
+    },
+    {
+      "name": "expired",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTUiLCJleHAiOjE2OTk5OTk5OTAuMCwiaWF0IjoxNjk5OTk5OTgwLjAsImp0aSI6Imp0aS1leHBpcmVkIiwicHZkIjoicHJvdi1weS0xIiwic2NwIjpbInZvaWNlLnN0cmVhbSJdLCJ0bnQiOiJ0ZW5hbnQtcHktMSJ9.IQgnqIQ0zdh5CAVI3oOItgqBr7TWx7Mf-v5sdrFMraA"
+    },
+    {
+      "name": "future_issued",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTYiLCJleHAiOjE3MDAwMDAzNjAuMCwiaWF0IjoxNzAwMDAwMDYwLjAsImp0aSI6Imp0aS1mdXR1cmUiLCJwdmQiOiJwcm92LXB5LTEiLCJzY3AiOlsidm9pY2Uuc3RyZWFtIl0sInRudCI6InRlbmFudC1weS0xIn0.GQoF-nTcUYO3LGrH0bxC0gTMF-EEuarg1IGu3XbnyE8"
+    },
+    {
+      "name": "excessive_lifespan",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTciLCJleHAiOjE3MDAwMDM2MDEuMCwiaWF0IjoxNzAwMDAwMDAwLjAsImp0aSI6Imp0aS1saWZlc3BhbiIsInB2ZCI6InByb3YtcHktMSIsInNjcCI6WyJ2b2ljZS5zdHJlYW0iXSwidG50IjoidGVuYW50LXB5LTEifQ.t9D8lnIWRJnr4BbOBs7-HXNoBCCNpk8d1a8dGpm2PrI"
+    },
+    {
+      "name": "iat_after_exp",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTgiLCJleHAiOjE3MDAwMDAwMDUuMCwiaWF0IjoxNzAwMDAwMDEwLjAsImp0aSI6Imp0aS1pbnZlcnRlZCIsInB2ZCI6InByb3YtcHktMSIsInNjcCI6WyJ2b2ljZS5zdHJlYW0iXSwidG50IjoidGVuYW50LXB5LTEifQ.-f7p2RsaJ_0axTqOH-MDnPc5RClLuZeQY4ymhqFcgnA"
+    },
+    {
+      "name": "malformed_identity",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTkiLCJleHAiOjE3MDAwMDAwNjAuMCwiaWF0IjoxNzAwMDAwMDAwLjAsImp0aSI6Imp0aS1iYWQtaWQiLCJwdmQiOiJiYWQgcHJvdmlkZXIhIiwic2NwIjpbInZvaWNlLnN0cmVhbSJdLCJ0bnQiOiJ0ZW5hbnQtcHktMSJ9.AY87O5KRNTpDEfFZXYrm3ihR5vwXh_5ZFNfPlRQujYE"
+    },
+    {
+      "name": "invalid_scope",
+      "token": "eyJjbGwiOiJjYWxsLXB5LTEwIiwiZXhwIjoxNzAwMDAwMDYwLjAsImlhdCI6MTcwMDAwMDAwMC4wLCJqdGkiOiJqdGktYmFkLXNjb3BlIiwicHZkIjoicHJvdi1weS0xIiwic2NwIjpbIklOVkFMSUQgU0NPUEUhISJdLCJ0bnQiOiJ0ZW5hbnQtcHktMSJ9.0f5HkMA7BEOnJOdii9jkUO-gGeDJcJi00NvxmWnzNhY"
+    }
+  ]
+}
