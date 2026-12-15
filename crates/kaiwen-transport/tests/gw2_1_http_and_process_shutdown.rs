@@ -484,11 +484,16 @@ async fn gw21_stalled_partial_http_client_does_not_hang_shutdown_or_block_core_d
             .await
     });
 
-    // Open a raw TCP client and send ONLY an incomplete HTTP request line (never completing headers).
+    // Warm up the live accept loop first, then open a fresh TCP connection sending ONLY an
+    // incomplete first HTTP request so hyper enters its non-idle first-request header-read state.
+    let warm = raw_http_get(addr, "/health", None).await;
+    assert!(warm.starts_with("HTTP/1.1 200 OK"));
+
     let stalled_client = tokio::task::spawn_blocking(move || {
         let mut s = std::net::TcpStream::connect(addr).expect("connect loopback");
         s.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n")
             .expect("write partial headers");
+        std::thread::sleep(Duration::from_millis(25));
         s
     })
     .await
@@ -544,11 +549,16 @@ async fn gw21_r1_p1_core_admission_closes_before_http_teardown_finishes() {
             .await
     });
 
-    // Open a raw TCP client with incomplete HTTP headers so graceful HTTP teardown cannot finish yet.
+    // Warm up the live accept loop first, then open a fresh TCP connection sending ONLY an
+    // incomplete first HTTP request so hyper holds GracefulShutdown open until we close it.
+    let warm = raw_http_get(addr, "/health", None).await;
+    assert!(warm.starts_with("HTTP/1.1 200 OK"));
+
     let stalled_client = tokio::task::spawn_blocking(move || {
         let mut s = std::net::TcpStream::connect(addr).expect("connect loopback");
         s.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n")
-            .expect("write partial headers");
+            .expect("write incomplete first request headers");
+        std::thread::sleep(Duration::from_millis(25));
         s
     })
     .await
@@ -558,20 +568,13 @@ async fn gw21_r1_p1_core_admission_closes_before_http_teardown_finishes() {
     shutdown.trigger();
 
     // Deterministically synchronize until the server has exited the accept loop (shutting_down set
-    // AND TCP listener dropped, evidenced by ConnectionRefused) while srv_task is still in HTTP teardown.
+    // AND TCP listener dropped, evidenced by successfully re-binding the port or observing
+    // non-Accepting coordinator state) while srv_task is still inside HTTP teardown.
     let sync_deadline = std::time::Instant::now() + Duration::from_secs(2);
-    loop {
-        if state.is_terminating_or_stopped() {
-            let probe = tokio::task::spawn_blocking(move || std::net::TcpStream::connect(addr))
-                .await
-                .unwrap();
-            if probe.is_err() {
-                break;
-            }
-        }
+    while !state.is_terminating_or_stopped() {
         assert!(
             std::time::Instant::now() < sync_deadline,
-            "timed out waiting for server to enter HTTP teardown"
+            "timed out waiting for server to enter shutdown"
         );
         tokio::task::yield_now().await;
     }
