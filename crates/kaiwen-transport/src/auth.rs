@@ -1,17 +1,27 @@
-//! Request-scoped synthetic authentication, Core hook, admission, and active-call pipeline (`GW2.2-A`).
+//! Request-scoped synthetic pre-upgrade authentication & Core authorization pipeline (`GW2.2-A`).
 //!
-//! Integrates [`validate_synthetic_opening_handshake`], [`SyntheticTokenVerifier`], Core
-//! [`ProviderAuthenticatorPort`] / [`CallAuthorizationPort`] / [`resolve_verified_connection_context`],
-//! veto-only [`HookRegistry`] (`before_connect` -> `after_authorize`),
-//! [`InstanceDrainCoordinator::admit_connection`], and [`ActiveCallRegistry::acquire`].
+//! ## Selected Ownership Contract (`GW2.2-A R1 P1-B` — Option A)
+//!
+//! `GW2.2-A` cleanly separates **verified pre-upgrade authorization** from **resource acquisition**:
+//! - [`SyntheticPreUpgradeAuthenticator::authorize_pre_upgrade`] validates the RFC 6455 opening
+//!   handshake, checks coordinator viability, invokes `before_connect`, verifies & atomically
+//!   consumes the synthetic bearer token once, resolves [`VerifiedConnectionContext`] through Core
+//!   ports (`ProviderAuthenticatorPort` + `CallAuthorizationPort`), enforces `voice.stream`, and
+//!   invokes `after_authorize`.
+//! - It returns [`AuthorizedSyntheticUpgrade`] carrying **zero** Core capacity leases and **zero**
+//!   active-call reservations, so no public `GW2.2-A` result can silently drop or lose resource
+//!   ownership obligations.
+//! - Transactional resource acquisition (`InstanceDrainCoordinator::admit_connection`,
+//!   `ActiveCallRegistry::acquire`, supervisor cleanup callback registration, `on_connected`
+//!   rollback, `WorkerGuard` acquisition, and HTTP `101` upgrade handoff) belongs to `GW2.2-B`
+//!   where the supervised WebSocket session task exists to own those resources end-to-end.
 //!
 //! ## Security Invariants
 //! - Handshake validation and `before_connect` run **BEFORE** any bearer token is verified or
 //!   consumed (a malformed handshake or pre-connect veto never consumes a single-use token).
-//! - Authoritative token verification + replay consumption executes **exactly once** per request.
-//! - Both [`ProviderPrincipal`] and [`TenantCallBinding`] are derived from that single verified
-//!   token result through Core's [`resolve_verified_connection_context`] — never minting a
-//!   `VerifiedConnectionContext` directly.
+//! - Authoritative token verification + linearized replay consumption executes **exactly once**
+//!   per request; once consumed, a subsequent `after_authorize` veto or later admission failure
+//!   never unconsumes the token.
 //! - Raw bearer credentials are **never** placed in [`UntrustedConnectionClaims`], [`PreConnectView`],
 //!   logs, `Debug`, or `Display`.
 
@@ -26,10 +36,7 @@ use kaiwen_core::identity::{
     ProviderAuthenticatorPort, ProviderPrincipal, TenantCallBinding, UntrustedConnectionClaims,
     VerifiedConnectionContext,
 };
-use kaiwen_core::lifecycle::TerminalReason;
-use kaiwen_core::supervisor::ConnectionSupervisor;
 
-use crate::active_calls::{ActiveCallRegistry, ActiveCallReservation};
 use crate::error::TransportError;
 use crate::handshake::{validate_synthetic_opening_handshake, HandshakePolicy};
 use crate::tokens::{SyntheticTokenVerifier, VerifiedSyntheticToken, REQUIRED_SYNTHETIC_SCOPE};
@@ -93,17 +100,16 @@ impl CallAuthorizationPort for RequestScopedSyntheticPorts<'_> {
     }
 }
 
-/// Output of a fully authenticated, hook-checked, admitted, and call-exclusive synthetic
-/// pre-upgrade authorization (`GW2.2-A`).
+/// Verified, hook-approved pre-upgrade authorization result (`GW2.2-A` Option A).
 ///
-/// Ready for `GW2.2-B` to run `on_connected` + `WorkerGuard` + HTTP `101` upgrade handoff.
-pub struct AdmittedSyntheticHandshake {
+/// Holds **no** Core capacity lease and **no** active-call reservation; dropping this value
+/// cannot leak or orphan any admission or call-exclusivity resource. In `GW2.2-B`, the live
+/// WebSocket upgrade owner consumes this value to perform transactional Core admission,
+/// active-call registration, cleanup-callback binding, `on_connected`, and HTTP `101` handoff.
+#[derive(Debug, Clone)]
+pub struct AuthorizedSyntheticUpgrade {
     /// Immutable Core verified connection context.
     pub verified_context: VerifiedConnectionContext,
-    /// Admitted Core connection supervisor holding the capacity lease.
-    pub supervisor: Arc<ConnectionSupervisor>,
-    /// Exclusive instance-local `(TenantId, CallId)` reservation bound to owner & generation.
-    pub active_call: ActiveCallReservation,
     /// Computed RFC 6455 `Sec-WebSocket-Accept` value (not yet sent on live `GW2.2-A` server).
     pub sec_websocket_accept: String,
 }
@@ -112,7 +118,6 @@ pub struct AdmittedSyntheticHandshake {
 pub struct SyntheticPreUpgradeAuthenticator {
     policy: HandshakePolicy,
     verifier: Arc<SyntheticTokenVerifier>,
-    active_calls: Arc<ActiveCallRegistry>,
     hooks: Arc<HookRegistry>,
 }
 
@@ -125,7 +130,6 @@ impl SyntheticPreUpgradeAuthenticator {
     pub fn new(
         policy: HandshakePolicy,
         verifier: Arc<SyntheticTokenVerifier>,
-        active_calls: Arc<ActiveCallRegistry>,
         hooks: Arc<HookRegistry>,
     ) -> Result<Self, TransportError> {
         policy.limits.validate()?;
@@ -137,21 +141,19 @@ impl SyntheticPreUpgradeAuthenticator {
         Ok(Self {
             policy,
             verifier,
-            active_calls,
             hooks,
         })
     }
 
-    /// Execute the complete fail-closed pre-upgrade security sequence:
-    /// 1. RFC 6455 opening-handshake validation (BEFORE token consumption or admission).
-    /// 2. Coordinator viability pre-check (`Accepting`).
+    /// Execute the fail-closed pre-upgrade authentication and authorization sequence without
+    /// acquiring unowned capacity leases or active-call reservations:
+    /// 1. RFC 6455 opening-handshake validation (BEFORE token consumption).
+    /// 2. Fast coordinator viability pre-check (`Accepting`).
     /// 3. Veto-only `before_connect` hook (sanitized [`PreConnectView`], zero raw secrets).
-    /// 4. Single constant-time HMAC-SHA256 verification + atomic replay consumption.
+    /// 4. Single constant-time HMAC-SHA256 verification + linearized atomic replay consumption.
     /// 5. Core [`resolve_verified_connection_context`] through request-scoped ports.
     /// 6. Required `voice.stream` scope enforcement.
     /// 7. Veto-only `after_authorize` hook (read-only [`AuthorizedConnectionView`]).
-    /// 8. Atomic Core [`InstanceDrainCoordinator::admit_connection`].
-    /// 9. Atomic [`ActiveCallRegistry::acquire`] (rolls back supervisor cleanly on collision).
     ///
     /// **Note:** Callers on Tokio async runtimes should run this via `tokio::task::spawn_blocking`
     /// if host hooks in `HookRegistry` may block synchronously; an async timeout on awaiting
@@ -159,13 +161,13 @@ impl SyntheticPreUpgradeAuthenticator {
     ///
     /// # Errors
     /// Returns typed, secret-safe [`TransportError`] on any failed security gate.
-    pub fn authenticate_and_admit<B>(
+    pub fn authorize_pre_upgrade<B>(
         &self,
         request: &Request<B>,
-        connection_id: ConnectionId,
+        connection_id: &ConnectionId,
         coordinator: &InstanceDrainCoordinator,
-    ) -> Result<AdmittedSyntheticHandshake, TransportError> {
-        // 1. Validate RFC 6455 opening handshake BEFORE consuming any token or capacity.
+    ) -> Result<AuthorizedSyntheticUpgrade, TransportError> {
+        // 1. Validate RFC 6455 opening handshake BEFORE consuming any token.
         let handshake = validate_synthetic_opening_handshake(request, &self.policy)?;
         let sec_websocket_accept = handshake.compute_accept_key();
 
@@ -177,18 +179,18 @@ impl SyntheticPreUpgradeAuthenticator {
         // 3. Veto-only `before_connect` hook with sanitized PreConnectView (zero raw credentials).
         let empty_claims = UntrustedConnectionClaims::default();
         let pre_view = PreConnectView::from_untrusted(
-            &connection_id,
+            connection_id,
             ConnectionKind::Call,
             Some(&empty_claims),
         );
         self.hooks.run_before_connect(&pre_view)?;
 
-        // 4. Authoritative single-execution cryptographic verification + atomic replay consumption.
+        // 4. Authoritative single-execution cryptographic verification + linearized replay consume.
         let verified_token = self.verifier.verify_token(handshake.bearer_token(), true)?;
 
         // 5. Resolve immutable VerifiedConnectionContext through Core ports (no direct minting).
         let ports = RequestScopedSyntheticPorts {
-            expected_connection_id: &connection_id,
+            expected_connection_id: connection_id,
             verified: &verified_token,
         };
         let verified_context = resolve_verified_connection_context(
@@ -205,27 +207,8 @@ impl SyntheticPreUpgradeAuthenticator {
         let auth_view = AuthorizedConnectionView::Call(&verified_context);
         self.hooks.run_after_authorize(&auth_view)?;
 
-        // 8. Atomic Core admission (enforces Accepting, duplicate connection_id, global/tenant limits).
-        let supervisor = coordinator.admit_connection(verified_context.clone(), None)?;
-
-        // 9. Atomic instance-local active-call exclusivity `(tenant_id, call_id)`.
-        let active_call = match self.active_calls.acquire(
-            verified_context.tenant_id().clone(),
-            verified_context.call_id().clone(),
-            connection_id,
-        ) {
-            Ok(res) => res,
-            Err(err) => {
-                // Roll back admitted supervisor cleanly so collision never leaks capacity lease.
-                let _ = supervisor.close(TerminalReason::StartupFailed);
-                return Err(err);
-            }
-        };
-
-        Ok(AdmittedSyntheticHandshake {
+        Ok(AuthorizedSyntheticUpgrade {
             verified_context,
-            supervisor,
-            active_call,
             sec_websocket_accept,
         })
     }

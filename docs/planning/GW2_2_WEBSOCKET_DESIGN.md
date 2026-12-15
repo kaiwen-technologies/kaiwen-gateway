@@ -48,7 +48,7 @@ No WebSocket framing crate is added to `Cargo.toml` in `GW2.2-A` (zero unused de
    - Require `Upgrade` containing `websocket`, `Connection` containing `upgrade`, `Sec-WebSocket-Version: 13`, and canonical `Sec-WebSocket-Key` decoding to exactly 16 raw bytes.
    - Reject forbidden query-parameter credential carriers (`token`, `access_token`, `authorization`, including case-insensitive and percent-encoded forms) — **intentional security hardening** stricter than Python `/ws/synthetic/v1` (which did not explicitly reject query params on synthetic, though `/ws/events/v1` did).
    - **Invariant:** A malformed RFC 6455 handshake MUST NOT consume a valid single-use bearer token or allocate admission capacity.
-3. **Coordinator Viability Pre-Check:** Reject immediately if `coordinator.state() != Accepting` or `state.is_terminating_or_stopped()` (authoritative linearization still enforced under `L1` at step 7).
+3. **Coordinator Viability Pre-Check:** Reject immediately if `coordinator.state() != Accepting` or `state.is_terminating_or_stopped()` (authoritative linearization still enforced under `L1` at step 8).
 4. **Credential Extraction & Host `ConnectionId` Assignment:**
    - Extract single `Authorization: Bearer <token>` header (bounded to `<= 4096` token bytes). Never place raw bearer credentials in `UntrustedConnectionClaims`, `PreConnectView`, logs, `Debug`, or `Display`.
    - Assign host-generated `ConnectionId` (`conn_syn_<16-hex>`).
@@ -97,17 +97,21 @@ No WebSocket framing crate is added to `Cargo.toml` in `GW2.2-A` (zero unused de
 
 ## E. Bounded Resource & Security Defaults (`GW2.2-A` `TransportResourceLimits`)
 
-| Parameter | Default | Boundary |
+> **Implementation Precision Note (`GW2.2-A R1`):** `TransportResourceLimits` currently defines validated configuration bounds used by `handshake.rs`, `replay.rs`, and `active_calls.rs`. Runtime HTTP accept/handshake/auth semaphore enforcement and live HTTP `101` upgrade ownership are deferred to `GW2.2-B`. `auth_deadline` bounds async awaiting only and does not forcibly terminate blocking host hook callbacks. `ReplayCache` and `ActiveCallRegistry` are strictly process-local (not distributed). `tokens.rs` enforces intentionally stricter Rust parsing than Python where noted: canonical unpadded URL-safe Base64 (no trailing `=`), strict string-or-null `jti` (unlike Python's `str(raw_jti)` coercion), and process-local monotonic `high_water_now` replay temporal linearization. `SHA-1` is isolated strictly to RFC 6455 `Sec-WebSocket-Accept` derivation.
+>
+> **Pre-Upgrade Ownership Contract (`GW2.2-A R1 P1-B` — Option A Selected):** `GW2.2-A` separates verified pre-upgrade authorization (`SyntheticPreUpgradeAuthenticator::authorize_pre_upgrade` returning `AuthorizedSyntheticUpgrade` with **zero** capacity leases or active-call reservations) from transactional resource acquisition (`admit_connection`, `ActiveCallRegistry::acquire`, supervisor cleanup registration, `on_connected` rollback, `WorkerGuard`, and HTTP `101` handoff), which belongs to `GW2.2-B` where the live session task owns those resources. This prevents any public `GW2.2-A` result from silently dropping or losing resource ownership obligations.
+
+| Parameter | Default | `GW2.2-A` Status |
 | :--- | :--- | :--- |
-| Max concurrent HTTP connections | `256` | Bounded accept semaphore |
-| Max pending handshakes | `64` | Bounded pre-upgrade semaphore |
-| Max concurrent auth operations | `64` | Bounded auth semaphore (no detached blocking jobs) |
-| Replay cache capacity | `10_000` (valid `1..=1_000_000`) | Process-local; fails closed when full after pruning expired entries |
-| Active-call reservation capacity | `10_000` (valid `1..=1_000_000`) | Process-local; fails closed when full |
-| Max HTTP header bytes | `8_192` (`8 KiB`) | Bounded header inspection |
-| Max credential / token bytes | `4_096` (`4 KiB`) | Matches Python `MAX_TOKEN_LENGTH_BYTES` |
-| Auth deadline | `5s` | Bounded await timeout (does NOT claim forced termination of uncooperative sync callbacks) |
-| Loopback bind policy | `127.0.0.1` / `::1` only | `LoopbackBindTarget` |
+| Max concurrent HTTP connections | `256` | Validated config bound (runtime semaphore deferred to `GW2.2-B`) |
+| Max pending handshakes | `64` | Validated config bound (runtime semaphore deferred to `GW2.2-B`) |
+| Max concurrent auth operations | `64` | Validated config bound (runtime semaphore deferred to `GW2.2-B`) |
+| Replay cache capacity | `10_000` (valid `1..=1_000_000`) | Enforced in process-local `ReplayCache` (monotonic `high_water_now`, fails closed when full after pruning expired entries) |
+| Active-call reservation capacity | `10_000` (valid `1..=1_000_000`) | Enforced in process-local `ActiveCallRegistry` (instance-ID + owner + generation bound, fails closed when full) |
+| Max HTTP header & query bytes | `8_192` (`8 KiB`) | Enforced in `handshake.rs` |
+| Max credential / token bytes | `4_096` (`4 KiB`) | Enforced in `handshake.rs` & `tokens.rs` |
+| Auth deadline | `5s` | Validated config bound (does not forcibly preempt blocking host hooks) |
+| Loopback bind policy | `127.0.0.1` / `::1` only | Enforced in `bind.rs` |
 
 ---
 

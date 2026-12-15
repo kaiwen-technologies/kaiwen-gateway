@@ -463,8 +463,7 @@ impl ConnectionHook for VetoBeforeConnectHook {
 }
 
 #[test]
-fn gw22a_pipeline_handshake_before_token_consumption_hooks_scope_admission_and_collision_rollback()
-{
+fn gw22a_pipeline_handshake_before_token_consumption_scope_and_zero_unowned_leases() {
     let fixture = load_token_fixture();
     let secret = fixture["test_only_secret"].as_str().unwrap();
     let now = fixture["clock_now"].as_f64().unwrap();
@@ -480,7 +479,6 @@ fn gw22a_pipeline_handshake_before_token_consumption_hooks_scope_admission_and_c
         )
         .unwrap(),
     );
-    let active_calls = Arc::new(ActiveCallRegistry::with_default_capacity());
     let hooks = Arc::new(HookRegistry::new());
     let coord = InstanceDrainCoordinator::from_config(
         &CoreConfig::default(),
@@ -490,18 +488,17 @@ fn gw22a_pipeline_handshake_before_token_consumption_hooks_scope_admission_and_c
     let pipeline = SyntheticPreUpgradeAuthenticator::new(
         enabled_policy(),
         Arc::clone(&verifier),
-        Arc::clone(&active_calls),
         Arc::clone(&hooks),
     )
     .unwrap();
 
-    // 1. Malformed handshake (wrong method POST) MUST NOT consume valid single-use token or capacity!
+    // 1. Malformed handshake (wrong method POST) MUST NOT consume valid single-use token!
     let mut bad_method = build_valid_ws_request(valid_tok);
     *bad_method.method_mut() = Method::POST;
     assert!(matches!(
-        pipeline.authenticate_and_admit(
+        pipeline.authorize_pre_upgrade(
             &bad_method,
-            ConnectionId::new("conn-bad-m").unwrap(),
+            &ConnectionId::new("conn-bad-m").unwrap(),
             &coord
         ),
         Err(TransportError::HandshakeRejected {
@@ -514,14 +511,13 @@ fn gw22a_pipeline_handshake_before_token_consumption_hooks_scope_admission_and_c
         0,
         "malformed handshake must not consume token"
     );
-    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
 
     // 2. Missing required `voice.stream` scope rejected with zero capacity allocated.
     let no_scope_req = build_valid_ws_request(missing_scope_tok);
     assert!(matches!(
-        pipeline.authenticate_and_admit(
+        pipeline.authorize_pre_upgrade(
             &no_scope_req,
-            ConnectionId::new("conn-no-scope").unwrap(),
+            &ConnectionId::new("conn-no-scope").unwrap(),
             &coord
         ),
         Err(TransportError::Core(
@@ -530,48 +526,25 @@ fn gw22a_pipeline_handshake_before_token_consumption_hooks_scope_admission_and_c
     ));
     assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
 
-    // 3. Valid token succeeds once, allocates 1 capacity lease & 1 active call; replay fails closed.
+    // 3. Valid token succeeds once under Option A (returns VerifiedConnectionContext + accept key
+    //    with ZERO unowned capacity leases or active-call reservations). Dropping the result
+    //    cannot leak any capacity lease; replaying the consumed token still fails closed!
     let req = build_valid_ws_request(valid_tok);
-    let admitted = pipeline
-        .authenticate_and_admit(&req, ConnectionId::new("conn-ok-1").unwrap(), &coord)
-        .expect("valid pre-upgrade auth & admission");
-    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 1);
-    assert_eq!(active_calls.len().unwrap(), 1);
+    let authorized = pipeline
+        .authorize_pre_upgrade(&req, &ConnectionId::new("conn-ok-1").unwrap(), &coord)
+        .expect("valid pre-upgrade auth");
+    assert_eq!(
+        authorized.verified_context.tenant_id().as_str(),
+        "tenant-py-1"
+    );
+    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
+    drop(authorized);
+    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
 
-    // Replaying exact same token fails closed.
     assert!(matches!(
-        pipeline.authenticate_and_admit(&req, ConnectionId::new("conn-replay").unwrap(), &coord),
+        pipeline.authorize_pre_upgrade(&req, &ConnectionId::new("conn-replay").unwrap(), &coord),
         Err(TransportError::TokenReplayed)
     ));
-
-    // 4. Fresh valid token for the SAME (tenant_id, call_id) hits active-call collision and
-    //    rolls back admitted supervisor cleanly (active_connections remains 1, not 2!).
-    let dup_call_tok = sign_test_token(
-        secret.as_bytes(),
-        r#"{"pvd":"prov-py-1","tnt":"tenant-py-1","cll":"call-py-1","scp":["voice.stream"],"iat":1700000000,"exp":1700000300,"jti":"jti-dup-call"}"#,
-    );
-    let dup_req = build_valid_ws_request(&dup_call_tok);
-    assert!(matches!(
-        pipeline.authenticate_and_admit(
-            &dup_req,
-            ConnectionId::new("conn-dup-call").unwrap(),
-            &coord
-        ),
-        Err(TransportError::ActiveCallConflict)
-    ));
-    assert_eq!(
-        coord.admission_snapshot().unwrap().active_connections,
-        1,
-        "collision rollback must release supervisor lease"
-    );
-
-    // Clean up admitted connection & active call.
-    assert_eq!(active_calls.release(&admitted.active_call), Ok(true));
-    admitted
-        .supervisor
-        .close(kaiwen_core::lifecycle::TerminalReason::Normal)
-        .unwrap();
-    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
 }
 
 #[test]
@@ -589,14 +562,14 @@ fn gw22a_pipeline_veto_hooks_before_connect_and_after_authorize() {
         )
         .unwrap(),
     );
-    let active_calls = Arc::new(ActiveCallRegistry::with_default_capacity());
     let coord = InstanceDrainCoordinator::from_config(
         &CoreConfig::default(),
         DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
         LifecyclePolicy::default(),
     );
 
-    // Veto hooks: `before_connect` does NOT consume token; `after_authorize` allocates 0 capacity.
+    // Veto hooks: `before_connect` does NOT consume token; `after_authorize` allocates 0 capacity
+    // and does NOT unconsume the already-verified single-use token.
     let before_hooks = Arc::new(HookRegistry::new());
     before_hooks
         .register(
@@ -607,7 +580,6 @@ fn gw22a_pipeline_veto_hooks_before_connect_and_after_authorize() {
     let before_pipeline = SyntheticPreUpgradeAuthenticator::new(
         enabled_policy(),
         Arc::clone(&verifier),
-        Arc::clone(&active_calls),
         before_hooks,
     )
     .unwrap();
@@ -617,9 +589,9 @@ fn gw22a_pipeline_veto_hooks_before_connect_and_after_authorize() {
     );
     let hook_req = build_valid_ws_request(&hook_tok);
     assert!(matches!(
-        before_pipeline.authenticate_and_admit(
+        before_pipeline.authorize_pre_upgrade(
             &hook_req,
-            ConnectionId::new("conn-veto-before").unwrap(),
+            &ConnectionId::new("conn-veto-before").unwrap(),
             &coord
         ),
         Err(TransportError::Core(CoreError::HookVetoed {
@@ -636,18 +608,14 @@ fn gw22a_pipeline_veto_hooks_before_connect_and_after_authorize() {
             Arc::new(VetoAfterAuthorizeHook),
         )
         .unwrap();
-    let after_pipeline = SyntheticPreUpgradeAuthenticator::new(
-        enabled_policy(),
-        Arc::clone(&verifier),
-        Arc::clone(&active_calls),
-        after_hooks,
-    )
-    .unwrap();
+    let after_pipeline =
+        SyntheticPreUpgradeAuthenticator::new(enabled_policy(), Arc::clone(&verifier), after_hooks)
+            .unwrap();
     // Same token still usable because before_connect did NOT consume it; now after_authorize vetoes.
     assert!(matches!(
-        after_pipeline.authenticate_and_admit(
+        after_pipeline.authorize_pre_upgrade(
             &hook_req,
-            ConnectionId::new("conn-veto-after").unwrap(),
+            &ConnectionId::new("conn-veto-after").unwrap(),
             &coord
         ),
         Err(TransportError::Core(CoreError::HookVetoed {
@@ -655,5 +623,253 @@ fn gw22a_pipeline_veto_hooks_before_connect_and_after_authorize() {
             ..
         }))
     ));
+    // Consumed token MUST NOT be reset after `after_authorize` veto!
+    assert_eq!(cache.len().unwrap(), 1);
+    assert!(matches!(
+        after_pipeline.authorize_pre_upgrade(
+            &hook_req,
+            &ConnectionId::new("conn-veto-after-replay").unwrap(),
+            &coord
+        ),
+        Err(TransportError::TokenReplayed)
+    ));
     assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
+}
+
+#[test]
+fn gw22a_r1_p1a_linearized_replay_expiry_pruning_capacity_and_clock_rollback() {
+    use std::sync::Mutex;
+
+    struct MutableClock(Mutex<f64>);
+    impl kaiwen_transport::tokens::Clock for MutableClock {
+        fn now_unix_seconds(&self) -> f64 {
+            *self.0.lock().unwrap()
+        }
+    }
+
+    let secret = b"gw22a-r1-p1a-linearization-secret-0123456";
+    let clock = Arc::new(MutableClock(Mutex::new(1000.0)));
+    let cache = Arc::new(ReplayCache::new(2).unwrap());
+    let verifier = SyntheticTokenVerifier::new(
+        secret.to_vec(),
+        Some(Arc::clone(&cache)),
+        Arc::clone(&clock) as Arc<dyn kaiwen_transport::tokens::Clock>,
+    )
+    .unwrap();
+
+    // 1. Exact expiry boundary: now == exp (1060.0) succeeds once; replay fails.
+    let tok_boundary = sign_test_token(
+        secret,
+        r#"{"pvd":"p1","tnt":"t1","cll":"c1","scp":["voice.stream"],"iat":1000,"exp":1060,"jti":"jti-b"}"#,
+    );
+    *clock.0.lock().unwrap() = 1060.0;
+    assert!(verifier.verify_token(&tok_boundary, true).is_ok());
+    assert!(matches!(
+        verifier.verify_token(&tok_boundary, true),
+        Err(TransportError::TokenReplayed)
+    ));
+
+    // 2. Explicit prune after advancing clock past exp (1061.0), followed by simulated clock
+    //    rollback to 1059.0: monotonic high_water_now MUST reject re-consumption!
+    *clock.0.lock().unwrap() = 1061.0;
+    assert_eq!(cache.prune_expired(1061.0).unwrap(), 1);
+    assert_eq!(cache.len().unwrap(), 0);
+    *clock.0.lock().unwrap() = 1059.0;
+    assert!(matches!(
+        verifier.verify_token(&tok_boundary, true),
+        Err(TransportError::AuthenticationFailed { .. })
+    ));
+
+    // 3. Direct stale-timestamp check_and_consume after capacity-triggered prune MUST fail closed.
+    let tiny = ReplayCache::new(1).unwrap();
+    assert!(tiny.check_and_consume("t-old", 200.0, 150.0).is_ok());
+    // Capacity-triggered prune at t=205 evicts expired t-old and advances high_water_now=205.
+    assert!(tiny.check_and_consume("t-new", 300.0, 205.0).is_ok());
+    // Delayed caller resuming with stale t=199 for t-old MUST be rejected as expired!
+    assert!(matches!(
+        tiny.check_and_consume("t-old", 200.0, 199.0),
+        Err(TransportError::AuthenticationFailed { .. })
+    ));
+
+    // 4. Multi-threaded Barrier interleaving: concurrent verifier vs. expiry pruner never
+    //    permits double consumption regardless of which thread enters the mutex first.
+    let race_clock = Arc::new(MutableClock(Mutex::new(2050.0)));
+    let race_cache = Arc::new(ReplayCache::new(8).unwrap());
+    let race_verifier = Arc::new(
+        SyntheticTokenVerifier::new(
+            secret.to_vec(),
+            Some(Arc::clone(&race_cache)),
+            Arc::clone(&race_clock) as Arc<dyn kaiwen_transport::tokens::Clock>,
+        )
+        .unwrap(),
+    );
+    let race_tok = sign_test_token(
+        secret,
+        r#"{"pvd":"p1","tnt":"t1","cll":"c-race","scp":["voice.stream"],"iat":2000,"exp":2060,"jti":"jti-race"}"#,
+    );
+    assert!(race_verifier.verify_token(&race_tok, true).is_ok());
+
+    let barrier = Arc::new(std::sync::Barrier::new(2));
+    let v_clone = Arc::clone(&race_verifier);
+    let tok_clone = race_tok.clone();
+    let b1 = Arc::clone(&barrier);
+    let t_verify = std::thread::spawn(move || {
+        b1.wait();
+        v_clone.verify_token(&tok_clone, true)
+    });
+    let c_clone = Arc::clone(&race_cache);
+    let b2 = Arc::clone(&barrier);
+    let t_prune = std::thread::spawn(move || {
+        b2.wait();
+        c_clone.prune_expired(2061.0)
+    });
+    let verify_res = t_verify.join().unwrap();
+    let _ = t_prune.join().unwrap();
+    assert!(
+        matches!(
+            verify_res,
+            Err(TransportError::TokenReplayed | TransportError::AuthenticationFailed { .. })
+        ),
+        "concurrent replay vs. prune must reject with TokenReplayed or expired AuthenticationFailed, got {verify_res:?}"
+    );
+}
+
+#[test]
+fn gw22a_r1_p1b_verified_termination_releases_call_while_unresolved_retains_both() {
+    use kaiwen_core::supervisor::CleanupOutcome;
+
+    let fixture = load_token_fixture();
+    let secret = fixture["test_only_secret"].as_str().unwrap();
+    let now = fixture["clock_now"].as_f64().unwrap();
+
+    let cache = Arc::new(ReplayCache::with_default_capacity());
+    let verifier = Arc::new(
+        SyntheticTokenVerifier::new(
+            secret.as_bytes().to_vec(),
+            Some(Arc::clone(&cache)),
+            Arc::new(FixedClock(now)),
+        )
+        .unwrap(),
+    );
+    let pipeline = SyntheticPreUpgradeAuthenticator::new(
+        enabled_policy(),
+        Arc::clone(&verifier),
+        Arc::new(HookRegistry::new()),
+    )
+    .unwrap();
+    let coord = InstanceDrainCoordinator::from_config(
+        &CoreConfig::default(),
+        DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+        LifecyclePolicy::default(),
+    );
+    let active_calls = Arc::new(ActiveCallRegistry::with_default_capacity());
+
+    // 1. Authorize -> admit -> acquire active call -> register unresolved cleanup.
+    let req = build_valid_ws_request(fixture["valid_tokens"][0]["token"].as_str().unwrap());
+    let auth = pipeline
+        .authorize_pre_upgrade(&req, &ConnectionId::new("conn-unres-1").unwrap(), &coord)
+        .unwrap();
+    let sup = coord
+        .admit_connection(auth.verified_context.clone(), None)
+        .unwrap();
+    let res = active_calls
+        .acquire(
+            auth.verified_context.tenant_id().clone(),
+            auth.verified_context.call_id().clone(),
+            auth.verified_context.connection_id().clone(),
+        )
+        .unwrap();
+    // Cleanup fails with FailedResourceUnresolved and intentionally does NOT release active_call.
+    sup.register_cleanup(|| CleanupOutcome::FailedResourceUnresolved)
+        .unwrap();
+    let outcome = sup
+        .close(kaiwen_core::lifecycle::TerminalReason::Cancelled)
+        .unwrap();
+    assert_eq!(
+        outcome.state(),
+        kaiwen_core::lifecycle::ConnectionState::Failed
+    );
+
+    // BOTH Core capacity lease AND active-call reservation remain retained!
+    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 1);
+    assert_eq!(active_calls.len().unwrap(), 1);
+    assert_eq!(
+        active_calls.acquire(
+            auth.verified_context.tenant_id().clone(),
+            auth.verified_context.call_id().clone(),
+            ConnectionId::new("conn-hijack").unwrap(),
+        ),
+        Err(TransportError::ActiveCallConflict)
+    );
+
+    // Explicit authorized cleanup releases active_call only after termination/isolation handling.
+    assert_eq!(active_calls.release(&res), Ok(true));
+    assert_eq!(active_calls.len().unwrap(), 0);
+
+    // 2. Clean termination path: verified cleanup releases active_call and Core lease together.
+    let clean_tok = sign_test_token(
+        secret.as_bytes(),
+        r#"{"pvd":"prov-py-1","tnt":"tenant-py-1","cll":"call-clean-1","scp":["voice.stream"],"iat":1700000000,"exp":1700000300,"jti":"jti-clean-1"}"#,
+    );
+    let clean_req = build_valid_ws_request(&clean_tok);
+    let clean_auth = pipeline
+        .authorize_pre_upgrade(
+            &clean_req,
+            &ConnectionId::new("conn-clean-1").unwrap(),
+            &coord,
+        )
+        .unwrap();
+    let clean_sup = coord
+        .admit_connection(clean_auth.verified_context.clone(), None)
+        .unwrap();
+    let clean_call_handle = active_calls
+        .acquire(
+            clean_auth.verified_context.tenant_id().clone(),
+            clean_auth.verified_context.call_id().clone(),
+            clean_auth.verified_context.connection_id().clone(),
+        )
+        .unwrap();
+    let calls_for_cleanup = Arc::clone(&active_calls);
+    clean_sup
+        .register_cleanup(move || {
+            let _ = calls_for_cleanup.release(&clean_call_handle);
+            CleanupOutcome::ConfirmedClean
+        })
+        .unwrap();
+    let clean_outcome = clean_sup
+        .close(kaiwen_core::lifecycle::TerminalReason::Normal)
+        .unwrap();
+    assert_eq!(
+        clean_outcome.state(),
+        kaiwen_core::lifecycle::ConnectionState::Closed
+    );
+    // Clean session released its lease (1 unresolved lease from step 1 remains) and active_call=0.
+    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 1);
+    assert_eq!(active_calls.len().unwrap(), 0);
+}
+
+#[test]
+fn gw22a_r1_p2_foreign_registry_reservation_cannot_release_another_registry() {
+    let registry_a = ActiveCallRegistry::new(10).unwrap();
+    let registry_b = ActiveCallRegistry::new(10).unwrap();
+
+    let tenant = TenantId::new("tenant-iso").unwrap();
+    let call = CallId::new("call-iso").unwrap();
+    let conn = ConnectionId::new("conn-iso").unwrap();
+
+    let handle_a = registry_a
+        .acquire(tenant.clone(), call.clone(), conn.clone())
+        .unwrap();
+    let handle_b = registry_b.acquire(tenant, call, conn).unwrap();
+    assert_eq!(handle_a.generation(), handle_b.generation());
+
+    // Foreign handle from registry_a MUST NOT release registry_b's reservation!
+    assert_eq!(registry_b.release(&handle_a), Ok(false));
+    assert_eq!(registry_b.len().unwrap(), 1);
+
+    // Valid same-registry release succeeds once; repeated release returns false.
+    assert_eq!(registry_a.release(&handle_a), Ok(true));
+    assert_eq!(registry_a.release(&handle_a), Ok(false));
+    assert_eq!(registry_b.release(&handle_b), Ok(true));
+    assert_eq!(registry_b.release(&handle_b), Ok(false));
 }

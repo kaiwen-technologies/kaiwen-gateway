@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use kaiwen_core::identity::{CallId, ConnectionId, TenantId};
@@ -19,8 +20,12 @@ use kaiwen_core::identity::{CallId, ConnectionId, TenantId};
 use crate::error::TransportError;
 use crate::limits::{DEFAULT_MAX_ACTIVE_CALL_RESERVATIONS, MAX_CONFIGURED_REPLAY_CACHE_ENTRIES};
 
+/// Process-local monotonic instance identifier tag so reservations issued by one
+/// [`ActiveCallRegistry`] can never release reservations owned by a distinct registry instance.
+static NEXT_REGISTRY_ID: AtomicU64 = AtomicU64::new(1);
+
 /// Immutable proof of an active `(TenantId, CallId)` ownership reservation bound to an exact
-/// owner [`ConnectionId`] and monotonic `generation`.
+/// issuing [`ActiveCallRegistry`] instance, owner [`ConnectionId`], and monotonic `generation`.
 ///
 /// Intentionally does **not** auto-release on `Drop`: in `GW2.2-B`, active-call ownership MUST
 /// remain retained if cleanup fails with `CleanupOutcome::FailedResourceUnresolved` so a new
@@ -28,6 +33,7 @@ use crate::limits::{DEFAULT_MAX_ACTIVE_CALL_RESERVATIONS, MAX_CONFIGURED_REPLAY_
 /// [`ActiveCallRegistry::release`] only inside verified cleanup or authorized isolation handoff.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ActiveCallReservation {
+    registry_id: u64,
     tenant_id: TenantId,
     call_id: CallId,
     owner_connection_id: ConnectionId,
@@ -75,6 +81,7 @@ struct ActiveCallState {
 
 /// Process-local, bounded active-call exclusivity registry keyed by `(TenantId, CallId)`.
 pub struct ActiveCallRegistry {
+    registry_id: u64,
     max_reservations: usize,
     state: Mutex<ActiveCallState>,
 }
@@ -91,6 +98,7 @@ impl ActiveCallRegistry {
             });
         }
         Ok(Self {
+            registry_id: NEXT_REGISTRY_ID.fetch_add(1, Ordering::Relaxed),
             max_reservations,
             state: Mutex::new(ActiveCallState {
                 next_generation: 1,
@@ -103,6 +111,7 @@ impl ActiveCallRegistry {
     #[must_use]
     pub fn with_default_capacity() -> Self {
         Self {
+            registry_id: NEXT_REGISTRY_ID.fetch_add(1, Ordering::Relaxed),
             max_reservations: DEFAULT_MAX_ACTIVE_CALL_RESERVATIONS,
             state: Mutex::new(ActiveCallState {
                 next_generation: 1,
@@ -149,6 +158,7 @@ impl ActiveCallRegistry {
             .insert(key, (connection_id.clone(), generation));
 
         Ok(ActiveCallReservation {
+            registry_id: self.registry_id,
             tenant_id,
             call_id,
             owner_connection_id: connection_id,
@@ -156,15 +166,19 @@ impl ActiveCallRegistry {
         })
     }
 
-    /// Release an active-call reservation ONLY if both `owner_connection_id` and `generation`
-    /// match the currently registered reservation.
+    /// Release an active-call reservation ONLY if `registry_id`, `owner_connection_id`, and
+    /// `generation` all match this registry's currently registered reservation.
     ///
     /// Returns `Ok(true)` if the exact matching reservation was removed, or `Ok(false)` if the
-    /// reservation was already released or superseded by a newer generation (stale cleanup).
+    /// reservation belongs to a foreign registry, was already released, or was superseded by a
+    /// newer generation (stale cleanup).
     ///
     /// # Errors
     /// Returns [`TransportError::InternalSecurityStatePoisoned`] if the internal lock is poisoned.
     pub fn release(&self, reservation: &ActiveCallReservation) -> Result<bool, TransportError> {
+        if reservation.registry_id != self.registry_id {
+            return Ok(false);
+        }
         let mut guard =
             self.state
                 .lock()
@@ -211,6 +225,7 @@ impl fmt::Debug for ActiveCallRegistry {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let count = self.state.lock().map(|g| g.active.len()).ok();
         f.debug_struct("ActiveCallRegistry")
+            .field("registry_id", &self.registry_id)
             .field("max_reservations", &self.max_reservations)
             .field("active_count", &count)
             .finish()

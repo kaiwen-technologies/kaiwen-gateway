@@ -306,10 +306,16 @@ impl SyntheticTokenVerifier {
         let canonical_sig_id = URL_SAFE_NO_PAD.encode(&actual_sig);
         let verified = parse_verified_claims(obj, &canonical_sig_id, iat, exp)?;
 
-        // Atomic single-use replay check-and-consume (strictly AFTER signature & field validation).
+        // Atomic single-use replay check-and-consume linearized with live clock sampling under
+        // the replay cache mutex (strictly AFTER signature & field validation).
         if consume {
             if let Some(cache) = &self.replay_cache {
-                cache.check_and_consume(&verified.token_id, exp, now)?;
+                cache.check_and_consume_with_clock(
+                    &verified.token_id,
+                    iat,
+                    exp,
+                    self.clock.as_ref(),
+                )?;
             }
         }
 
