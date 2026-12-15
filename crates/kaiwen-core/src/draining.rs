@@ -468,18 +468,69 @@ impl<'a> DrainExecutionGuard<'a> {
 impl Drop for DrainExecutionGuard<'_> {
     fn drop(&mut self) {
         if self.armed {
-            // P1-1: Fail closed to STOPPED and wake all single-flight drain/wait_stopped callers
-            // if a panic or unexpected unwind aborts drain execution.
-            if let Ok(mut guard) = self.coordinator.state.lock() {
-                if guard.drain_state != InstanceDrainState::Stopped {
-                    guard.drain_error = Some(CoreError::DrainFailed {
-                        reason: "drain execution aborted unexpectedly",
-                    });
-                    guard.drain_state = InstanceDrainState::Stopped;
-                    self.coordinator.stopped_cvar.notify_all();
-                }
-            }
+            self.coordinator
+                .abort_incomplete_drain("drain execution aborted unexpectedly");
         }
+    }
+}
+
+enum PendingDrainAction {
+    ReturnCompleted(Result<DrainReport, CoreError>),
+    WaitForInFlight,
+    Execute(DrainPolicy, Vec<ManagedSupervisor>),
+}
+
+/// Owned, RAII handle representing a single-flight drain whose authoritative
+/// `Accepting -> Draining` admission-closing transition has already completed under `L1`.
+///
+/// Calling [`PendingDrain::finish`] executes the potentially blocking drain phases (telemetry,
+/// grace period, force-close lanes, and `STOPPED` publication), making it safe to initiate
+/// admission closure synchronously and offload [`PendingDrain::finish`] to a blocking worker
+/// pool without any polling/synchronization timeout race.
+///
+/// If a `PendingDrain` owning the active drain execution is dropped without calling
+/// [`PendingDrain::finish`], its `Drop` implementation transitions `Draining -> Stopped` with
+/// [`CoreError::DrainFailed`] and wakes all single-flight waiters. Abandoning an
+/// execution-owning `PendingDrain` is strictly a **fail-closed drain failure**, NOT successful
+/// resource termination: admitted leases are not prematurely released and no clean
+/// [`DrainReport`] is fabricated. Dropping a secondary `WaitForInFlight` `PendingDrain`
+/// safely no-ops without cancelling or invalidating the primary execution.
+pub struct PendingDrain {
+    coordinator: Arc<InstanceDrainCoordinator>,
+    action: Option<PendingDrainAction>,
+}
+
+impl PendingDrain {
+    /// Execute the remaining potentially blocking drain phases and return the immutable
+    /// [`DrainReport`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] (or the underlying admission-poisoning error) if
+    /// drain orchestration fails.
+    pub fn finish(mut self) -> Result<DrainReport, CoreError> {
+        let Some(action) = self.action.take() else {
+            return Err(CoreError::DrainFailed {
+                reason: "pending drain handle already consumed",
+            });
+        };
+        self.coordinator.complete_drain_action(action)
+    }
+}
+
+impl Drop for PendingDrain {
+    fn drop(&mut self) {
+        if matches!(self.action.take(), Some(PendingDrainAction::Execute(_, _))) {
+            self.coordinator
+                .abort_incomplete_drain("pending drain handle dropped before finish()");
+        }
+    }
+}
+
+impl fmt::Debug for PendingDrain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PendingDrain")
+            .field("active", &self.action.is_some())
+            .finish_non_exhaustive()
     }
 }
 
@@ -969,59 +1020,60 @@ impl InstanceDrainCoordinator {
         emitted
     }
 
-    /// Initiate single-flight graceful draining and bounded-lane cooperative force-close (`Gate F`).
-    ///
-    /// Idempotent: concurrent or repeated callers share the single drain execution and receive
-    /// the identical immutable [`DrainReport`].
-    ///
-    /// # Errors
-    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned or drain
-    /// orchestration itself failed.
-    pub fn drain(&self, policy: Option<DrainPolicy>) -> Result<DrainReport, CoreError> {
-        enum DrainAction {
-            ReturnCompleted(Result<DrainReport, CoreError>),
-            WaitForInFlight,
-            Execute(DrainPolicy, Vec<ManagedSupervisor>),
+    fn abort_incomplete_drain(&self, reason: &'static str) {
+        if let Ok(mut guard) = self.state.lock() {
+            if guard.drain_state != InstanceDrainState::Stopped {
+                guard.drain_error = Some(CoreError::DrainFailed { reason });
+                guard.drain_state = InstanceDrainState::Stopped;
+                self.stopped_cvar.notify_all();
+            }
         }
+    }
 
-        let action = {
-            let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
-                reason: "coordinator state lock is poisoned",
-            })?;
+    fn prepare_drain_action(
+        &self,
+        policy: Option<DrainPolicy>,
+    ) -> Result<PendingDrainAction, CoreError> {
+        let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
 
-            match guard.drain_state {
-                InstanceDrainState::Stopped => {
-                    if let Some(err) = guard.drain_error.clone() {
-                        DrainAction::ReturnCompleted(Err(err))
-                    } else if let Some(report) = guard.report {
-                        DrainAction::ReturnCompleted(Ok(report))
-                    } else {
-                        DrainAction::ReturnCompleted(Err(CoreError::DrainFailed {
+        match guard.drain_state {
+            InstanceDrainState::Stopped => {
+                if let Some(err) = guard.drain_error.clone() {
+                    Ok(PendingDrainAction::ReturnCompleted(Err(err)))
+                } else if let Some(report) = guard.report {
+                    Ok(PendingDrainAction::ReturnCompleted(Ok(report)))
+                } else {
+                    Ok(PendingDrainAction::ReturnCompleted(Err(
+                        CoreError::DrainFailed {
                             reason: "coordinator reached STOPPED without DrainReport",
-                        }))
-                    }
-                }
-                InstanceDrainState::Draining => DrainAction::WaitForInFlight,
-                InstanceDrainState::Accepting => {
-                    guard.transition_to(InstanceDrainState::Draining)?;
-                    // P1-2: Signal Gate G drain flag atomically under L1 so direct
-                    // `sup.start_workers()` fails immediately even during grace_period.
-                    self.draining_flag.store(true, Ordering::Release);
-                    let active_policy = policy.unwrap_or(self.policy);
-                    let snapshot: Vec<ManagedSupervisor> = guard
-                        .supervisors
-                        .values()
-                        .map(|e| e.supervisor.clone())
-                        .collect();
-                    DrainAction::Execute(active_policy, snapshot)
+                        },
+                    )))
                 }
             }
-        };
+            InstanceDrainState::Draining => Ok(PendingDrainAction::WaitForInFlight),
+            InstanceDrainState::Accepting => {
+                guard.transition_to(InstanceDrainState::Draining)?;
+                // P1-2: Signal Gate G drain flag atomically under L1 so direct
+                // `sup.start_workers()` fails immediately even during grace_period.
+                self.draining_flag.store(true, Ordering::Release);
+                let active_policy = policy.unwrap_or(self.policy);
+                let snapshot: Vec<ManagedSupervisor> = guard
+                    .supervisors
+                    .values()
+                    .map(|e| e.supervisor.clone())
+                    .collect();
+                Ok(PendingDrainAction::Execute(active_policy, snapshot))
+            }
+        }
+    }
 
+    fn complete_drain_action(&self, action: PendingDrainAction) -> Result<DrainReport, CoreError> {
         match action {
-            DrainAction::ReturnCompleted(res) => res,
-            DrainAction::WaitForInFlight => self.wait_stopped(),
-            DrainAction::Execute(active_policy, initial_supervisors) => {
+            PendingDrainAction::ReturnCompleted(res) => res,
+            PendingDrainAction::WaitForInFlight => self.wait_stopped(),
+            PendingDrainAction::Execute(active_policy, initial_supervisors) => {
                 // RAII unwind guard ensures any unexpected non-telemetry panic inside
                 // execute_drain transitions Draining -> Stopped, records DrainFailed, and wakes
                 // all single-flight waiters.
@@ -1060,6 +1112,39 @@ impl InstanceDrainCoordinator {
                 }
             }
         }
+    }
+
+    /// Synchronously initiate single-flight draining under `L1` (`Accepting -> Draining` +
+    /// `draining_flag = true`), closing Call/Principal admission and Gate G worker startup
+    /// immediately without executing any blocking sleeps, telemetry, or cleanup callbacks.
+    ///
+    /// Callers MUST invoke [`PendingDrain::finish`] (for example on `spawn_blocking`) to execute
+    /// the potentially blocking drain phases and publish the immutable [`DrainReport`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn begin_drain(
+        self: &Arc<Self>,
+        policy: Option<DrainPolicy>,
+    ) -> Result<PendingDrain, CoreError> {
+        let action = self.prepare_drain_action(policy)?;
+        Ok(PendingDrain {
+            coordinator: Arc::clone(self),
+            action: Some(action),
+        })
+    }
+
+    /// Initiate single-flight graceful draining and bounded-lane cooperative force-close (`Gate F`).
+    ///
+    /// Idempotent: concurrent or repeated callers share the single drain execution and receive
+    /// the identical immutable [`DrainReport`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned or drain
+    /// orchestration itself failed.
+    pub fn drain(&self, policy: Option<DrainPolicy>) -> Result<DrainReport, CoreError> {
+        let action = self.prepare_drain_action(policy)?;
+        self.complete_drain_action(action)
     }
 
     fn run_force_close_lanes(
@@ -1767,5 +1852,38 @@ mod tests {
             coord.telemetry_snapshot(),
             Err(CoreError::AdmissionStatePoisoned)
         );
+    }
+
+    #[test]
+    fn begin_drain_closes_admission_synchronously_and_drop_guard_wakes_waiters() {
+        let cfg = CoreConfig::default();
+        let coord = Arc::new(InstanceDrainCoordinator::from_config(
+            &cfg,
+            DrainPolicy::from_seconds(0.0, 1.0).expect("valid policy"),
+            LifecyclePolicy::default(),
+        ));
+
+        // 1. begin_drain flips Accepting -> Draining immediately under L1 before finish() runs.
+        let pending = coord.begin_drain(None).expect("begin_drain succeeds");
+        assert_eq!(coord.state(), Ok(InstanceDrainState::Draining));
+        assert!(coord.draining_flag.load(Ordering::Acquire));
+
+        // 2. Concurrent waiter blocks while pending is live, then wakes cleanly with DrainFailed
+        //    if PendingDrain is dropped without calling finish().
+        let coord_wait = Arc::clone(&coord);
+        let waiter = std::thread::spawn(move || coord_wait.wait_stopped());
+        assert_eq!(
+            coord.wait_stopped_timeout(Duration::from_millis(15)),
+            Ok(None)
+        );
+        drop(pending);
+
+        let wait_res = waiter.join().expect("waiter joined");
+        assert!(matches!(wait_res, Err(CoreError::DrainFailed { .. })));
+        assert_eq!(coord.state(), Ok(InstanceDrainState::Stopped));
+        assert!(matches!(
+            coord.drain(None),
+            Err(CoreError::DrainFailed { .. })
+        ));
     }
 }

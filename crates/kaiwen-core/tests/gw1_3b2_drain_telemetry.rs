@@ -1262,3 +1262,138 @@ fn g17_p2_terminal_breakdown_no_double_count_across_all_edge_cases() {
     assert_eq!(after_handoff.terminal_outcomes, bd);
     assert_eq!(after_handoff.active_connections, 0);
 }
+
+#[test]
+fn gw21_r2_pending_drain_drop_with_admitted_resources_fails_closed_without_premature_release() {
+    let coord = Arc::new(InstanceDrainCoordinator::from_config(
+        &CoreConfig::default(),
+        DrainPolicy::from_seconds(0.0, 2.0).expect("policy"),
+        LifecyclePolicy::default(),
+    ));
+
+    let call_sup = coord
+        .admit_connection(
+            call_ctx("conn-pd-drop-call", "tenant-pd", "call-pd-1"),
+            None,
+        )
+        .expect("admit call");
+    let principal_sup = coord
+        .admit_principal_connection(
+            principal_ctx("conn-pd-drop-principal", "tenant-pd", "user-pd-1"),
+            None,
+        )
+        .expect("admit principal");
+    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 2);
+
+    // 1. Primary begin_drain closes admission and Gate G worker startup synchronously.
+    let primary_pending = coord.begin_drain(None).expect("begin_drain");
+    assert_eq!(coord.state(), Ok(InstanceDrainState::Draining));
+
+    // Both direct supervisor start_workers AND coordinator-managed start_workers fail closed.
+    assert_eq!(
+        call_sup.start_workers(1).err(),
+        Some(CoreError::InstanceDraining)
+    );
+    assert_eq!(
+        principal_sup.start_workers(1).err(),
+        Some(CoreError::InstanceDraining)
+    );
+    assert_eq!(
+        coord.start_workers_for_call(&call_sup, 1).err(),
+        Some(CoreError::InstanceDraining)
+    );
+    assert_eq!(
+        coord.start_workers_for_principal(&principal_sup, 1).err(),
+        Some(CoreError::InstanceDraining)
+    );
+
+    // 2. Concurrent waiter blocks on the active drain, then receives DrainFailed when the
+    //    execution-owning PendingDrain is dropped without calling finish().
+    let coord_wait = Arc::clone(&coord);
+    let waiter = thread::spawn(move || coord_wait.wait_stopped());
+    assert_eq!(
+        coord.wait_stopped_timeout(Duration::from_millis(15)),
+        Ok(None)
+    );
+
+    drop(primary_pending);
+
+    let wait_res = waiter.join().expect("waiter joined");
+    assert!(matches!(wait_res, Err(CoreError::DrainFailed { .. })));
+
+    // 3. Subsequent drain() and wait_stopped() receive DrainFailed; NO fabricated DrainReport
+    //    and NO premature lease release for the two admitted resources!
+    assert_eq!(coord.state(), Ok(InstanceDrainState::Stopped));
+    assert_eq!(coord.report(), Ok(None));
+    assert!(matches!(
+        coord.drain(None),
+        Err(CoreError::DrainFailed { .. })
+    ));
+    assert!(matches!(
+        coord.wait_stopped(),
+        Err(CoreError::DrainFailed { .. })
+    ));
+    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 2);
+
+    // 4. Clean up admitted supervisors explicitly so test releases all leases cleanly.
+    call_sup
+        .close(TerminalReason::Cancelled)
+        .expect("close call");
+    principal_sup
+        .close(TerminalReason::Cancelled)
+        .expect("close principal");
+    assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
+}
+
+#[test]
+fn gw21_r2_dropping_secondary_wait_pending_drain_preserves_primary_single_flight_execution() {
+    let coord = Arc::new(InstanceDrainCoordinator::from_config(
+        &CoreConfig::default(),
+        DrainPolicy::from_seconds(0.0, 2.0).expect("policy"),
+        LifecyclePolicy::default(),
+    ));
+
+    let call_sup = coord
+        .admit_connection(
+            call_ctx("conn-pd-sec-call", "tenant-pd2", "call-pd-2"),
+            None,
+        )
+        .expect("admit call");
+
+    // 1. Primary execution-owning PendingDrain flips Accepting -> Draining.
+    let primary_pending = coord.begin_drain(None).expect("primary begin_drain");
+    assert_eq!(coord.state(), Ok(InstanceDrainState::Draining));
+
+    // 2. Secondary caller calls begin_drain() (receives WaitForInFlight) and drops it immediately.
+    //    This MUST NOT cancel, fail, or transition the primary execution!
+    let secondary_pending = coord.begin_drain(None).expect("secondary begin_drain");
+    drop(secondary_pending);
+    assert_eq!(coord.state(), Ok(InstanceDrainState::Draining));
+    assert_eq!(
+        call_sup.start_workers(1).err(),
+        Some(CoreError::InstanceDraining)
+    );
+
+    // 3. Concurrent waiter shares single-flight with primary_pending.finish().
+    let coord_wait = Arc::clone(&coord);
+    let waiter = thread::spawn(move || coord_wait.wait_stopped());
+    assert_eq!(
+        coord.wait_stopped_timeout(Duration::from_millis(15)),
+        Ok(None)
+    );
+
+    let report = primary_pending
+        .finish()
+        .expect("primary finish must succeed cleanly");
+    let waiter_report = waiter
+        .join()
+        .expect("waiter joined")
+        .expect("waiter must receive identical single-flight report");
+    assert_eq!(report, waiter_report);
+    assert_eq!(report.initial_connections, 1);
+    assert_eq!(report.force_closed, 1);
+    assert_eq!(report.unresolved_connections, 0);
+    assert_eq!(report.active_leases_remaining, 0);
+    assert_eq!(coord.state(), Ok(InstanceDrainState::Stopped));
+    assert_eq!(coord.drain(None), Ok(report));
+}
