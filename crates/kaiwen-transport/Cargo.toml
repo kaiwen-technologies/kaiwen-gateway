@@ -1,0 +1,22 @@
+[package]
+name = "kaiwen-transport"
+version = "0.1.0-alpha.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Experimental GW2.1 loopback HTTP health/readiness and process-shutdown transport spike for Kaiwen Gateway"
+
+[lints]
+workspace = true
+
+[dependencies]
+bytes = "1.12.2"
+http = "1.6.0"
+http-body-util = "0.1.5"
+hyper = { version = "1.13.1", features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "tokio"] }
+kaiwen-core = { path = "../kaiwen-core" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }

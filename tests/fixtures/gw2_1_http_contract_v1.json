@@ -1,0 +1,114 @@
+{
+  "fixture_schema_version": "gw2.1.http.contract.v1",
+  "authoritative_python_baseline": "0.1.0b2",
+  "health": {
+    "before_startup": {
+      "status_code": 503,
+      "body": {
+        "status": "starting",
+        "instance": "default"
+      }
+    },
+    "after_startup": {
+      "status_code": 200,
+      "body": {
+        "status": "ok",
+        "instance": "default"
+      }
+    }
+  },
+  "ready_gw2_1_implemented": [
+    {
+      "scenario": "startup_failed",
+      "status_code": 503,
+      "body": {
+        "status": "unavailable",
+        "reason": "startup_failed"
+      }
+    },
+    {
+      "scenario": "not_started",
+      "status_code": 503,
+      "body": {
+        "status": "unavailable",
+        "reason": "not_started"
+      }
+    },
+    {
+      "scenario": "stopped",
+      "status_code": 503,
+      "body": {
+        "status": "unavailable",
+        "reason": "stopped"
+      }
+    },
+    {
+      "scenario": "shutdown_failed",
+      "status_code": 503,
+      "body": {
+        "status": "unavailable",
+        "reason": "stopped"
+      }
+    },
+    {
+      "scenario": "draining",
+      "status_code": 503,
+      "body": {
+        "status": "unavailable",
+        "reason": "draining"
+      }
+    },
+    {
+      "scenario": "capacity_exceeded",
+      "status_code": 503,
+      "body": {
+        "status": "unavailable",
+        "reason": "capacity_exceeded"
+      }
+    },
+    {
+      "scenario": "ingress_disabled_default",
+      "status_code": 503,
+      "body": {
+        "status": "unavailable",
+        "reason": "ingress_disabled"
+      }
+    }
+  ],
+  "ready_deferred_to_gw2_2_or_later": [
+    "synthetic_ingress_misconfigured",
+    "events_not_started",
+    "events_backend_unavailable",
+    "notifications_not_started",
+    "notifications_misconfigured",
+    "ready_200_with_authorized_ingress"
+  ],
+  "upgrade_rejection": {
+    "header_name": "upgrade",
+    "header_value": "websocket",
+    "status_code": 403,
+    "content_type_prefix": "text/plain",
+    "body": "WebSocket ingress not enabled"
+  },
+  "unknown_route": {
+    "path": "/does-not-exist",
+    "status_code": 404
+  },
+  "loopback_bind_vectors": {
+    "valid_hosts": [
+      "127.0.0.1",
+      "::1",
+      "localhost"
+    ],
+    "rejected_hosts": [
+      "",
+      "   ",
+      "0.0.0.0",
+      "::",
+      "192.168.1.10",
+      "10.0.0.1",
+      "localhost.invalid",
+      "not-a-host-127.0.0.1"
+    ]
+  }
+}
