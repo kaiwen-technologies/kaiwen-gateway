@@ -15,16 +15,20 @@ use kaiwen_core::config::CoreConfig;
 use kaiwen_core::draining::{DrainPolicy, InstanceDrainCoordinator, InstanceDrainState};
 use kaiwen_core::error::CoreError;
 use kaiwen_core::identity::{
-    resolve_verified_connection_context, CallAuthorizationPort, CallId, ConnectionId,
-    ProviderAuthenticatorPort, ProviderId, ProviderPrincipal, ScopeSet, TenantCallBinding,
-    TenantId, UntrustedConnectionClaims,
+    resolve_verified_connection_context, resolve_verified_principal_context, CallAuthorizationPort,
+    CallId, ConnectionId, PrincipalAuthorizationPort, PrincipalId, ProviderAuthenticatorPort,
+    ProviderId, ProviderPrincipal, ScopeSet, TenantCallBinding, TenantId, TenantPrincipalBinding,
+    UntrustedConnectionClaims, VerifiedPrincipalContext,
 };
 use kaiwen_core::lifecycle::LifecyclePolicy;
 use kaiwen_core::supervisor::{CleanupOutcome, WorkerExitStatus};
 use kaiwen_transport::bind::LoopbackBindTarget;
 use kaiwen_transport::error::TransportError;
 use kaiwen_transport::http::{handle_http_request, GatewayHttpState};
-use kaiwen_transport::server::{LoopbackHttpServer, ShutdownHandle, ShutdownOutcome};
+use kaiwen_transport::server::{
+    reconcile_http_tasks, AcceptErrorDecision, AcceptErrorPolicy, AcceptErrorTracker,
+    LoopbackHttpServer, ShutdownHandle, ShutdownOutcome,
+};
 use serde_json::Value;
 
 struct TestAuth;
@@ -56,11 +60,39 @@ impl CallAuthorizationPort for TestCallAuth {
     }
 }
 
+struct TestPrincipalAuth;
+impl PrincipalAuthorizationPort for TestPrincipalAuth {
+    fn authorize_principal(
+        &self,
+        principal: &ProviderPrincipal,
+        _connection_id: &ConnectionId,
+        _claims: &UntrustedConnectionClaims,
+    ) -> Result<TenantPrincipalBinding, CoreError> {
+        Ok(TenantPrincipalBinding::new(
+            principal.provider_id().clone(),
+            TenantId::new("tenant-gw21")?,
+            PrincipalId::new("user-gw21")?,
+            ScopeSet::from_strs(["events:subscribe"], "allowed_scopes")?,
+        ))
+    }
+}
+
 fn verified_call(conn_id: &str) -> kaiwen_core::identity::VerifiedConnectionContext {
     let claims = UntrustedConnectionClaims::default();
     resolve_verified_connection_context(
         &TestAuth,
         &TestCallAuth,
+        ConnectionId::new(conn_id).unwrap(),
+        Some(&claims),
+    )
+    .unwrap()
+}
+
+fn verified_principal(conn_id: &str) -> VerifiedPrincipalContext {
+    let claims = UntrustedConnectionClaims::default();
+    resolve_verified_principal_context(
+        &TestAuth,
+        &TestPrincipalAuth,
         ConnectionId::new(conn_id).unwrap(),
         Some(&claims),
     )
@@ -360,7 +392,7 @@ async fn gw21_live_tcp_server_double_shutdown_occupied_port_and_active_worker_dr
 
     let outcome = srv_task.await.unwrap().expect("serve ok");
     worker_thread.join().expect("worker joined");
-    let ShutdownOutcome::Clean { report } = outcome else {
+    let ShutdownOutcome::Clean { report, .. } = outcome else {
         panic!("expected clean shutdown, got {outcome:?}");
     };
     assert_eq!(report.initial_connections, 1);
@@ -423,7 +455,7 @@ async fn gw21_blocked_cleanup_and_unresolved_shutdown_do_not_starve_tokio_or_rep
         .unwrap();
     let outcome = srv_task.await.unwrap().expect("serve ok");
     assert_eq!(outcome.exit_code(), 1);
-    let ShutdownOutcome::Unresolved { report } = outcome else {
+    let ShutdownOutcome::Unresolved { report, .. } = outcome else {
         panic!("expected Unresolved shutdown outcome, got {outcome:?}");
     };
     assert_eq!(report.unresolved_connections, 1);
@@ -474,20 +506,368 @@ async fn gw21_stalled_partial_http_client_does_not_hang_shutdown_or_block_core_d
         .expect("serve ok");
 
     drop(stalled_client.shutdown(std::net::Shutdown::Both));
-    let ShutdownOutcome::Clean { report } = outcome else {
+    let ShutdownOutcome::Clean {
+        report,
+        http_teardown,
+    } = outcome
+    else {
         panic!("expected clean core drain after bounded HTTP teardown, got {outcome:?}");
     };
     assert_eq!(report.unresolved_connections, 0);
     assert_eq!(coord.state(), Ok(InstanceDrainState::Stopped));
+    assert!(http_teardown.graceful_timed_out);
+    assert!(http_teardown.tasks_aborted >= 1);
+    assert_eq!(http_teardown.tasks_reconciled, http_teardown.tasks_aborted);
+    assert_eq!(http_teardown.tasks_unreconciled, 0);
+}
+
+#[tokio::test]
+async fn gw21_r1_p1_core_admission_closes_before_http_teardown_finishes() {
+    let config = CoreConfig::default();
+    let coord = Arc::new(InstanceDrainCoordinator::from_config(
+        &config,
+        DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+        LifecyclePolicy::default(),
+    ));
+    let state = Arc::new(GatewayHttpState::new(config, Arc::clone(&coord)));
+    let server = LoopbackHttpServer::bind(LoopbackBindTarget::ephemeral_ipv4(), Arc::clone(&state))
+        .await
+        .unwrap();
+    let addr = server.local_addr();
+
+    let shutdown = ShutdownHandle::new();
+    let sh_clone = shutdown.clone();
+    // Long HTTP teardown timeout so HTTP teardown stays open until we explicitly close the socket.
+    let srv_task = tokio::spawn(async move {
+        server
+            .serve_until_shutdown_with_timeout(sh_clone, Duration::from_secs(5))
+            .await
+    });
+
+    // Open a raw TCP client with incomplete HTTP headers so graceful HTTP teardown cannot finish yet.
+    let stalled_client = tokio::task::spawn_blocking(move || {
+        let mut s = std::net::TcpStream::connect(addr).expect("connect loopback");
+        s.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n")
+            .expect("write partial headers");
+        s
+    })
+    .await
+    .unwrap();
+
+    // Trigger shutdown.
+    shutdown.trigger();
+
+    // Deterministically synchronize until the server has exited the accept loop (shutting_down set
+    // AND TCP listener dropped, evidenced by ConnectionRefused) while srv_task is still in HTTP teardown.
+    let sync_deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if state.is_terminating_or_stopped() {
+            let probe = tokio::task::spawn_blocking(move || std::net::TcpStream::connect(addr))
+                .await
+                .unwrap();
+            if probe.is_err() {
+                break;
+            }
+        }
+        assert!(
+            std::time::Instant::now() < sync_deadline,
+            "timed out waiting for server to enter HTTP teardown"
+        );
+        tokio::task::yield_now().await;
+    }
+
+    // Confirm HTTP teardown has NOT finished yet, and wait (bounded to 250ms, 20x shorter than
+    // the 5s HTTP teardown timeout) for the blocking drain task's L1 Accepting -> Draining hop.
+    assert!(
+        !srv_task.is_finished(),
+        "server task must still be inside HTTP teardown while incomplete client is open"
+    );
+    let drain_sync_deadline = std::time::Instant::now() + Duration::from_millis(250);
+    while coord.state() == Ok(InstanceDrainState::Accepting)
+        && std::time::Instant::now() < drain_sync_deadline
+    {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !srv_task.is_finished(),
+        "server task must STILL be inside HTTP teardown after coordinator left Accepting"
+    );
+
+    // P1 invariant: Core coordinator MUST already have closed admission (Draining or Stopped),
+    // NOT Accepting, and BOTH Call and Principal admissions MUST fail closed!
+    let state_during_http_teardown = coord.state().expect("coord state readable");
+    assert_ne!(
+        state_during_http_teardown,
+        InstanceDrainState::Accepting,
+        "P1 REPRODUCED: coordinator remained Accepting during HTTP teardown!"
+    );
+    assert!(
+        coord
+            .admit_connection(verified_call("conn-call-during-teardown"), None)
+            .is_err(),
+        "P1 REPRODUCED: Call admission succeeded during HTTP teardown!"
+    );
+    assert!(
+        coord
+            .admit_principal_connection(verified_principal("conn-principal-during-teardown"), None)
+            .is_err(),
+        "P1 REPRODUCED: Principal admission succeeded during HTTP teardown!"
+    );
+
+    // Release the stalled client so HTTP teardown finishes cleanly.
+    drop(stalled_client.shutdown(std::net::Shutdown::Both));
+    drop(stalled_client);
+
+    let outcome = tokio::time::timeout(Duration::from_secs(2), srv_task)
+        .await
+        .expect("server must finish cleanly once client closes")
+        .unwrap()
+        .expect("serve ok");
+    assert_eq!(outcome.exit_code(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gw21_r1_p2a_reconcile_http_tasks_reports_aborted_reconciled_and_unreconciled_honestly() {
+    use tokio::task::JoinSet;
+
+    struct SlowDrop {
+        tx: Option<std::sync::mpsc::Sender<()>>,
+        release: Arc<std::sync::atomic::AtomicBool>,
+    }
+    impl Drop for SlowDrop {
+        fn drop(&mut self) {
+            if let Some(tx) = self.tx.take() {
+                let _ = tx.send(());
+            }
+            while !self.release.load(std::sync::atomic::Ordering::Acquire) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+
+    // 1. Cooperative cancellable task: graceful future times out -> abort_all -> confirmed reconciled.
+    let mut tasks = JoinSet::new();
+    tasks.spawn(async move {
+        std::future::pending::<()>().await;
+    });
+    let report = reconcile_http_tasks(
+        std::future::pending::<()>(),
+        &mut tasks,
+        Duration::from_millis(20),
+        Duration::from_millis(250),
+    )
+    .await;
+    assert!(report.graceful_timed_out);
+    assert_eq!(report.tasks_aborted, 1);
+    assert_eq!(report.tasks_reconciled, 1);
+    assert_eq!(report.tasks_unreconciled, 0);
+
+    // 2. Short reconciliation timeout with a task whose drop blocks past the reconcile window:
+    //    must report tasks_unreconciled honestly rather than fabricating confirmed completion.
+    let mut tasks2 = JoinSet::new();
+    let (tx_drop_enter, rx_drop_enter) = std::sync::mpsc::channel::<()>();
+    let release_drop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let release_clone = Arc::clone(&release_drop);
+    let guard = SlowDrop {
+        tx: Some(tx_drop_enter),
+        release: release_clone,
+    };
+    tasks2.spawn(async move {
+        let _keep = guard;
+        std::future::pending::<()>().await;
+    });
+    tokio::task::yield_now().await;
+    let report2 = reconcile_http_tasks(
+        std::future::pending::<()>(),
+        &mut tasks2,
+        Duration::from_millis(10),
+        Duration::from_millis(20),
+    )
+    .await;
+    // Allow SlowDrop to finish cleanly so no test thread leaks.
+    let _ = rx_drop_enter.recv_timeout(Duration::from_millis(200));
+    release_drop.store(true, std::sync::atomic::Ordering::Release);
+    while tasks2.join_next().await.is_some() {}
+
+    assert!(report2.graceful_timed_out);
+    assert_eq!(report2.tasks_aborted, 1);
+    assert_eq!(report2.tasks_reconciled, 0);
+    assert_eq!(report2.tasks_unreconciled, 1);
+}
+
+#[test]
+fn gw21_r1_p2b_accept_error_policy_transient_backoff_reset_and_fail_closed() {
+    use std::io;
+
+    let policy = AcceptErrorPolicy {
+        initial_backoff: Duration::from_millis(10),
+        max_backoff: Duration::from_millis(25),
+        max_consecutive_persistent_errors: 4,
+    };
+    let mut tracker = AcceptErrorTracker::new(policy);
+
+    // Transient per-connection errors retry immediately and never trip the persistent limit.
+    for kind in [
+        io::ErrorKind::ConnectionReset,
+        io::ErrorKind::ConnectionAborted,
+        io::ErrorKind::BrokenPipe,
+        io::ErrorKind::Interrupted,
+        io::ErrorKind::WouldBlock,
+    ] {
+        for _ in 0..10 {
+            assert_eq!(
+                tracker.on_error(&io::Error::new(kind, "transient")),
+                AcceptErrorDecision::ContinueImmediate
+            );
+            assert_eq!(tracker.consecutive_persistent_errors(), 0);
+        }
+    }
+
+    // Persistent errors back off exponentially up to max_backoff and reset on success.
+    let persistent = io::Error::new(io::ErrorKind::OutOfMemory, "simulated EMFILE/ENOMEM");
+    assert_eq!(
+        tracker.on_error(&persistent),
+        AcceptErrorDecision::Backoff(Duration::from_millis(10))
+    );
+    assert_eq!(
+        tracker.on_error(&persistent),
+        AcceptErrorDecision::Backoff(Duration::from_millis(20))
+    );
+    assert_eq!(
+        tracker.on_error(&persistent),
+        AcceptErrorDecision::Backoff(Duration::from_millis(25))
+    );
+    tracker.on_success();
+    assert_eq!(tracker.consecutive_persistent_errors(), 0);
+
+    // Exceeding max_consecutive_persistent_errors fails closed deterministically.
+    assert_eq!(
+        tracker.on_error(&persistent),
+        AcceptErrorDecision::Backoff(Duration::from_millis(10))
+    );
+    assert_eq!(
+        tracker.on_error(&persistent),
+        AcceptErrorDecision::Backoff(Duration::from_millis(20))
+    );
+    assert_eq!(
+        tracker.on_error(&persistent),
+        AcceptErrorDecision::Backoff(Duration::from_millis(25))
+    );
+    assert_eq!(
+        tracker.on_error(&persistent),
+        AcceptErrorDecision::FailClosed
+    );
+}
+
+/// RAII subprocess wrapper with finite stdout/exit watchdogs and guaranteed kill+reap on Drop
+/// (`GW2.1-R1 P2-C`) so test failures or timeouts can never leak orphaned child processes.
+struct WatchedChild {
+    child: std::process::Child,
+    reaped: bool,
+    #[cfg(unix)]
+    stdout_rx: Option<std::sync::mpsc::Receiver<String>>,
+}
+
+impl WatchedChild {
+    fn spawn(bin: &std::path::Path, arg: &str, capture_stdout: bool) -> Self {
+        use std::process::{Command, Stdio};
+
+        let mut cmd = Command::new(bin);
+        cmd.arg(arg).stderr(Stdio::piped());
+        if capture_stdout {
+            cmd.stdout(Stdio::piped());
+        } else {
+            cmd.stdout(Stdio::null());
+        }
+        #[cfg(unix)]
+        let mut child = cmd.spawn().expect("spawn gw2_1_test_server");
+        #[cfg(not(unix))]
+        let child = cmd.spawn().expect("spawn gw2_1_test_server");
+
+        #[cfg(unix)]
+        let stdout_rx = if capture_stdout {
+            use std::io::{BufRead, BufReader};
+            let stdout = child.stdout.take().expect("piped stdout");
+            let (tx, rx) = std::sync::mpsc::channel::<String>();
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(stdout);
+                let mut buf = String::new();
+                while let Ok(n) = reader.read_line(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    if tx.send(std::mem::take(&mut buf)).is_err() {
+                        break;
+                    }
+                }
+            });
+            Some(rx)
+        } else {
+            None
+        };
+        Self {
+            child,
+            reaped: false,
+            #[cfg(unix)]
+            stdout_rx,
+        }
+    }
+
+    #[cfg(unix)]
+    fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    #[cfg(unix)]
+    fn read_line_with_timeout(&self, timeout: Duration) -> Result<String, String> {
+        let rx = self
+            .stdout_rx
+            .as_ref()
+            .ok_or_else(|| "stdout not captured".to_owned())?;
+        rx.recv_timeout(timeout)
+            .map_err(|e| format!("timed out or closed waiting for subprocess stdout line: {e}"))
+    }
+
+    fn wait_with_timeout(&mut self, timeout: Duration) -> Result<std::process::ExitStatus, String> {
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            match self.child.try_wait() {
+                Ok(Some(status)) => {
+                    self.reaped = true;
+                    return Ok(status);
+                }
+                Ok(None) => {
+                    if std::time::Instant::now() >= deadline {
+                        let _ = self.child.kill();
+                        let _ = self.child.wait();
+                        self.reaped = true;
+                        return Err(format!(
+                            "subprocess exceeded watchdog timeout of {timeout:?} and was killed"
+                        ));
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                Err(err) => return Err(format!("try_wait failed: {err}")),
+            }
+        }
+    }
+}
+
+impl Drop for WatchedChild {
+    fn drop(&mut self) {
+        if !self.reaped {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+            self.reaped = true;
+        }
+    }
 }
 
 #[cfg(unix)]
 #[test]
 fn gw21_linux_real_subprocess_sigterm_clean_active_worker_and_unresolved_exit_codes() {
-    use std::io::{BufRead, BufReader};
-    use std::process::{Command, Stdio};
+    use std::process::Command;
 
-    // Build the disposable test server binary once.
     let build = Command::new(env!("CARGO"))
         .args([
             "build",
@@ -509,15 +889,28 @@ fn gw21_linux_real_subprocess_sigterm_clean_active_worker_and_unresolved_exit_co
         .join("examples")
         .join("gw2_1_test_server");
 
+    let watchdog = Duration::from_secs(10);
+
     // 1. Non-loopback bind rejected immediately with exit code 1.
-    let non_lb = Command::new(&bin).arg("non-loopback").status().unwrap();
-    assert_eq!(non_lb.code(), Some(1));
+    let mut non_lb = WatchedChild::spawn(&bin, "non-loopback", false);
+    assert_eq!(
+        non_lb
+            .wait_with_timeout(watchdog)
+            .expect("non-loopback exit")
+            .code(),
+        Some(1)
+    );
 
     // 2. Startup failure exits immediately with exit code 1.
-    let sf = Command::new(&bin).arg("startup-failure").status().unwrap();
-    assert_eq!(sf.code(), Some(1));
+    let mut sf = WatchedChild::spawn(&bin, "startup-failure", false);
+    assert_eq!(
+        sf.wait_with_timeout(watchdog)
+            .expect("startup-failure exit")
+            .code(),
+        Some(1)
+    );
 
-    // 3. Real SIGTERM on default (0 active), active-worker (clean exit 0), and unresolved (exit 1).
+    // 3. Real POSIX SIGTERM on default (0 active), active-worker (clean exit 0), and unresolved (exit 1).
     for (scenario, expected_code, expected_marker) in [
         ("default", 0, "SHUTDOWN clean"),
         (
@@ -531,16 +924,11 @@ fn gw21_linux_real_subprocess_sigterm_clean_active_worker_and_unresolved_exit_co
             "SHUTDOWN unresolved initial=1 force_closed=0 unresolved=1",
         ),
     ] {
-        let mut child = Command::new(&bin)
-            .arg(scenario)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .expect("spawn gw2_1_test_server");
+        let mut child = WatchedChild::spawn(&bin, scenario, true);
 
-        let mut reader = BufReader::new(child.stdout.take().unwrap());
-        let mut line = String::new();
-        reader.read_line(&mut line).expect("read LISTENING line");
+        let line = child
+            .read_line_with_timeout(watchdog)
+            .unwrap_or_else(|e| panic!("scenario={scenario} LISTENING watchdog: {e}"));
         assert!(
             line.starts_with("LISTENING 127.0.0.1:"),
             "unexpected stdout for {scenario}: {line}"
@@ -566,11 +954,12 @@ fn gw21_linux_real_subprocess_sigterm_clean_active_worker_and_unresolved_exit_co
             .expect("send SIGTERM");
         assert!(kill_status.success(), "kill -TERM must succeed");
 
-        let mut shutdown_line = String::new();
-        reader
-            .read_line(&mut shutdown_line)
-            .expect("read SHUTDOWN line");
-        let status = child.wait().expect("wait child");
+        let shutdown_line = child
+            .read_line_with_timeout(watchdog)
+            .unwrap_or_else(|e| panic!("scenario={scenario} SHUTDOWN watchdog: {e}"));
+        let status = child
+            .wait_with_timeout(watchdog)
+            .unwrap_or_else(|e| panic!("scenario={scenario} wait watchdog: {e}"));
         assert_eq!(
             status.code(),
             Some(expected_code),
@@ -584,7 +973,8 @@ fn gw21_linux_real_subprocess_sigterm_clean_active_worker_and_unresolved_exit_co
 }
 
 /// Cross-platform real subprocess test (runs on both Windows and Linux): verifies that the
-/// example binary rejects non-loopback binds and fails fast on startup failure with exit code 1.
+/// example binary rejects non-loopback binds and fails fast on startup failure with exit code 1,
+/// bounded by finite watchdogs and RAII child cleanup.
 #[test]
 fn gw21_cross_platform_subprocess_rejects_non_loopback_and_startup_failure() {
     use std::process::Command;
@@ -615,15 +1005,22 @@ fn gw21_cross_platform_subprocess_rejects_non_loopback_and_startup_failure() {
         .join("examples")
         .join(exe_name);
 
-    let non_lb = Command::new(&bin)
-        .arg("non-loopback")
-        .status()
-        .expect("run non-loopback");
-    assert_eq!(non_lb.code(), Some(1));
+    let watchdog = Duration::from_secs(10);
 
-    let sf = Command::new(&bin)
-        .arg("startup-failure")
-        .status()
-        .expect("run startup-failure");
-    assert_eq!(sf.code(), Some(1));
+    let mut non_lb = WatchedChild::spawn(&bin, "non-loopback", false);
+    assert_eq!(
+        non_lb
+            .wait_with_timeout(watchdog)
+            .expect("non-loopback exit")
+            .code(),
+        Some(1)
+    );
+
+    let mut sf = WatchedChild::spawn(&bin, "startup-failure", false);
+    assert_eq!(
+        sf.wait_with_timeout(watchdog)
+            .expect("startup-failure exit")
+            .code(),
+        Some(1)
+    );
 }

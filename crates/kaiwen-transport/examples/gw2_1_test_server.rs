@@ -149,7 +149,7 @@ fn report_shutdown_outcome(
     outcome: Result<ShutdownOutcome, kaiwen_transport::error::TransportError>,
 ) -> ExitCode {
     match outcome {
-        Ok(ShutdownOutcome::Clean { report }) => {
+        Ok(ShutdownOutcome::Clean { report, .. }) => {
             println!(
                 "SHUTDOWN clean initial={} force_closed={} unresolved={} active_leases={}",
                 report.initial_connections,
@@ -159,7 +159,7 @@ fn report_shutdown_outcome(
             );
             ExitCode::from(0)
         }
-        Ok(ShutdownOutcome::Unresolved { report }) => {
+        Ok(ShutdownOutcome::Unresolved { report, .. }) => {
             println!(
                 "SHUTDOWN unresolved initial={} force_closed={} unresolved={} active_leases={}",
                 report.initial_connections,

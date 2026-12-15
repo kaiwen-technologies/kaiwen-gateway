@@ -2,14 +2,31 @@
 //!
 //! Bridges Tokio async HTTP serving (`hyper` HTTP/1.1 + `hyper-util` graceful shutdown) to
 //! synchronous `kaiwen_core::draining::InstanceDrainCoordinator::drain()` via
-//! `tokio::task::spawn_blocking`, bounding HTTP teardown so stalled TCP clients can never
-//! prevent `coordinator.drain()` from executing.
+//! `tokio::task::spawn_blocking`.
+//!
+//! ## Shutdown & Admission Linearization (`GW2.1-R1`)
+//!
+//! 1. The authoritative admission-closing linearization point is
+//!    `InstanceDrainCoordinator::drain()` acquiring `L1` and transitioning
+//!    `Accepting -> Draining` (and setting `draining_flag = true`).
+//! 2. Upon shutdown trigger, the server marks HTTP state `shutting_down`, drops the TCP
+//!    listener, and **immediately** spawns `coordinator.drain(None)` on `spawn_blocking`
+//!    **before** awaiting bounded HTTP connection teardown. It synchronizes on the
+//!    coordinator leaving `Accepting` before waiting on in-flight HTTP sockets so Core
+//!    admission closes without waiting for HTTP teardown to finish.
+//! 3. Shutdown trigger (`ShutdownHandle::trigger()` / `SIGTERM`) and Core `L1` acquisition
+//!    are **not** atomically simultaneous (an async wakeup + blocking-pool scheduling hop
+//!    exists), and uncooperative synchronous cleanup callbacks cannot be forcibly preempted
+//!    by Tokio.
+//! 4. Current `GW2.1` HTTP tasks do **not** own `kaiwen-core` admission `WorkerGuard`s;
+//!    future WebSocket task-lifetime fidelity belongs to `GW2.2`.
 
 use std::convert::Infallible;
+use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
@@ -17,7 +34,7 @@ use hyper::service::service_fn;
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::server::graceful::GracefulShutdown;
 use kaiwen_core::draining::{DrainReport, InstanceDrainState};
-use tokio::net::TcpListener;
+use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 
@@ -28,8 +45,126 @@ use crate::http::{handle_http_request, GatewayHttpState};
 /// Default bounded grace window for in-flight HTTP/1.1 connections after shutdown is triggered.
 pub const DEFAULT_HTTP_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// Default bounded reconciliation window for awaiting aborted HTTP tasks after timeout.
+pub const DEFAULT_HTTP_ABORT_RECONCILE_TIMEOUT: Duration = Duration::from_millis(500);
+
 /// Default per-connection HTTP/1.1 header-read timeout (prevents slowloris / partial-header stalls).
 pub const DEFAULT_HTTP_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Bounded backoff and fail-closed policy for `TcpListener::accept()` errors (`GW2.1-R1 P2-B`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AcceptErrorPolicy {
+    /// Initial backoff delay after the first persistent accept error.
+    pub initial_backoff: Duration,
+    /// Upper cap on exponential backoff delay.
+    pub max_backoff: Duration,
+    /// Consecutive persistent accept errors before the server fails closed and drains Core.
+    pub max_consecutive_persistent_errors: usize,
+}
+
+impl Default for AcceptErrorPolicy {
+    fn default() -> Self {
+        Self {
+            initial_backoff: Duration::from_millis(10),
+            max_backoff: Duration::from_millis(200),
+            max_consecutive_persistent_errors: 8,
+        }
+    }
+}
+
+/// Decision produced by [`AcceptErrorTracker`] for an `accept()` I/O error.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcceptErrorDecision {
+    /// Per-connection transient error (`ConnectionReset`, `ConnectionAborted`, `BrokenPipe`,
+    /// `Interrupted`, `WouldBlock`); retry immediately without counting toward failure threshold.
+    ContinueImmediate,
+    /// Persistent or resource-exhaustion error; sleep for the bounded duration (interruptible
+    /// by shutdown) before retrying.
+    Backoff(Duration),
+    /// Persistent error threshold reached; mark server failed, drop listener, drain Core, and
+    /// return [`TransportError::ServeFailed`].
+    FailClosed,
+}
+
+/// Stateful tracker implementing [`AcceptErrorPolicy`].
+#[derive(Debug, Clone)]
+pub struct AcceptErrorTracker {
+    policy: AcceptErrorPolicy,
+    consecutive_persistent: usize,
+}
+
+impl AcceptErrorTracker {
+    /// Construct a new tracker from `policy`.
+    #[must_use]
+    pub const fn new(policy: AcceptErrorPolicy) -> Self {
+        Self {
+            policy,
+            consecutive_persistent: 0,
+        }
+    }
+
+    /// Reset persistent error streak after a successful `accept()`.
+    pub fn on_success(&mut self) {
+        self.consecutive_persistent = 0;
+    }
+
+    /// Classify an `accept()` I/O error and return the next bounded action.
+    #[must_use]
+    pub fn on_error(&mut self, err: &io::Error) -> AcceptErrorDecision {
+        if is_transient_accept_error(err) {
+            return AcceptErrorDecision::ContinueImmediate;
+        }
+        self.consecutive_persistent = self.consecutive_persistent.saturating_add(1);
+        if self.consecutive_persistent >= self.policy.max_consecutive_persistent_errors.max(1) {
+            return AcceptErrorDecision::FailClosed;
+        }
+        let shift = u32::try_from(self.consecutive_persistent.saturating_sub(1)).unwrap_or(16);
+        let factor = 1_u32.checked_shl(shift.min(16)).unwrap_or(u32::MAX);
+        let delay = self
+            .policy
+            .initial_backoff
+            .saturating_mul(factor)
+            .min(self.policy.max_backoff);
+        AcceptErrorDecision::Backoff(delay)
+    }
+
+    /// Current consecutive persistent error count.
+    #[must_use]
+    pub const fn consecutive_persistent_errors(&self) -> usize {
+        self.consecutive_persistent
+    }
+}
+
+/// Returns `true` for per-connection transient `accept()` errors that do not indicate listener
+/// or OS resource exhaustion.
+#[must_use]
+pub fn is_transient_accept_error(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::Interrupted
+            | io::ErrorKind::WouldBlock
+    )
+}
+
+/// Truthful summary of HTTP connection task teardown and abort reconciliation (`GW2.1-R1 P2-A`).
+///
+/// Distinguishes cancellation requested (`tasks_aborted`) from confirmed task completion
+/// (`tasks_reconciled`) and any tasks still unconfirmed when the reconciliation deadline expired
+/// (`tasks_unreconciled`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct HttpTeardownReport {
+    /// `true` if `GracefulShutdown` exceeded `http_shutdown_timeout` and `abort_all()` was issued.
+    pub graceful_timed_out: bool,
+    /// Number of HTTP connection tasks that had cancellation requested via `abort_all()`.
+    pub tasks_aborted: usize,
+    /// Number of HTTP connection tasks confirmed terminated via `JoinSet::join_next().await`.
+    pub tasks_reconciled: usize,
+    /// Number of HTTP connection tasks still not confirmed terminated when reconciliation ended.
+    pub tasks_unreconciled: usize,
+}
 
 /// Idempotent, cloneable shutdown trigger shared between OS signal handlers, tests, and the
 /// HTTP listener loop.
@@ -78,20 +213,25 @@ impl ShutdownHandle {
 /// Truthful outcome of shutting down a [`LoopbackHttpServer`].
 #[derive(Debug, Clone)]
 pub enum ShutdownOutcome {
-    /// HTTP listener stopped and `InstanceDrainCoordinator::drain()` completed with zero
-    /// unresolved connections and zero remaining active leases.
+    /// HTTP listener stopped, all HTTP tasks reconciled (`tasks_unreconciled == 0`), and
+    /// `InstanceDrainCoordinator::drain()` completed with zero unresolved connections and zero
+    /// remaining active leases.
     Clean {
         /// Immutable drain summary from `kaiwen-core`.
         report: DrainReport,
+        /// Truthful HTTP task teardown and abort-reconciliation summary.
+        http_teardown: HttpTeardownReport,
     },
     /// HTTP listener stopped and `coordinator.drain()` completed, but unresolved connections
     /// or active leases remained. Must NEVER be reported as clean exit code `0`.
     Unresolved {
         /// Immutable drain summary from `kaiwen-core`.
         report: DrainReport,
+        /// Truthful HTTP task teardown and abort-reconciliation summary.
+        http_teardown: HttpTeardownReport,
     },
-    /// `coordinator.drain()` returned an error (for example, poisoned admission state) or
-    /// the blocking drain task failed.
+    /// `coordinator.drain()` returned an error (for example, poisoned admission state),
+    /// the blocking drain task failed, or aborted HTTP tasks did not reconcile within timeout.
     DrainFailed {
         /// Sanitized static reason.
         reason: &'static str,
@@ -166,12 +306,11 @@ impl LoopbackHttpServer {
         &self.state
     }
 
-    /// Serve HTTP `/health` and `/ready` until `shutdown` is triggered, using
-    /// [`DEFAULT_HTTP_SHUTDOWN_TIMEOUT`] for bounded HTTP connection teardown before running
-    /// `InstanceDrainCoordinator::drain(None)` via `tokio::task::spawn_blocking`.
+    /// Serve HTTP `/health` and `/ready` until `shutdown` is triggered, using default timeouts
+    /// and [`AcceptErrorPolicy::default`].
     ///
     /// # Errors
-    /// Returns [`TransportError::ServeFailed`] only if an unrecoverable pre-shutdown error occurs.
+    /// Returns [`TransportError::ServeFailed`] if persistent TCP `accept()` errors exceed policy.
     pub async fn serve_until_shutdown(
         self,
         shutdown: ShutdownHandle,
@@ -180,25 +319,47 @@ impl LoopbackHttpServer {
             .await
     }
 
-    /// Serve HTTP `/health` and `/ready` until `shutdown` is triggered, then bound HTTP
-    /// connection teardown by `http_shutdown_timeout` (aborting straggler HTTP tasks if the
-    /// deadline expires) before executing `InstanceDrainCoordinator::drain(None)` on
-    /// `tokio::task::spawn_blocking`.
+    /// Serve HTTP `/health` and `/ready` until `shutdown` is triggered, with an explicit
+    /// `http_shutdown_timeout` and default abort-reconciliation timeout and accept-error policy.
     ///
     /// # Errors
-    /// Returns [`TransportError::ServeFailed`] only if an unrecoverable pre-shutdown error occurs.
+    /// Returns [`TransportError::ServeFailed`] if persistent TCP `accept()` errors exceed policy.
     pub async fn serve_until_shutdown_with_timeout(
         self,
         shutdown: ShutdownHandle,
         http_shutdown_timeout: Duration,
+    ) -> Result<ShutdownOutcome, TransportError> {
+        self.serve_with_policies(
+            shutdown,
+            http_shutdown_timeout,
+            DEFAULT_HTTP_ABORT_RECONCILE_TIMEOUT,
+            AcceptErrorPolicy::default(),
+        )
+        .await
+    }
+
+    /// Serve HTTP `/health` and `/ready` with explicit shutdown, reconciliation, and accept-error
+    /// policies.
+    ///
+    /// # Errors
+    /// Returns [`TransportError::ServeFailed`] if persistent TCP `accept()` errors exceed policy
+    /// (after marking HTTP state failed and draining `kaiwen-core`).
+    pub async fn serve_with_policies(
+        self,
+        shutdown: ShutdownHandle,
+        http_shutdown_timeout: Duration,
+        http_abort_reconcile_timeout: Duration,
+        accept_error_policy: AcceptErrorPolicy,
     ) -> Result<ShutdownOutcome, TransportError> {
         let state = Arc::clone(&self.state);
         state.mark_started();
 
         let graceful = GracefulShutdown::new();
         let mut conn_tasks: JoinSet<()> = JoinSet::new();
+        let mut accept_tracker = AcceptErrorTracker::new(accept_error_policy);
+        let mut accept_failed_closed = false;
 
-        // Accept loop: terminates immediately once `shutdown` is triggered.
+        // Accept loop: terminates immediately on `shutdown` or persistent accept failure.
         loop {
             tokio::select! {
                 () = shutdown.wait() => {
@@ -206,78 +367,188 @@ impl LoopbackHttpServer {
                     break;
                 }
                 accept_res = self.listener.accept() => {
-                    // Reclaim finished connection tasks to keep JoinSet bounded.
                     while conn_tasks.try_join_next().is_some() {}
 
-                    let Ok((stream, _peer)) = accept_res else {
-                        continue;
-                    };
-                    let io = TokioIo::new(stream);
-                    let req_state = Arc::clone(&state);
-                    let service = service_fn(move |req: hyper::Request<Incoming>| {
-                        let st = Arc::clone(&req_state);
-                        async move { Ok::<_, Infallible>(handle_http_request(&st, &req)) }
-                    });
-
-                    let mut builder = http1::Builder::new();
-                    builder
-                        .timer(TokioTimer::new())
-                        .header_read_timeout(DEFAULT_HTTP_HEADER_READ_TIMEOUT);
-
-                    let conn = builder.serve_connection(io, service);
-                    let fut = graceful.watch(conn);
-                    conn_tasks.spawn(async move {
-                        let _ = fut.await;
-                    });
+                    match accept_res {
+                        Ok((stream, _peer)) => {
+                            accept_tracker.on_success();
+                            spawn_http_connection(stream, Arc::clone(&state), &graceful, &mut conn_tasks);
+                        }
+                        Err(err) => match accept_tracker.on_error(&err) {
+                            AcceptErrorDecision::ContinueImmediate => {}
+                            AcceptErrorDecision::Backoff(delay) => {
+                                tokio::select! {
+                                    () = shutdown.wait() => {
+                                        state.mark_shutting_down();
+                                        break;
+                                    }
+                                    () = tokio::time::sleep(delay) => {}
+                                }
+                            }
+                            AcceptErrorDecision::FailClosed => {
+                                state.mark_shutdown_failed();
+                                accept_failed_closed = true;
+                                break;
+                            }
+                        },
+                    }
                 }
             }
         }
 
-        // Drop listener so the TCP port is released promptly and no further connections are queued.
+        // Stop accepting new TCP connections immediately.
         drop(self.listener);
 
-        // Bounded HTTP teardown: wait up to `http_shutdown_timeout` for in-flight HTTP/1.1
-        // connections to finish gracefully, then abort stragglers so slow/partial clients can
-        // NEVER prevent `coordinator.drain()` from running.
-        if tokio::time::timeout(http_shutdown_timeout, graceful.shutdown())
-            .await
-            .is_err()
-        {
-            conn_tasks.abort_all();
+        let outcome = finalize_shutdown(
+            &state,
+            graceful,
+            conn_tasks,
+            http_shutdown_timeout,
+            http_abort_reconcile_timeout,
+        )
+        .await;
+
+        if accept_failed_closed {
+            return Err(TransportError::ServeFailed {
+                reason: "persistent TCP accept failure threshold exceeded",
+            });
         }
-        while conn_tasks.try_join_next().is_some() {}
-
-        // Offload synchronous `InstanceDrainCoordinator::drain(None)` to `spawn_blocking` so
-        // blocking cleanup callbacks never starve the Tokio runtime.
-        let coord = Arc::clone(state.coordinator());
-        let drain_join = tokio::task::spawn_blocking(move || coord.drain(None)).await;
-
-        let outcome = match drain_join {
-            Ok(Ok(report)) => {
-                if report.unresolved_connections == 0 && report.active_leases_remaining == 0 {
-                    state.mark_stopped();
-                    ShutdownOutcome::Clean { report }
-                } else {
-                    state.mark_shutdown_failed();
-                    ShutdownOutcome::Unresolved { report }
-                }
-            }
-            Ok(Err(_core_err)) => {
-                state.mark_shutdown_failed();
-                ShutdownOutcome::DrainFailed {
-                    reason: "core coordinator drain returned an error",
-                }
-            }
-            Err(_join_err) => {
-                state.mark_shutdown_failed();
-                ShutdownOutcome::DrainFailed {
-                    reason: "blocking drain task failed to complete",
-                }
-            }
-        };
-
         Ok(outcome)
     }
+}
+
+fn spawn_http_connection(
+    stream: TcpStream,
+    state: Arc<GatewayHttpState>,
+    graceful: &GracefulShutdown,
+    conn_tasks: &mut JoinSet<()>,
+) {
+    let io = TokioIo::new(stream);
+    let service = service_fn(move |req: hyper::Request<Incoming>| {
+        let st = Arc::clone(&state);
+        async move { Ok::<_, Infallible>(handle_http_request(&st, &req)) }
+    });
+
+    let mut builder = http1::Builder::new();
+    builder
+        .timer(TokioTimer::new())
+        .header_read_timeout(DEFAULT_HTTP_HEADER_READ_TIMEOUT);
+
+    let conn = builder.serve_connection(io, service);
+    let fut = graceful.watch(conn);
+    conn_tasks.spawn(async move {
+        let _ = fut.await;
+    });
+}
+
+/// Core shutdown finalization shared by normal shutdown and persistent-accept fail-closed paths:
+///
+/// 1. Immediately spawns `coordinator.drain(None)` on `tokio::task::spawn_blocking` **before**
+///    awaiting HTTP teardown, keeping potentially blocking Core drain work off Tokio executors.
+/// 2. Synchronizes on `coordinator.state() != Ok(InstanceDrainState::Accepting)` (bounded) so
+///    authoritative Core admission is closed before waiting on in-flight HTTP sockets.
+/// 3. Runs bounded `graceful.shutdown()` + bounded `JoinSet::join_next()` abort reconciliation.
+/// 4. Awaits the blocking Core drain task and classifies [`ShutdownOutcome`] truthfully.
+async fn finalize_shutdown(
+    state: &Arc<GatewayHttpState>,
+    graceful: GracefulShutdown,
+    mut conn_tasks: JoinSet<()>,
+    http_shutdown_timeout: Duration,
+    http_abort_reconcile_timeout: Duration,
+) -> ShutdownOutcome {
+    // 1. Initiate authoritative Core drain immediately on a blocking thread BEFORE HTTP teardown.
+    let coord = Arc::clone(state.coordinator());
+    let drain_task = tokio::task::spawn_blocking(move || coord.drain(None));
+
+    // 2. Synchronize on the coordinator's Accepting -> Draining/Stopped linearization point.
+    //    `drain()` holds L1 only to flip Accepting -> Draining and releases L1 before sleeping
+    //    or running callbacks, so this resolves immediately without waiting on HTTP sockets.
+    let sync_deadline = Instant::now() + http_shutdown_timeout.max(Duration::from_millis(250));
+    while state.coordinator().state() == Ok(InstanceDrainState::Accepting) {
+        if Instant::now() >= sync_deadline {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+
+    // 3. Bounded HTTP graceful teardown + explicit abort reconciliation (P2-A).
+    let http_teardown = reconcile_http_tasks(
+        graceful.shutdown(),
+        &mut conn_tasks,
+        http_shutdown_timeout,
+        http_abort_reconcile_timeout,
+    )
+    .await;
+
+    // 4. Await authoritative Core drain completion.
+    let drain_join = drain_task.await;
+
+    if http_teardown.tasks_unreconciled > 0 {
+        state.mark_shutdown_failed();
+        return ShutdownOutcome::DrainFailed {
+            reason: "aborted HTTP tasks did not reconcile within bounded timeout",
+        };
+    }
+
+    match drain_join {
+        Ok(Ok(report)) => {
+            if report.unresolved_connections == 0 && report.active_leases_remaining == 0 {
+                state.mark_stopped();
+                ShutdownOutcome::Clean {
+                    report,
+                    http_teardown,
+                }
+            } else {
+                state.mark_shutdown_failed();
+                ShutdownOutcome::Unresolved {
+                    report,
+                    http_teardown,
+                }
+            }
+        }
+        Ok(Err(_core_err)) => {
+            state.mark_shutdown_failed();
+            ShutdownOutcome::DrainFailed {
+                reason: "core coordinator drain returned an error",
+            }
+        }
+        Err(_join_err) => {
+            state.mark_shutdown_failed();
+            ShutdownOutcome::DrainFailed {
+                reason: "blocking drain task failed to complete",
+            }
+        }
+    }
+}
+
+/// Perform bounded `graceful_shutdown_fut` followed by bounded `JoinSet::join_next()` reconciliation
+/// so requested cancellation (`abort_all`) is never misrepresented as confirmed completion.
+pub async fn reconcile_http_tasks(
+    graceful_shutdown_fut: impl std::future::Future<Output = ()>,
+    conn_tasks: &mut JoinSet<()>,
+    http_shutdown_timeout: Duration,
+    http_abort_reconcile_timeout: Duration,
+) -> HttpTeardownReport {
+    let mut report = HttpTeardownReport::default();
+
+    if tokio::time::timeout(http_shutdown_timeout, graceful_shutdown_fut)
+        .await
+        .is_err()
+    {
+        report.graceful_timed_out = true;
+        report.tasks_aborted = conn_tasks.len();
+        conn_tasks.abort_all();
+    }
+
+    let _ = tokio::time::timeout(http_abort_reconcile_timeout, async {
+        while conn_tasks.join_next().await.is_some() {
+            report.tasks_reconciled = report.tasks_reconciled.saturating_add(1);
+        }
+    })
+    .await;
+
+    report.tasks_unreconciled = conn_tasks.len();
+    report
 }
 
 /// Synchronously installed OS shutdown signal listener.
