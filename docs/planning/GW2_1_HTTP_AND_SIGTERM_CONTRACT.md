@@ -1,9 +1,15 @@
 # GW2.1 Executable HTTP & Process `SIGTERM` Compatibility Contract
 
-- **Status:** Experimental Draft Specification (`GW2.1` spike; **NOT** formal `D02`/`D10`/`ADR-0013` acceptance)
+- **Status:** **`GW2.1` Loopback HTTP & Process-Shutdown Pilot Complete** (PR #100 merged at `3d6b41ce25ee31f7cf6d69a51bf7dc504adc592e`; **GW2 phase itself remains INCOMPLETE**; `ADR-0012` / `D02` and `ADR-0013` remain `Proposed`)
 - **Authoritative Python Baseline:** `kaiwen-gateway==0.1.0b2` (`src/kaiwen_gateway/server/{app,lifespan,cli}.py`)
 - **Executable Fixture:** [`tests/fixtures/gw2_1_http_contract_v1.json`](../../tests/fixtures/gw2_1_http_contract_v1.json) (frozen `tests/fixtures/gw0_golden_v1.json` remains unmodified)
-- **D10 Stack Decision Record:** [`GW2_1_HYPER_DEPENDENCY_DECISION.md`](./GW2_1_HYPER_DEPENDENCY_DECISION.md)
+- **Bounded D10 Approval Record:** [`GW2_1_HYPER_DEPENDENCY_DECISION.md`](./GW2_1_HYPER_DEPENDENCY_DECISION.md)
+- **Merged Evidence:**
+  - PR #100 squash-merge commit on `main`: `3d6b41ce25ee31f7cf6d69a51bf7dc504adc592e`
+  - Post-merge Rust CI (3/3 PASS): `https://github.com/kaiwen-technologies/kaiwen-gateway/actions/runs/49616273210`
+  - Post-merge Python Fast CI (4/4 PASS): `https://github.com/kaiwen-technologies/kaiwen-gateway/actions/runs/49616273438`
+  - Final Rust test inventory: **92 tests on Windows / 93 tests on Linux** (`kaiwen-core`: 81 tests including 4 compile-fail doctests; `kaiwen-transport`: 11 Windows / 12 Linux including live POSIX `SIGTERM` subprocess suite)
+- **Next Design Package (Not Yet Authorized for Implementation):** [`GW2_2_WEBSOCKET_DESIGN.md`](./GW2_2_WEBSOCKET_DESIGN.md)
 
 ---
 

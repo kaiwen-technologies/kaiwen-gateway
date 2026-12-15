@@ -1,7 +1,7 @@
 # GW2.1 D10 Dependency & Transport Stack Decision Record (Direct `hyper` vs. `axum`)
 
-- **Status:** Experimental `GW2.1` Architecture Alignment Note (for maintainer `D10` review on Draft PR #100)
-- **Non-Goals:** Does **not** accept `ADR-0012` (`D02` packaging/FFI) or `ADR-0013` (TLS/PQC/KMS), does **not** modify `deny.toml`, and does **not** add any external runtime dependencies to `crates/kaiwen-core`.
+- **Status:** **Bounded `D10` Maintainer Approval Recorded for `GW2.1` HTTP-Only Pilot** (PR #100 merged at `3d6b41ce25ee31f7cf6d69a51bf7dc504adc592e`)
+- **Scope Limit:** This approval covers **only** the locked 33-crate `GW2.1` HTTP-only dependency graph (`tokio`, `hyper`, `hyper-util`, `http`, `http-body-util`, `bytes`, `serde`, `serde_json`). It does **not** approve future WebSocket (`GW2.2`), FFI (`GW2.3`), TLS/PQC/KMS (`ADR-0013`), or routing (`axum`/`tower`) dependencies, does **not** accept `ADR-0012`/`ADR-0013`, does **not** weaken `deny.toml`, and keeps `crates/kaiwen-core` at **0 external runtime dependencies**.
 
 ---
 
