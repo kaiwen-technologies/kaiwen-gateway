@@ -118,9 +118,9 @@ impl WebSocketSessionLimits {
                 reason: "max_message_size must be >= max_frame_size and <= 1,048,576 bytes",
             });
         }
-        if self.write_buffer_size == 0 || self.max_write_buffer_size < self.write_buffer_size {
+        if self.write_buffer_size == 0 || self.max_write_buffer_size <= self.write_buffer_size {
             return Err(TransportError::InvalidSecurityConfig {
-                reason: "write_buffer_size must be >= 1 and <= max_write_buffer_size",
+                reason: "write_buffer_size must be >= 1 and strictly < max_write_buffer_size",
             });
         }
         if self.max_write_buffer_size > 1_048_576 {
@@ -347,8 +347,11 @@ pub struct SyntheticWebSocketIngress {
     http_conn_semaphore: Arc<Semaphore>,
     pending_handshake_semaphore: Arc<Semaphore>,
     auth_op_semaphore: Arc<Semaphore>,
+    teardown_op_semaphore: Arc<Semaphore>,
     in_flight_auth_ops: Arc<AtomicUsize>,
     in_flight_auth_notify: Arc<Notify>,
+    in_flight_teardown_ops: Arc<AtomicUsize>,
+    in_flight_teardown_notify: Arc<Notify>,
     ws_tasks_in_flight: Arc<AtomicUsize>,
     ws_tasks_notify: Arc<Notify>,
     shutdown_notify: Arc<Notify>,
@@ -358,9 +361,12 @@ pub struct SyntheticWebSocketIngress {
 impl SyntheticWebSocketIngress {
     /// Construct a validated opt-in `GW2.2-B` synthetic WebSocket ingress controller.
     ///
+    /// Enforces authoritative configuration consistency across `policy`, `authenticator`,
+    /// `ReplayCache`, `ActiveCallRegistry`, `HookRegistry`, and `ws_limits` before startup.
+    ///
     /// # Errors
     /// Returns [`TransportError::IngressDisabled`] or [`TransportError::InvalidSecurityConfig`]
-    /// if ingress policy or session limits fail fail-closed validation.
+    /// if ingress policy, component consistency, or session limits fail fail-closed validation.
     pub fn new(
         policy: HandshakePolicy,
         authenticator: Arc<SyntheticPreUpgradeAuthenticator>,
@@ -381,12 +387,42 @@ impl SyntheticWebSocketIngress {
         policy.limits.validate()?;
         ws_limits.validate()?;
 
+        // Authoritative security configuration consistency checks (P1-C).
+        if *authenticator.policy() != policy {
+            return Err(TransportError::InvalidSecurityConfig {
+                reason: "authenticator HandshakePolicy does not match authoritative ingress policy",
+            });
+        }
+        let replay_cap = authenticator
+            .verifier()
+            .replay_cache()
+            .map(|c| c.max_entries());
+        if replay_cap != Some(policy.limits.max_replay_cache_entries) {
+            return Err(TransportError::InvalidSecurityConfig {
+                reason: "verifier ReplayCache capacity does not match policy.limits.max_replay_cache_entries",
+            });
+        }
+        if active_calls.max_reservations() != policy.limits.max_active_call_reservations {
+            return Err(TransportError::InvalidSecurityConfig {
+                reason: "ActiveCallRegistry capacity does not match policy.limits.max_active_call_reservations",
+            });
+        }
+        if !Arc::ptr_eq(authenticator.hooks(), &hooks) {
+            return Err(TransportError::InvalidSecurityConfig {
+                reason: "authenticator and ingress must share the same authoritative HookRegistry",
+            });
+        }
+
         let http_conn_semaphore = Arc::new(Semaphore::new(
             policy.limits.max_concurrent_http_connections,
         ));
         let pending_handshake_semaphore =
             Arc::new(Semaphore::new(policy.limits.max_pending_handshakes));
         let auth_op_semaphore =
+            Arc::new(Semaphore::new(policy.limits.max_concurrent_auth_operations));
+        // Pre-reserved per-session teardown permit pool (deadlock-free on shutdown, bounds
+        // concurrent/queued blocking `supervisor.close` + `on_disconnect` callbacks).
+        let teardown_op_semaphore =
             Arc::new(Semaphore::new(policy.limits.max_concurrent_auth_operations));
 
         Ok(Self {
@@ -398,8 +434,11 @@ impl SyntheticWebSocketIngress {
             http_conn_semaphore,
             pending_handshake_semaphore,
             auth_op_semaphore,
+            teardown_op_semaphore,
             in_flight_auth_ops: Arc::new(AtomicUsize::new(0)),
             in_flight_auth_notify: Arc::new(Notify::new()),
+            in_flight_teardown_ops: Arc::new(AtomicUsize::new(0)),
+            in_flight_teardown_notify: Arc::new(Notify::new()),
             ws_tasks_in_flight: Arc::new(AtomicUsize::new(0)),
             ws_tasks_notify: Arc::new(Notify::new()),
             shutdown_notify: Arc::new(Notify::new()),
@@ -425,10 +464,16 @@ impl SyntheticWebSocketIngress {
         &self.active_calls
     }
 
-    /// Current number of blocking authentication operations still running.
+    /// Current number of blocking authentication or admission operations still running.
     #[must_use]
     pub fn in_flight_auth_operations(&self) -> usize {
         self.in_flight_auth_ops.load(Ordering::Acquire)
+    }
+
+    /// Current number of blocking session teardown/disconnect operations still queued or running.
+    #[must_use]
+    pub fn in_flight_teardown_operations(&self) -> usize {
+        self.in_flight_teardown_ops.load(Ordering::Acquire)
     }
 
     /// Current number of live supervised WebSocket session tasks still running.
@@ -449,10 +494,16 @@ impl SyntheticWebSocketIngress {
         self.pending_handshake_semaphore.available_permits()
     }
 
-    /// Available permits in the runtime concurrent authentication semaphore.
+    /// Available permits in the runtime concurrent authentication/admission semaphore.
     #[must_use]
     pub fn available_auth_operation_permits(&self) -> usize {
         self.auth_op_semaphore.available_permits()
+    }
+
+    /// Available permits in the pre-reserved session teardown/disconnect semaphore.
+    #[must_use]
+    pub fn available_teardown_operation_permits(&self) -> usize {
+        self.teardown_op_semaphore.available_permits()
     }
 
     /// Try to acquire an HTTP/WS TCP connection permit on `accept()` (non-blocking, fail-closed).
@@ -467,27 +518,31 @@ impl SyntheticWebSocketIngress {
         self.shutdown_notify.notify_waiters();
     }
 
-    /// Boundedly wait for any outstanding blocking authentication operations and live
-    /// WebSocket session tasks to finish during server shutdown.
+    /// Boundedly wait for any outstanding blocking auth/admission operations, blocking teardown
+    /// operations, and live WebSocket session tasks to finish during server shutdown.
     ///
-    /// Returns `(remaining_auth_ops, remaining_ws_tasks)`.
-    pub(crate) async fn wait_for_in_flight_work(&self, timeout: Duration) -> (usize, usize) {
+    /// Returns `(remaining_auth_ops, remaining_teardown_ops, remaining_ws_tasks)`.
+    pub(crate) async fn wait_for_in_flight_work(&self, timeout: Duration) -> (usize, usize, usize) {
         let _ = tokio::time::timeout(timeout, async {
             loop {
                 let auth_rem = self.in_flight_auth_ops.load(Ordering::Acquire);
+                let td_rem = self.in_flight_teardown_ops.load(Ordering::Acquire);
                 let ws_rem = self.ws_tasks_in_flight.load(Ordering::Acquire);
-                if auth_rem == 0 && ws_rem == 0 {
+                if auth_rem == 0 && td_rem == 0 && ws_rem == 0 {
                     return;
                 }
                 let auth_notified = self.in_flight_auth_notify.notified();
+                let td_notified = self.in_flight_teardown_notify.notified();
                 let ws_notified = self.ws_tasks_notify.notified();
                 if self.in_flight_auth_ops.load(Ordering::Acquire) == 0
+                    && self.in_flight_teardown_ops.load(Ordering::Acquire) == 0
                     && self.ws_tasks_in_flight.load(Ordering::Acquire) == 0
                 {
                     return;
                 }
                 tokio::select! {
                     () = auth_notified => {}
+                    () = td_notified => {}
                     () = ws_notified => {}
                 }
             }
@@ -495,6 +550,7 @@ impl SyntheticWebSocketIngress {
         .await;
         (
             self.in_flight_auth_ops.load(Ordering::Acquire),
+            self.in_flight_teardown_ops.load(Ordering::Acquire),
             self.ws_tasks_in_flight.load(Ordering::Acquire),
         )
     }
@@ -553,39 +609,56 @@ impl SyntheticWebSocketIngress {
         };
 
         // Step 1-2: Run GW2.2-A pre-upgrade authorization off Tokio worker threads, bounded by
-        // `auth_deadline` and `auth_op_semaphore`.
-        let authorized = match self
+        // `auth_deadline` and `auth_op_semaphore`. On success, `AuthOpOutput` carries the same
+        // `auth_permit` and unbroken `in_flight_auth_ops` `CounterGuard` directly into Steps 3-7
+        // (zero counter gap and guaranteed permit-before-counter drop order on timeout or panic).
+        let AuthOpOutput {
+            authorized,
+            auth_permit,
+            counter: admit_counter_guard,
+        } = match self
             .run_bounded_pre_upgrade_auth(head_req, connection_id, coordinator, auth_permit)
             .await
         {
-            Ok(auth) => auth,
+            Ok(out) => out,
             Err(resp) => return resp,
+        };
+
+        // Pre-reserve this session's dedicated teardown/disconnect permit BEFORE Core admission
+        // (P1-A): guarantees bounded blocking `on_disconnect` work with zero shutdown deadlock.
+        let Ok(teardown_permit) = Arc::clone(&self.teardown_op_semaphore).try_acquire_owned()
+        else {
+            drop(auth_permit);
+            drop(admit_counter_guard);
+            return plain_text_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "Teardown concurrency capacity exceeded",
+            );
         };
 
         let verified_context = authorized.verified_context;
         let sec_websocket_accept = authorized.sec_websocket_accept;
 
         // Steps 3-7 (transactional admission, active-call reservation, cleanup registration,
-        // `on_connected`, and `start_workers_for_call`) run in a tracked blocking task so Core
-        // locks and synchronous hooks never block Tokio executor threads and are tracked through
-        // shutdown. `PreparedSession` has an armed `Drop` guard that rolls back Core admission
-        // and `ActiveCallReservation` if `handle_upgrade_request` is cancelled before Step 8.
+        // `on_connected`, and `start_workers_for_call`) run in a bounded, tracked blocking task
+        // holding `auth_permit`, `teardown_permit`, and `admit_counter_guard` until completion
+        // (including if `PreparedSession::drop` rolls back an abandoned upgrade on cancellation).
         let ingress = Arc::clone(self);
         let coord_for_admit = Arc::clone(coordinator);
         let tracker_for_cleanup = Arc::clone(&socket_tracker);
         let ctx_for_admit = verified_context.clone();
-        let admit_counter_guard = CounterGuard::increment(
-            Arc::clone(&self.in_flight_auth_ops),
-            Arc::clone(&self.in_flight_auth_notify),
-        );
 
         let admit_res = tokio::task::spawn_blocking(move || {
-            let _counter = admit_counter_guard;
+            // Bind `admit_counter_guard` first so on any early `Err` return, `auth_permit` and
+            // `teardown_permit` drop BEFORE `admit_counter_guard` decrements `in_flight_auth_ops`.
             admit_and_prepare_session(
                 &ingress,
                 &coord_for_admit,
                 &ctx_for_admit,
                 &tracker_for_cleanup,
+                admit_counter_guard,
+                auth_permit,
+                teardown_permit,
             )
         })
         .await;
@@ -601,34 +674,16 @@ impl SyntheticWebSocketIngress {
             }
         };
 
-        // Step 8: Track the live supervised session task BEFORE disarming `PreparedSession` and
-        // committing `post_101_committed = true` so shutdown can never miss a spawned session.
-        let ws_task_guard = CounterGuard::increment(
-            Arc::clone(&self.ws_tasks_in_flight),
-            Arc::clone(&self.ws_tasks_notify),
-        );
-        let (supervisor, worker_guard) = prepared.commit_for_101();
-        let hooks = Arc::clone(&self.hooks);
-        let ws_limits = self.ws_limits;
-        let shutdown_notify = Arc::clone(&self.shutdown_notify);
-
-        let session_args = WsSessionArgs {
+        // Step 8: Commit `PreparedSession`, construct `SessionCleanupGuard` synchronously BEFORE
+        // `tokio::spawn`, and return HTTP `101 Switching Protocols`.
+        self.spawn_committed_session(
+            &mut prepared,
             on_upgrade,
             handshake_permit,
             socket_tracker,
             conn_abort,
-            supervisor,
-            worker_guard,
             verified_context,
-            hooks,
-            ws_limits,
-            shutdown_notify,
-            _ws_task_guard: ws_task_guard,
-        };
-
-        tokio::spawn(async move {
-            run_supervised_ws_session(session_args).await;
-        });
+        );
 
         Response::builder()
             .status(StatusCode::SWITCHING_PROTOCOLS)
@@ -641,13 +696,51 @@ impl SyntheticWebSocketIngress {
             })
     }
 
+    fn spawn_committed_session(
+        &self,
+        prepared: &mut PreparedSession,
+        on_upgrade: OnUpgrade,
+        handshake_permit: OwnedSemaphorePermit,
+        socket_tracker: Arc<SocketDropTracker>,
+        conn_abort: Arc<SignalFlag>,
+        verified_context: VerifiedConnectionContext,
+    ) {
+        let ws_task_guard = CounterGuard::increment(
+            Arc::clone(&self.ws_tasks_in_flight),
+            Arc::clone(&self.ws_tasks_notify),
+        );
+        let (supervisor, worker_guard, teardown_permit) = prepared.commit_for_101();
+        let cleanup_guard = SessionCleanupGuard::new(
+            supervisor,
+            verified_context,
+            Arc::clone(&self.hooks),
+            teardown_permit,
+            Arc::clone(&self.in_flight_teardown_ops),
+            Arc::clone(&self.in_flight_teardown_notify),
+        );
+        let session_args = WsSessionArgs {
+            on_upgrade,
+            handshake_permit,
+            socket_tracker,
+            conn_abort,
+            worker_guard,
+            ws_limits: self.ws_limits,
+            shutdown_notify: Arc::clone(&self.shutdown_notify),
+            cleanup_guard,
+            ws_task_guard,
+        };
+        tokio::spawn(async move {
+            run_supervised_ws_session(session_args).await;
+        });
+    }
+
     async fn run_bounded_pre_upgrade_auth(
         &self,
         head_req: Request<()>,
         connection_id: ConnectionId,
         coordinator: &Arc<InstanceDrainCoordinator>,
         auth_permit: OwnedSemaphorePermit,
-    ) -> Result<crate::auth::AuthorizedSyntheticUpgrade, Response<Full<Bytes>>> {
+    ) -> Result<AuthOpOutput, Response<Full<Bytes>>> {
         let auth_guard = CounterGuard::increment(
             Arc::clone(&self.in_flight_auth_ops),
             Arc::clone(&self.in_flight_auth_notify),
@@ -657,15 +750,29 @@ impl SyntheticWebSocketIngress {
 
         // Because `authorize_pre_upgrade` acquires zero leases/reservations (Option A), returning
         // `503` on `auth_deadline` guarantees a late authorization result can never acquire Core
-        // admission, while `auth_permit` and `auth_guard` remain held until the callback exits.
+        // admission. Binding `counter` before `permit` AND returning `AuthOpOutput` (with
+        // `auth_permit` declared before `counter`) guarantees `auth_permit` ALWAYS returns to
+        // `auth_op_semaphore` before `in_flight_auth_ops` decrements — on `Err`, panic unwind,
+        // or detached late `Ok` after `auth_deadline`.
         let auth_task = tokio::task::spawn_blocking(move || {
-            let _permit = auth_permit;
-            let _counter = auth_guard;
-            authenticator.authorize_pre_upgrade(&head_req, &connection_id, &coord_for_auth)
+            let counter = auth_guard;
+            let permit = auth_permit;
+            match authenticator.authorize_pre_upgrade(&head_req, &connection_id, &coord_for_auth) {
+                Ok(authorized) => Ok(AuthOpOutput {
+                    authorized,
+                    auth_permit: permit,
+                    counter,
+                }),
+                Err(err) => {
+                    drop(permit);
+                    drop(counter);
+                    Err(err)
+                }
+            }
         });
 
         match tokio::time::timeout(self.policy.limits.auth_deadline, auth_task).await {
-            Ok(Ok(Ok(auth))) => Ok(auth),
+            Ok(Ok(Ok(out))) => Ok(out),
             Ok(Ok(Err(err))) => Err(map_transport_error_to_http(&err)),
             Ok(Err(_join_err)) => Err(plain_text_response(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -679,6 +786,14 @@ impl SyntheticWebSocketIngress {
     }
 }
 
+/// Output of `run_bounded_pre_upgrade_auth` preserving strict permit-before-counter drop order
+/// even when Tokio drops a detached `Ok(...)` return value after `auth_deadline` expires.
+struct AuthOpOutput {
+    authorized: crate::auth::AuthorizedSyntheticUpgrade,
+    auth_permit: OwnedSemaphorePermit,
+    counter: CounterGuard,
+}
+
 impl fmt::Debug for SyntheticWebSocketIngress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SyntheticWebSocketIngress")
@@ -686,6 +801,10 @@ impl fmt::Debug for SyntheticWebSocketIngress {
             .field("ws_limits", &self.ws_limits)
             .field("active_calls", &self.active_calls)
             .field("in_flight_auth_ops", &self.in_flight_auth_operations())
+            .field(
+                "in_flight_teardown_ops",
+                &self.in_flight_teardown_operations(),
+            )
             .field("active_ws_tasks", &self.active_ws_tasks())
             .finish_non_exhaustive()
     }
@@ -693,21 +812,27 @@ impl fmt::Debug for SyntheticWebSocketIngress {
 
 /// RAII-guarded prepared pre-101 session.
 ///
-/// If the caller's async future (`handle_upgrade_request`) is cancelled while
-/// `admit_and_prepare_session` is running on the blocking pool, Tokio drops `PreparedSession`
-/// directly on the blocking thread; `Drop` immediately finishes the worker guard, closes the
-/// supervisor (with `post_101_committed == false` so cleanup releases `ActiveCallReservation`),
-/// and delivers `on_disconnect`, preventing any lease or active-call leak.
+/// Holds `_auth_permit`, `teardown_permit`, and `_admit_counter_guard` until either:
+/// - `commit_for_101()` hands ownership cleanly to `WsSessionArgs` / `SessionCleanupGuard`, OR
+/// - `Drop` executes rollback (`worker_guard.finish`, `supervisor.close`, `on_disconnect`) on
+///   the blocking thread if `handle_upgrade_request` was cancelled before Step 8, retaining all
+///   permits and counters until rollback + `on_disconnect` complete.
 struct PreparedSession {
     supervisor: Option<Arc<ConnectionSupervisor>>,
     worker_guard: Option<WorkerGuard>,
     post_101_committed: Arc<AtomicBool>,
     verified_context: VerifiedConnectionContext,
     hooks: Arc<HookRegistry>,
+    // Drop order (top-to-bottom): rollback finishes in `Drop::drop` while all permits and
+    // counter guard are alive, then permits return to semaphores BEFORE `_admit_counter_guard`
+    // decrements `in_flight_auth_ops` and wakes observers.
+    teardown_permit: Option<OwnedSemaphorePermit>,
+    _auth_permit: OwnedSemaphorePermit,
+    _admit_counter_guard: CounterGuard,
 }
 
 impl PreparedSession {
-    fn commit_for_101(&mut self) -> (Arc<ConnectionSupervisor>, WorkerGuard) {
+    fn commit_for_101(&mut self) -> (Arc<ConnectionSupervisor>, WorkerGuard, OwnedSemaphorePermit) {
         self.post_101_committed.store(true, Ordering::Release);
         let supervisor = self
             .supervisor
@@ -717,7 +842,11 @@ impl PreparedSession {
             .worker_guard
             .take()
             .expect("PreparedSession worker_guard present before commit");
-        (supervisor, worker_guard)
+        let teardown_permit = self
+            .teardown_permit
+            .take()
+            .expect("PreparedSession teardown_permit present before commit");
+        (supervisor, worker_guard, teardown_permit)
     }
 }
 
@@ -728,6 +857,8 @@ impl Drop for PreparedSession {
         }
         if let Some(supervisor) = self.supervisor.take() {
             // `post_101_committed` remains `false`, so cleanup knows HTTP 101 was never sent.
+            // `_auth_permit`, `teardown_permit`, and `_admit_counter_guard` remain held until
+            // rollback and `on_disconnect` complete.
             if let Ok(closed_outcome) = supervisor.close(TerminalReason::Cancelled) {
                 let disconnect_event = DisconnectEvent::new(
                     self.verified_context.connection_id(),
@@ -742,14 +873,16 @@ impl Drop for PreparedSession {
 
 /// Steps 3–7 of the transactional pre-upgrade chain, executed off Tokio worker threads.
 ///
-/// Any failure before returning `Ok(PreparedSession)` explicitly rolls back the Core
-/// `ConnectionSupervisor` (checking rollback outcome; never silently discarding errors)
-/// and leaves zero leaked leases or active-call reservations on clean rollback.
+/// Holds `auth_permit`, `teardown_permit`, and `admit_counter_guard` for the entire duration
+/// (and transfers them into `PreparedSession` on `Ok`, or drops them after rollback on `Err`).
 fn admit_and_prepare_session(
     ingress: &SyntheticWebSocketIngress,
     coordinator: &InstanceDrainCoordinator,
     verified_context: &VerifiedConnectionContext,
     socket_tracker: &Arc<SocketDropTracker>,
+    admit_counter_guard: CounterGuard,
+    auth_permit: OwnedSemaphorePermit,
+    teardown_permit: OwnedSemaphorePermit,
 ) -> Result<PreparedSession, TransportError> {
     // Step 3: Atomic Core admission under L1 -> L2.
     let supervisor = coordinator.admit_connection(verified_context.clone(), None)?;
@@ -842,9 +975,12 @@ fn admit_and_prepare_session(
     Ok(PreparedSession {
         supervisor: Some(supervisor),
         worker_guard: Some(worker_guard),
+        teardown_permit: Some(teardown_permit),
         post_101_committed,
         verified_context: verified_context.clone(),
         hooks: Arc::clone(&ingress.hooks),
+        _auth_permit: auth_permit,
+        _admit_counter_guard: admit_counter_guard,
     })
 }
 
@@ -856,81 +992,117 @@ fn rollback_supervisor_checked(supervisor: &ConnectionSupervisor, reason: Termin
     }
 }
 
+/// Arguments moved synchronously into `tokio::spawn(run_supervised_ws_session(...))`.
+///
+/// **Explicit Rust struct field drop order (top-to-bottom):**
+/// `on_upgrade`, `handshake_permit`, and `worker_guard` drop FIRST, then `cleanup_guard`
+/// increments `in_flight_teardown_ops` and submits tracked blocking cleanup, and ONLY THEN
+/// `ws_task_guard` decrements `ws_tasks_in_flight` — eliminating any `(0, 0, 0)` handoff gap
+/// on pre-first-poll task abort (P1-B).
 struct WsSessionArgs {
     on_upgrade: OnUpgrade,
     handshake_permit: OwnedSemaphorePermit,
     socket_tracker: Arc<SocketDropTracker>,
     conn_abort: Arc<SignalFlag>,
-    supervisor: Arc<ConnectionSupervisor>,
     worker_guard: WorkerGuard,
-    verified_context: VerifiedConnectionContext,
-    hooks: Arc<HookRegistry>,
     ws_limits: WebSocketSessionLimits,
     shutdown_notify: Arc<Notify>,
-    _ws_task_guard: CounterGuard,
+    cleanup_guard: SessionCleanupGuard,
+    ws_task_guard: CounterGuard,
 }
 
-/// Panic/abort safety guard ensuring `supervisor.close(...)` + `on_disconnect` still execute on
-/// the blocking pool if `run_supervised_ws_session` unwinds unexpectedly before Step 11.
-struct SessionPanicCleanupGuard {
+/// Cancellation- and panic-safe blocking cleanup owner constructed BEFORE `tokio::spawn` (P1-B).
+///
+/// Tracks every blocking `supervisor.close` + `on_disconnect` operation in
+/// `in_flight_teardown_ops` BEFORE handing it to `spawn_blocking`, and retains the pre-reserved
+/// `teardown_permit` until `supervisor.close` and `on_disconnect` actually finish.
+struct SessionCleanupGuard {
     supervisor: Option<Arc<ConnectionSupervisor>>,
     verified_context: Option<VerifiedConnectionContext>,
     hooks: Option<Arc<HookRegistry>>,
+    teardown_permit: Option<OwnedSemaphorePermit>,
+    in_flight_teardown_ops: Arc<AtomicUsize>,
+    in_flight_teardown_notify: Arc<Notify>,
 }
 
-impl SessionPanicCleanupGuard {
-    fn disarm(&mut self) {
-        let _ = self.supervisor.take();
-        let _ = self.verified_context.take();
-        let _ = self.hooks.take();
+impl SessionCleanupGuard {
+    fn new(
+        supervisor: Arc<ConnectionSupervisor>,
+        verified_context: VerifiedConnectionContext,
+        hooks: Arc<HookRegistry>,
+        teardown_permit: OwnedSemaphorePermit,
+        in_flight_teardown_ops: Arc<AtomicUsize>,
+        in_flight_teardown_notify: Arc<Notify>,
+    ) -> Self {
+        Self {
+            supervisor: Some(supervisor),
+            verified_context: Some(verified_context),
+            hooks: Some(hooks),
+            teardown_permit: Some(teardown_permit),
+            in_flight_teardown_ops,
+            in_flight_teardown_notify,
+        }
+    }
+
+    /// Disarm `Drop` and submit tracked blocking cleanup (`supervisor.close` + `on_disconnect`).
+    ///
+    /// Increments `in_flight_teardown_ops` synchronously BEFORE `spawn_blocking`, so even if the
+    /// caller cancels `.await` on the returned `JoinHandle`, the counter and `teardown_permit`
+    /// stay held until the blocking closure finishes.
+    fn dispatch_blocking_cleanup(
+        &mut self,
+        reason: TerminalReason,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let supervisor = self.supervisor.take()?;
+        let verified_context = self.verified_context.take()?;
+        let hooks = self.hooks.take()?;
+        let teardown_permit = self.teardown_permit.take()?;
+        let teardown_counter = CounterGuard::increment(
+            Arc::clone(&self.in_flight_teardown_ops),
+            Arc::clone(&self.in_flight_teardown_notify),
+        );
+        Some(tokio::task::spawn_blocking(move || {
+            // Local reverse-drop order: `_permit` drops BEFORE `_counter`, so semaphore permits
+            // are guaranteed visible to observers the instant `in_flight_teardown_ops` reaches 0.
+            let _counter = teardown_counter;
+            let _permit = teardown_permit;
+            if let Ok(closed_outcome) = supervisor.close(reason) {
+                let disconnect_event = DisconnectEvent::new(
+                    verified_context.connection_id(),
+                    ConnectionKind::Call,
+                    &closed_outcome,
+                );
+                let _ = hooks.run_on_disconnect(&disconnect_event);
+            }
+        }))
     }
 }
 
-impl Drop for SessionPanicCleanupGuard {
+impl Drop for SessionCleanupGuard {
     fn drop(&mut self) {
-        if let (Some(supervisor), Some(verified_context), Some(hooks)) = (
-            self.supervisor.take(),
-            self.verified_context.take(),
-            self.hooks.take(),
-        ) {
-            drop(tokio::task::spawn_blocking(move || {
-                if let Ok(closed_outcome) = supervisor.close(TerminalReason::WorkerFailed) {
-                    let disconnect_event = DisconnectEvent::new(
-                        verified_context.connection_id(),
-                        ConnectionKind::Call,
-                        &closed_outcome,
-                    );
-                    let _ = hooks.run_on_disconnect(&disconnect_event);
-                }
-            }));
+        if let Some(handle) = self.dispatch_blocking_cleanup(TerminalReason::WorkerFailed) {
+            drop(handle);
         }
     }
 }
 
 /// Steps 9–11: Single supervised session task owning `OnUpgrade` -> `WebSocketStream` ->
-/// verified `TrackedTcpStream` drop -> `WorkerGuard::finish` -> `supervisor.close` ->
+/// verified `TrackedTcpStream` drop -> `WorkerGuard::finish` -> tracked `supervisor.close` ->
 /// `on_disconnect`.
 async fn run_supervised_ws_session(args: WsSessionArgs) {
-    let WsSessionArgs {
-        on_upgrade,
-        handshake_permit,
-        socket_tracker,
-        conn_abort,
-        supervisor,
-        worker_guard,
-        verified_context,
-        hooks,
-        ws_limits,
-        shutdown_notify,
-        _ws_task_guard,
-    } = args;
-
-    // Declared first so any panic drops `ws` and `worker_guard` before triggering cleanup.
-    let mut panic_guard = SessionPanicCleanupGuard {
-        supervisor: Some(Arc::clone(&supervisor)),
-        verified_context: Some(verified_context.clone()),
-        hooks: Some(Arc::clone(&hooks)),
-    };
+    // Local reverse-drop order (bottom-to-top): `ws`, `on_upgrade`, and `worker_guard` drop
+    // FIRST, then `cleanup_guard` increments `in_flight_teardown_ops` and submits tracked
+    // blocking cleanup, and `_ws_task_guard` decrements `ws_tasks_in_flight` LAST — zero
+    // `(0, 0, 0)` accounting gap on panic or cancellation!
+    let _ws_task_guard = args.ws_task_guard;
+    let mut cleanup_guard = args.cleanup_guard;
+    let on_upgrade = args.on_upgrade;
+    let handshake_permit = args.handshake_permit;
+    let socket_tracker = args.socket_tracker;
+    let conn_abort = args.conn_abort;
+    let worker_guard = args.worker_guard;
+    let ws_limits = args.ws_limits;
+    let shutdown_notify = args.shutdown_notify;
 
     let cancel_token = worker_guard.cancellation_token();
 
@@ -980,12 +1152,14 @@ async fn run_supervised_ws_session(args: WsSessionArgs) {
                 .await;
             if dropped {
                 match upgrade_result {
-                    UpgradeOutcome::Cancelled => {
+                    UpgradeOutcome::Cancelled | UpgradeOutcome::Failed => {
+                        // Client closed TCP or drain cancelled before upgrade completed, AND
+                        // `TrackedTcpStream` drop is confirmed: close cleanly without marking
+                        // the server instance unresolved.
                         (WorkerExitStatus::Cancelled, TerminalReason::Cancelled)
                     }
-                    UpgradeOutcome::TimedOut => (WorkerExitStatus::Failed, TerminalReason::Timeout),
-                    UpgradeOutcome::Failed | UpgradeOutcome::Upgraded(_) => {
-                        (WorkerExitStatus::Failed, TerminalReason::WorkerFailed)
+                    UpgradeOutcome::TimedOut | UpgradeOutcome::Upgraded(_) => {
+                        (WorkerExitStatus::Failed, TerminalReason::Timeout)
                     }
                 }
             } else {
@@ -999,21 +1173,10 @@ async fn run_supervised_ws_session(args: WsSessionArgs) {
     // Step 10: Complete worker obligation ONLY AFTER transport drop verification.
     let _ = worker_guard.finish(exit_status);
 
-    // Step 11: Disarm panic guard and offload `supervisor.close(...)` + `on_disconnect` hook.
-    panic_guard.disarm();
-    let sup_for_close = Arc::clone(&supervisor);
-    let _ = tokio::task::spawn_blocking(move || {
-        let outcome = sup_for_close.close(terminal_reason);
-        if let Ok(closed_outcome) = outcome {
-            let disconnect_event = DisconnectEvent::new(
-                verified_context.connection_id(),
-                ConnectionKind::Call,
-                &closed_outcome,
-            );
-            let _ = hooks.run_on_disconnect(&disconnect_event);
-        }
-    })
-    .await;
+    // Step 11: Dispatch tracked blocking `supervisor.close(...)` + `on_disconnect` hook.
+    if let Some(handle) = cleanup_guard.dispatch_blocking_cleanup(terminal_reason) {
+        let _ = handle.await;
+    }
 }
 
 enum UpgradeOutcome {
@@ -1128,15 +1291,21 @@ async fn drive_ws_control_loop(
                         return (WorkerExitStatus::Normal, TerminalReason::Normal);
                     }
                     Some(Err(err)) => {
-                        let (code, reason_text) = match err {
-                            WsError::Capacity(_) => (CloseCode::Size, "message too big"),
-                            WsError::Utf8(_) => (CloseCode::Invalid, "invalid utf-8 payload"),
-                            WsError::Protocol(_) => (CloseCode::Protocol, "protocol error"),
-                            _ => {
-                                return (WorkerExitStatus::Failed, TerminalReason::WorkerFailed);
+                        match err {
+                            WsError::Capacity(_) => {
+                                send_bounded_close(ws, CloseCode::Size, "message too big", limits.close_timeout).await;
                             }
-                        };
-                        send_bounded_close(ws, code, reason_text, limits.close_timeout).await;
+                            WsError::Utf8(_) => {
+                                send_bounded_close(ws, CloseCode::Invalid, "invalid utf-8 payload", limits.close_timeout).await;
+                            }
+                            WsError::Protocol(_) => {
+                                send_bounded_close(ws, CloseCode::Protocol, "protocol error", limits.close_timeout).await;
+                            }
+                            // Peer abrupt TCP disconnect (`ConnectionClosed`, `AlreadyClosed`,
+                            // `Io(ConnectionReset/UnexpectedEof)`): transport will be dropped
+                            // and drop-verified immediately after this loop returns.
+                            _ => {}
+                        }
                         return (WorkerExitStatus::Normal, TerminalReason::Normal);
                     }
                     None => {
@@ -1254,5 +1423,304 @@ impl Drop for CounterGuard {
     fn drop(&mut self) {
         self.counter.fetch_sub(1, Ordering::AcqRel);
         self.notify.notify_waiters();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine;
+    use hmac::{Hmac, KeyInit, Mac};
+    use kaiwen_core::config::CoreConfig;
+    use kaiwen_core::draining::DrainPolicy;
+    use kaiwen_core::hooks::{ConnectionHook, HookName};
+    use kaiwen_core::lifecycle::LifecyclePolicy;
+    use sha2::Sha256;
+    use std::sync::Barrier;
+
+    use crate::limits::TransportResourceLimits;
+    use crate::replay::ReplayCache;
+    use crate::tokens::{Clock, SyntheticTokenVerifier};
+
+    const UNIT_SECRET: &[u8] = b"gw22b-r1-unit-fault-injection-secret-01234";
+
+    struct UnitClock;
+    impl Clock for UnitClock {
+        fn now_unix_seconds(&self) -> f64 {
+            1_700_000_050.0
+        }
+    }
+
+    struct BlockingDisconnectHook {
+        entered: Arc<Barrier>,
+        release: Arc<Barrier>,
+    }
+    impl ConnectionHook for BlockingDisconnectHook {
+        fn on_disconnect(&self, _event: &DisconnectEvent<'_>) {
+            self.entered.wait();
+            self.release.wait();
+        }
+    }
+
+    fn make_unit_ingress(
+        hooks: Arc<HookRegistry>,
+        max_auth: usize,
+    ) -> (
+        Arc<InstanceDrainCoordinator>,
+        Arc<SyntheticWebSocketIngress>,
+    ) {
+        let coord = Arc::new(InstanceDrainCoordinator::from_config(
+            &CoreConfig::default(),
+            DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+            LifecyclePolicy::default(),
+        ));
+        let limits = TransportResourceLimits {
+            max_concurrent_auth_operations: max_auth,
+            ..TransportResourceLimits::default()
+        };
+        let policy = HandshakePolicy {
+            synthetic_ingress_enabled: true,
+            enforce_call_exclusivity: true,
+            enforce_replay_protection: true,
+            limits,
+        };
+        let replay = Arc::new(ReplayCache::new(limits.max_replay_cache_entries).unwrap());
+        let verifier = Arc::new(
+            SyntheticTokenVerifier::new(UNIT_SECRET.to_vec(), Some(replay), Arc::new(UnitClock))
+                .unwrap(),
+        );
+        let auth = Arc::new(
+            SyntheticPreUpgradeAuthenticator::new(policy, verifier, Arc::clone(&hooks)).unwrap(),
+        );
+        let active_calls =
+            Arc::new(ActiveCallRegistry::new(limits.max_active_call_reservations).unwrap());
+        let ingress = Arc::new(
+            SyntheticWebSocketIngress::new(
+                policy,
+                auth,
+                active_calls,
+                hooks,
+                WebSocketSessionLimits::default(),
+            )
+            .unwrap(),
+        );
+        (coord, ingress)
+    }
+
+    fn unit_verified_context(
+        ingress: &SyntheticWebSocketIngress,
+        coord: &InstanceDrainCoordinator,
+        call: &str,
+        jti: &str,
+    ) -> VerifiedConnectionContext {
+        let payload = format!(
+            r#"{{"pvd":"p","tnt":"t-unit","cll":"{call}","scp":["voice.stream"],"iat":1700000000,"exp":1700000300,"jti":"{jti}"}}"#
+        );
+        let payload_b64 = URL_SAFE_NO_PAD.encode(payload.as_bytes());
+        let mut mac = Hmac::<Sha256>::new_from_slice(UNIT_SECRET).unwrap();
+        mac.update(payload_b64.as_bytes());
+        let sig_b64 = URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+        let tok = format!("{payload_b64}.{sig_b64}");
+        let req = Request::builder()
+            .method("GET")
+            .uri("/ws/synthetic/v1")
+            .version(http::Version::HTTP_11)
+            .header(header::UPGRADE, "websocket")
+            .header(header::CONNECTION, "Upgrade")
+            .header(header::SEC_WEBSOCKET_VERSION, "13")
+            .header(header::SEC_WEBSOCKET_KEY, "dGhlIHNhbXBsZSBub25jZQ==")
+            .header(header::AUTHORIZATION, format!("Bearer {tok}"))
+            .body(())
+            .unwrap();
+        ingress
+            .authenticator
+            .authorize_pre_upgrade(
+                &req,
+                &ConnectionId::new(format!("conn-{jti}")).unwrap(),
+                coord,
+            )
+            .unwrap()
+            .verified_context
+    }
+
+    /// P1-B + P2: Dropping a future holding `SessionCleanupGuard` BEFORE its first poll (or
+    /// unwinding via panic) must still submit tracked blocking cleanup in `in_flight_teardown_ops`
+    /// and retain `teardown_permit` until `on_disconnect` completes.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn gw22b_r1_p1b_abort_before_first_poll_tracks_blocking_cleanup() {
+        let entered = Arc::new(Barrier::new(2));
+        let release = Arc::new(Barrier::new(2));
+        let hooks = Arc::new(HookRegistry::new());
+        hooks
+            .register(
+                HookName::new("unit-blk-disc").unwrap(),
+                Arc::new(BlockingDisconnectHook {
+                    entered: Arc::clone(&entered),
+                    release: Arc::clone(&release),
+                }),
+            )
+            .unwrap();
+
+        let (coord, ingress) = make_unit_ingress(hooks, 1);
+        let ctx = unit_verified_context(&ingress, &coord, "c-prepoll", "j-prepoll");
+        let tracker = Arc::new(SocketDropTracker::new());
+        let auth_permit = Arc::clone(&ingress.auth_op_semaphore)
+            .try_acquire_owned()
+            .unwrap();
+        let td_permit = Arc::clone(&ingress.teardown_op_semaphore)
+            .try_acquire_owned()
+            .unwrap();
+        let admit_guard = CounterGuard::increment(
+            Arc::clone(&ingress.in_flight_auth_ops),
+            Arc::clone(&ingress.in_flight_auth_notify),
+        );
+        let mut prepared = admit_and_prepare_session(
+            &ingress,
+            &coord,
+            &ctx,
+            &tracker,
+            admit_guard,
+            auth_permit,
+            td_permit,
+        )
+        .unwrap();
+        let (supervisor, worker_guard, teardown_permit) = prepared.commit_for_101();
+        drop(prepared);
+
+        // Simulate socket dropped before unpolled `run_supervised_ws_session(args)` is dropped.
+        tracker.mark_dropped();
+        let cleanup_guard = SessionCleanupGuard::new(
+            supervisor,
+            ctx,
+            Arc::clone(&ingress.hooks),
+            teardown_permit,
+            Arc::clone(&ingress.in_flight_teardown_ops),
+            Arc::clone(&ingress.in_flight_teardown_notify),
+        );
+        let ws_task_guard = CounterGuard::increment(
+            Arc::clone(&ingress.ws_tasks_in_flight),
+            Arc::clone(&ingress.ws_tasks_notify),
+        );
+        let handshake_permit = Arc::clone(&ingress.pending_handshake_semaphore)
+            .try_acquire_owned()
+            .unwrap();
+        let mut dummy_req = Request::new(());
+        let on_upgrade = hyper::upgrade::on(&mut dummy_req);
+        let session_args = WsSessionArgs {
+            on_upgrade,
+            handshake_permit,
+            socket_tracker: tracker,
+            conn_abort: Arc::new(SignalFlag::new()),
+            worker_guard,
+            ws_limits: ingress.ws_limits,
+            shutdown_notify: Arc::clone(&ingress.shutdown_notify),
+            cleanup_guard,
+            ws_task_guard,
+        };
+
+        // Construct the actual production `run_supervised_ws_session` future and drop it WITHOUT
+        // ever polling it (exact pre-first-poll cancellation model exercising `WsSessionArgs`!).
+        let unpolled = run_supervised_ws_session(session_args);
+        drop(unpolled);
+
+        // Wait until `on_disconnect` is running on the blocking pool.
+        tokio::task::spawn_blocking(move || entered.wait())
+            .await
+            .unwrap();
+
+        // While `on_disconnect` is blocked, `in_flight_teardown_ops == 1`, `teardown_permit == 0`,
+        // and `wait_for_in_flight_work` MUST report remaining teardown work!
+        assert_eq!(ingress.in_flight_teardown_operations(), 1);
+        assert_eq!(ingress.available_teardown_operation_permits(), 0);
+        assert_eq!(
+            ingress
+                .wait_for_in_flight_work(Duration::from_millis(20))
+                .await,
+            (0, 1, 0)
+        );
+
+        // Release `on_disconnect`: counters return to 0 and permit returns to 1.
+        tokio::task::spawn_blocking(move || release.wait())
+            .await
+            .unwrap();
+        assert_eq!(
+            ingress
+                .wait_for_in_flight_work(Duration::from_secs(2))
+                .await,
+            (0, 0, 0)
+        );
+        assert_eq!(ingress.available_teardown_operation_permits(), 1);
+        assert_eq!(coord.admission_snapshot().unwrap().active_connections, 0);
+        assert_eq!(ingress.active_calls().len().unwrap(), 0);
+    }
+
+    /// P2 fault injection on the actual transport `admit_and_prepare_session` + `commit_for_101`
+    /// + `SessionCleanupGuard` path: if `SocketDropTracker` is NOT dropped when cleanup runs
+    /// post-101, BOTH the Core capacity lease and `ActiveCallReservation` remain retained.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn gw22b_r1_p2_post_101_unconfirmed_socket_retains_lease_and_call() {
+        let hooks = Arc::new(HookRegistry::new());
+        let (coord, ingress) = make_unit_ingress(hooks, 2);
+        let ctx = unit_verified_context(&ingress, &coord, "c-unconf", "j-unconf");
+        let tracker = Arc::new(SocketDropTracker::new());
+
+        let auth_permit = Arc::clone(&ingress.auth_op_semaphore)
+            .try_acquire_owned()
+            .unwrap();
+        let td_permit = Arc::clone(&ingress.teardown_op_semaphore)
+            .try_acquire_owned()
+            .unwrap();
+        let admit_guard = CounterGuard::increment(
+            Arc::clone(&ingress.in_flight_auth_ops),
+            Arc::clone(&ingress.in_flight_auth_notify),
+        );
+        let mut prepared = admit_and_prepare_session(
+            &ingress,
+            &coord,
+            &ctx,
+            &tracker,
+            admit_guard,
+            auth_permit,
+            td_permit,
+        )
+        .unwrap();
+        let (supervisor, worker_guard, teardown_permit) = prepared.commit_for_101();
+        drop(prepared);
+
+        // Simulate session task panic while `tracker.is_dropped() == false` (socket still live!).
+        let cleanup_guard = SessionCleanupGuard::new(
+            supervisor,
+            ctx.clone(),
+            Arc::clone(&ingress.hooks),
+            teardown_permit,
+            Arc::clone(&ingress.in_flight_teardown_ops),
+            Arc::clone(&ingress.in_flight_teardown_notify),
+        );
+        let handle = tokio::spawn(async move {
+            let _cg = cleanup_guard;
+            let _wg = worker_guard;
+            panic!("intentional session task panic before socket drop");
+        });
+        assert!(handle.await.is_err());
+
+        // Tracked blocking cleanup finishes, but because `tracker.is_dropped() == false`, BOTH
+        // Core capacity lease and ActiveCallReservation MUST remain retained!
+        assert_eq!(
+            ingress
+                .wait_for_in_flight_work(Duration::from_secs(2))
+                .await,
+            (0, 0, 0)
+        );
+        assert_eq!(coord.admission_snapshot().unwrap().active_connections, 1);
+        assert_eq!(ingress.active_calls().len().unwrap(), 1);
+        assert_eq!(
+            ingress.active_calls().acquire(
+                ctx.tenant_id().clone(),
+                ctx.call_id().clone(),
+                ConnectionId::new("conn-hijack-p2").unwrap(),
+            ),
+            Err(TransportError::ActiveCallConflict)
+        );
     }
 }

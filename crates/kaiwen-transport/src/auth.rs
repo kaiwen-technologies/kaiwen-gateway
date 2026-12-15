@@ -145,6 +145,24 @@ impl SyntheticPreUpgradeAuthenticator {
         })
     }
 
+    /// Configured handshake policy enforced by this authenticator.
+    #[must_use]
+    pub const fn policy(&self) -> &HandshakePolicy {
+        &self.policy
+    }
+
+    /// Underlying synthetic token verifier.
+    #[must_use]
+    pub const fn verifier(&self) -> &Arc<SyntheticTokenVerifier> {
+        &self.verifier
+    }
+
+    /// Underlying hook registry used for `before_connect` and `after_authorize`.
+    #[must_use]
+    pub const fn hooks(&self) -> &Arc<HookRegistry> {
+        &self.hooks
+    }
+
     /// Execute the fail-closed pre-upgrade authentication and authorization sequence without
     /// acquiring unowned capacity leases or active-call reservations:
     /// 1. RFC 6455 opening-handshake validation (BEFORE token consumption).

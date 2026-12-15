@@ -653,14 +653,14 @@ where
     // 4. Await authoritative Core drain completion (never abandon an in-flight drain task).
     let drain_join = drain_task.await;
 
-    // 5. Verify zero remaining in-flight blocking auth ops or live WebSocket tasks before
-    //    allowing `ShutdownOutcome::Clean`.
-    let (rem_auth, rem_ws) = if let Some(ingress) = state.synthetic_ws_ingress() {
+    // 5. Verify zero remaining in-flight blocking auth/admission ops, blocking teardown ops,
+    //    or live WebSocket tasks before allowing `ShutdownOutcome::Clean`.
+    let (rem_auth, rem_teardown, rem_ws) = if let Some(ingress) = state.synthetic_ws_ingress() {
         ingress
             .wait_for_in_flight_work(http_abort_reconcile_timeout)
             .await
     } else {
-        (0, 0)
+        (0, 0, 0)
     };
 
     if http_teardown.tasks_unreconciled > 0 {
@@ -670,16 +670,31 @@ where
         };
     }
 
-    if rem_auth > 0 || rem_ws > 0 {
+    if rem_auth > 0 || rem_teardown > 0 || rem_ws > 0 {
         state.mark_shutdown_failed();
         return ShutdownOutcome::DrainFailed {
-            reason: "in-flight authentication or WebSocket tasks did not complete within bounded timeout",
+            reason: "in-flight blocking lifecycle or WebSocket tasks did not complete within bounded timeout",
         };
     }
 
+    // 6. Verify transport resource inventories (active calls + HTTP/handshake permits) match
+    //    a truly clean shutdown before publishing `ShutdownOutcome::Clean`.
+    let transport_clean = state.synthetic_ws_ingress().is_none_or(|ingress| {
+        let limits = ingress.policy().limits;
+        ingress.active_calls().len() == Ok(0)
+            && ingress.available_http_connection_permits() == limits.max_concurrent_http_connections
+            && ingress.available_pending_handshake_permits() == limits.max_pending_handshakes
+            && ingress.available_auth_operation_permits() == limits.max_concurrent_auth_operations
+            && ingress.available_teardown_operation_permits()
+                == limits.max_concurrent_auth_operations
+    });
+
     match drain_join {
         Ok(Ok(report)) => {
-            if report.unresolved_connections == 0 && report.active_leases_remaining == 0 {
+            if report.unresolved_connections == 0
+                && report.active_leases_remaining == 0
+                && transport_clean
+            {
                 state.mark_stopped();
                 ShutdownOutcome::Clean {
                     report,

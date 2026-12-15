@@ -371,10 +371,11 @@ async fn gw22b_live_ws_rejects_deferred_malformed_forged_expired_replayed_and_sc
     );
     assert_eq!(srv.ingress.active_calls().len().unwrap(), 0);
     srv.shutdown.trigger();
-    assert!(matches!(
-        srv.join.await.unwrap().unwrap(),
-        ShutdownOutcome::Clean { .. }
-    ));
+    let outcome = srv.join.await.unwrap().unwrap();
+    assert!(
+        matches!(outcome, ShutdownOutcome::Clean { .. }),
+        "expected Clean, got {outcome:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -446,10 +447,11 @@ async fn gw22b_live_ws_active_call_exclusivity_cross_tenant_and_capacity_readine
 
     // Duplicate active-call collision on a higher-per-tenant server returns 403 and rolls back Core.
     srv.shutdown.trigger();
-    assert!(matches!(
-        srv.join.await.unwrap().unwrap(),
-        ShutdownOutcome::Clean { .. }
-    ));
+    let outcome = srv.join.await.unwrap().unwrap();
+    assert!(
+        matches!(outcome, ShutdownOutcome::Clean { .. }),
+        "expected Clean, got {outcome:?}"
+    );
 
     let srv2 = spawn_live_server(
         5,
@@ -577,10 +579,11 @@ async fn gw22b_live_ws_frames_binary_text_deferred_oversized_and_idle_timeout() 
 
     wait_until_zero_leases(&srv.coord, &srv.ingress).await;
     srv.shutdown.trigger();
-    assert!(matches!(
-        srv.join.await.unwrap().unwrap(),
-        ShutdownOutcome::Clean { .. }
-    ));
+    let outcome = srv.join.await.unwrap().unwrap();
+    assert!(
+        matches!(outcome, ShutdownOutcome::Clean { .. }),
+        "expected Clean, got {outcome:?}"
+    );
 }
 
 struct VetoOnConnectedHook;
@@ -761,10 +764,11 @@ async fn gw22b_live_ws_runtime_bounds_tcp_auth_saturation_and_blocking_auth_dead
     assert_eq!(srv.ingress.active_calls().len().unwrap(), 0);
 
     srv.shutdown.trigger();
-    assert!(matches!(
-        srv.join.await.unwrap().unwrap(),
-        ShutdownOutcome::Clean { .. }
-    ));
+    let outcome = srv.join.await.unwrap().unwrap();
+    assert!(
+        matches!(outcome, ShutdownOutcome::Clean { .. }),
+        "expected Clean, got {outcome:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1159,10 +1163,11 @@ async fn gw22b_p0_client_disconnect_during_on_connected_does_not_leak_lease_or_c
     wait_until_zero_leases(&srv.coord, &srv.ingress).await;
     assert_eq!(srv.ingress.in_flight_auth_operations(), 0);
     srv.shutdown.trigger();
-    assert!(matches!(
-        srv.join.await.unwrap().unwrap(),
-        ShutdownOutcome::Clean { .. }
-    ));
+    let outcome = srv.join.await.unwrap().unwrap();
+    assert!(
+        matches!(outcome, ShutdownOutcome::Clean { .. }),
+        "expected Clean, got {outcome:?}"
+    );
 }
 
 /// P1 regression: concurrent `begin_drain()` during `on_connected` (before HTTP 101 is ever sent)
@@ -1224,4 +1229,258 @@ async fn gw22b_p1_concurrent_drain_during_on_connected_returns_clean_not_unresol
         0
     );
     assert_eq!(srv.ingress.active_calls().len().unwrap(), 0);
+}
+
+#[test]
+fn gw22b_r1_p1c_rejects_inconsistent_config_and_equal_ws_write_buffers() {
+    // 1. Equal write_buffer_size == max_write_buffer_size must be rejected before live WS panic.
+    let equal_bufs = WebSocketSessionLimits {
+        write_buffer_size: 16 * 1024,
+        max_write_buffer_size: 16 * 1024,
+        ..WebSocketSessionLimits::default()
+    };
+    assert!(equal_bufs.validate().is_err());
+
+    // 2. Weak authenticator (replay disabled) rejected by strict ingress policy.
+    let weak_policy = HandshakePolicy {
+        synthetic_ingress_enabled: true,
+        enforce_call_exclusivity: true,
+        enforce_replay_protection: false,
+        limits: TransportResourceLimits::default(),
+    };
+    let hooks_a = Arc::new(HookRegistry::new());
+    let weak_auth = Arc::new(
+        SyntheticPreUpgradeAuthenticator::new(
+            weak_policy,
+            Arc::new(
+                SyntheticTokenVerifier::new(TEST_SECRET.to_vec(), None, Arc::new(FixedClock))
+                    .unwrap(),
+            ),
+            Arc::clone(&hooks_a),
+        )
+        .unwrap(),
+    );
+    let strict_policy = HandshakePolicy {
+        synthetic_ingress_enabled: true,
+        enforce_call_exclusivity: true,
+        enforce_replay_protection: true,
+        limits: TransportResourceLimits::default(),
+    };
+    assert!(SyntheticWebSocketIngress::new(
+        strict_policy,
+        weak_auth,
+        Arc::new(ActiveCallRegistry::with_default_capacity()),
+        Arc::clone(&hooks_a),
+        WebSocketSessionLimits::default(),
+    )
+    .is_err());
+
+    // 3. Mismatched ReplayCache capacity, ActiveCallRegistry capacity, and HookRegistry rejected.
+    let wrong_replay_verifier = Arc::new(
+        SyntheticTokenVerifier::new(
+            TEST_SECRET.to_vec(),
+            Some(Arc::new(ReplayCache::new(42).unwrap())),
+            Arc::new(FixedClock),
+        )
+        .unwrap(),
+    );
+    let auth_wrong_replay = Arc::new(
+        SyntheticPreUpgradeAuthenticator::new(
+            strict_policy,
+            wrong_replay_verifier,
+            Arc::clone(&hooks_a),
+        )
+        .unwrap(),
+    );
+    assert!(SyntheticWebSocketIngress::new(
+        strict_policy,
+        auth_wrong_replay,
+        Arc::new(ActiveCallRegistry::with_default_capacity()),
+        Arc::clone(&hooks_a),
+        WebSocketSessionLimits::default(),
+    )
+    .is_err());
+
+    let valid_verifier = Arc::new(
+        SyntheticTokenVerifier::new(
+            TEST_SECRET.to_vec(),
+            Some(Arc::new(ReplayCache::with_default_capacity())),
+            Arc::new(FixedClock),
+        )
+        .unwrap(),
+    );
+    let valid_auth = Arc::new(
+        SyntheticPreUpgradeAuthenticator::new(strict_policy, valid_verifier, Arc::clone(&hooks_a))
+            .unwrap(),
+    );
+    // Mismatched ActiveCallRegistry capacity.
+    assert!(SyntheticWebSocketIngress::new(
+        strict_policy,
+        Arc::clone(&valid_auth),
+        Arc::new(ActiveCallRegistry::new(7).unwrap()),
+        Arc::clone(&hooks_a),
+        WebSocketSessionLimits::default(),
+    )
+    .is_err());
+    // Mismatched HookRegistry instance.
+    assert!(SyntheticWebSocketIngress::new(
+        strict_policy,
+        valid_auth,
+        Arc::new(ActiveCallRegistry::with_default_capacity()),
+        Arc::new(HookRegistry::new()),
+        WebSocketSessionLimits::default(),
+    )
+    .is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gw22b_r1_p1a_bounds_blocking_admission_work_to_configured_limit() {
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let hooks = Arc::new(HookRegistry::new());
+    hooks
+        .register(
+            HookName::new("p1a-block-on-conn").unwrap(),
+            Arc::new(BarrierOnConnectedHook {
+                entered: Arc::clone(&entered),
+                release: Arc::clone(&release),
+            }),
+        )
+        .unwrap();
+
+    let limits = TransportResourceLimits {
+        max_concurrent_http_connections: 4,
+        max_pending_handshakes: 4,
+        max_concurrent_auth_operations: 1,
+        ..TransportResourceLimits::default()
+    };
+    let srv = spawn_live_server(4, 4, limits, WebSocketSessionLimits::default(), hooks).await;
+
+    // Request 1 enters blocking `on_connected` (retains the sole auth/admission permit).
+    let addr = srv.addr;
+    let tok1 = valid_token("t-p1a", "c-p1a-1", "jti-p1a-1");
+    let mut raw1 = TcpStream::connect(addr).await.unwrap();
+    let req1_bytes = format!(
+        "GET /ws/synthetic/v1 HTTP/1.1\r\nHost: {addr}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nAuthorization: Bearer {tok1}\r\n\r\n"
+    );
+    raw1.write_all(req1_bytes.as_bytes()).await.unwrap();
+    tokio::task::spawn_blocking(move || entered.wait())
+        .await
+        .unwrap();
+
+    // While Request 1 is blocked inside `on_connected`, auth_op_semaphore == 0 and peak == 1.
+    assert_eq!(srv.ingress.available_auth_operation_permits(), 0);
+    assert_eq!(srv.ingress.in_flight_auth_operations(), 1);
+    let res2 = connect_ws(
+        addr,
+        "/ws/synthetic/v1",
+        Some(&valid_token("t-p1a", "c-p1a-2", "jti-p1a-2")),
+    )
+    .await;
+    assert!(matches!(res2, Err(WsError::Http(r)) if r.status() == StatusCode::SERVICE_UNAVAILABLE));
+
+    drop(raw1);
+    tokio::task::spawn_blocking(move || release.wait())
+        .await
+        .unwrap();
+    wait_until_zero_leases(&srv.coord, &srv.ingress).await;
+    assert_eq!(srv.ingress.available_auth_operation_permits(), 1);
+    assert_eq!(srv.ingress.in_flight_auth_operations(), 0);
+    srv.shutdown.trigger();
+    let outcome = srv.join.await.unwrap().unwrap();
+    assert!(
+        matches!(outcome, ShutdownOutcome::Clean { .. }),
+        "expected Clean, got {outcome:?}"
+    );
+}
+
+struct BarrierOnDisconnectHook {
+    entered: Arc<Barrier>,
+    release: Arc<Barrier>,
+}
+impl ConnectionHook for BarrierOnDisconnectHook {
+    fn on_disconnect(&self, _event: &kaiwen_core::hooks::DisconnectEvent<'_>) {
+        self.entered.wait();
+        self.release.wait();
+    }
+}
+
+/// P1-A + P1-B: Blocking `on_disconnect` retains its pre-reserved `teardown_permit` and
+/// `in_flight_teardown_ops == 1` even after Core lease & `ActiveCallReservation` are released,
+/// bounding repeated connections with `503` and preventing premature `ShutdownOutcome::Clean`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gw22b_r1_p1a_p1b_bounds_blocking_disconnect_work_and_blocks_clean_shutdown() {
+    let entered = Arc::new(Barrier::new(2));
+    let release = Arc::new(Barrier::new(2));
+    let hooks = Arc::new(HookRegistry::new());
+    hooks
+        .register(
+            HookName::new("p1a-block-disc").unwrap(),
+            Arc::new(BarrierOnDisconnectHook {
+                entered: Arc::clone(&entered),
+                release: Arc::clone(&release),
+            }),
+        )
+        .unwrap();
+
+    let limits = TransportResourceLimits {
+        max_concurrent_http_connections: 4,
+        max_pending_handshakes: 4,
+        max_concurrent_auth_operations: 1,
+        ..TransportResourceLimits::default()
+    };
+    let srv = spawn_live_server(4, 4, limits, WebSocketSessionLimits::default(), hooks).await;
+
+    let mut ws1 = connect_ws(
+        srv.addr,
+        "/ws/synthetic/v1",
+        Some(&valid_token("t-disc", "c-disc-1", "jti-disc-1")),
+    )
+    .await
+    .unwrap();
+    ws1.send(Message::Ping(b"disc-sync".to_vec().into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        ws1.next().await.unwrap().unwrap(),
+        Message::Pong(b"disc-sync".to_vec().into())
+    );
+    ws1.close(None).await.unwrap();
+    drop(ws1);
+
+    // Wait deterministically until `on_disconnect` is blocked on the blocking pool.
+    tokio::task::spawn_blocking(move || entered.wait())
+        .await
+        .unwrap();
+
+    // Even though Core lease & active call are already 0, teardown permit is STILL 0 and
+    // `in_flight_teardown_operations() == 1` — next connection MUST fail closed with 503!
+    assert_eq!(srv.ingress.in_flight_teardown_operations(), 1);
+    assert_eq!(srv.ingress.available_teardown_operation_permits(), 0);
+    let res2 = connect_ws(
+        srv.addr,
+        "/ws/synthetic/v1",
+        Some(&valid_token("t-disc", "c-disc-2", "jti-disc-2")),
+    )
+    .await;
+    assert!(matches!(res2, Err(WsError::Http(r)) if r.status() == StatusCode::SERVICE_UNAVAILABLE));
+
+    // Trigger shutdown while `on_disconnect` is STILL blocked: MUST NOT report Clean!
+    srv.shutdown.trigger();
+    let shut_outcome = srv.join.await.unwrap().unwrap();
+    assert!(
+        matches!(shut_outcome, ShutdownOutcome::DrainFailed { .. }),
+        "shutdown must not report Clean while on_disconnect is blocked, got {shut_outcome:?}"
+    );
+
+    // Release `on_disconnect`: counters and permits settle cleanly to 0 / 1.
+    tokio::task::spawn_blocking(move || release.wait())
+        .await
+        .unwrap();
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while srv.ingress.in_flight_teardown_operations() != 0 {
+        assert!(tokio::time::Instant::now() < deadline);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(srv.ingress.available_teardown_operation_permits(), 1);
 }
