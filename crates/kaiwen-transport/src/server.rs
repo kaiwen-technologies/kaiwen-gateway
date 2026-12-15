@@ -4,21 +4,24 @@
 //! synchronous `kaiwen_core::draining::InstanceDrainCoordinator::drain()` via
 //! `tokio::task::spawn_blocking`.
 //!
-//! ## Shutdown & Admission Linearization (`GW2.1-R1`)
+//! ## Shutdown & Admission Linearization (`GW2.1-R2`)
 //!
 //! 1. The authoritative admission-closing linearization point is
-//!    `InstanceDrainCoordinator::drain()` acquiring `L1` and transitioning
+//!    `InstanceDrainCoordinator::begin_drain()` acquiring `L1` and transitioning
 //!    `Accepting -> Draining` (and setting `draining_flag = true`).
 //! 2. Upon shutdown trigger, the server marks HTTP state `shutting_down`, drops the TCP
-//!    listener, and **immediately** spawns `coordinator.drain(None)` on `spawn_blocking`
-//!    **before** awaiting bounded HTTP connection teardown. It synchronizes on the
-//!    coordinator leaving `Accepting` before waiting on in-flight HTTP sockets so Core
-//!    admission closes without waiting for HTTP teardown to finish.
-//! 3. Shutdown trigger (`ShutdownHandle::trigger()` / `SIGTERM`) and Core `L1` acquisition
-//!    are **not** atomically simultaneous (an async wakeup + blocking-pool scheduling hop
-//!    exists), and uncooperative synchronous cleanup callbacks cannot be forcibly preempted
-//!    by Tokio.
-//! 4. Current `GW2.1` HTTP tasks do **not** own `kaiwen-core` admission `WorkerGuard`s;
+//!    listener, and calls `coordinator.begin_drain(None)` **synchronously** (bounded in-memory
+//!    `L1` lock acquisition with zero sleeps, zero I/O, and zero callbacks) **before** entering HTTP
+//!    teardown. Consequently, there is no synchronization-timeout polling loop that can expire
+//!    and allow HTTP teardown to proceed while Core remains `Accepting`.
+//! 3. All potentially blocking Core drain phases (`PendingDrain::finish()`: telemetry, grace
+//!    period, force-close lanes, cleanup callbacks) are immediately offloaded to
+//!    `tokio::task::spawn_blocking` and awaited to completion; in-flight drain tasks and
+//!    unresolved Core resources are never abandoned.
+//! 4. Shutdown trigger (`ShutdownHandle::trigger()` / `SIGTERM`) and Core `L1` acquisition
+//!    are **not** atomically simultaneous (an async accept-loop wakeup hop exists), and
+//!    uncooperative synchronous cleanup callbacks cannot be forcibly preempted by Tokio.
+//! 5. Current `GW2.1` HTTP tasks do **not** own `kaiwen-core` admission `WorkerGuard`s;
 //!    future WebSocket task-lifetime fidelity belongs to `GW2.2`.
 
 use std::convert::Infallible;
@@ -26,7 +29,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
@@ -372,7 +375,7 @@ impl LoopbackHttpServer {
                     match accept_res {
                         Ok((stream, _peer)) => {
                             accept_tracker.on_success();
-                            spawn_http_connection(stream, Arc::clone(&state), &graceful, &mut conn_tasks);
+                            spawn_http_connection(stream, &state, &graceful, &mut conn_tasks);
                         }
                         Err(err) => match accept_tracker.on_error(&err) {
                             AcceptErrorDecision::ContinueImmediate => {}
@@ -419,13 +422,14 @@ impl LoopbackHttpServer {
 
 fn spawn_http_connection(
     stream: TcpStream,
-    state: Arc<GatewayHttpState>,
+    state: &Arc<GatewayHttpState>,
     graceful: &GracefulShutdown,
     conn_tasks: &mut JoinSet<()>,
 ) {
     let io = TokioIo::new(stream);
+    let req_state = Arc::clone(state);
     let service = service_fn(move |req: hyper::Request<Incoming>| {
-        let st = Arc::clone(&state);
+        let st = Arc::clone(&req_state);
         async move { Ok::<_, Infallible>(handle_http_request(&st, &req)) }
     });
 
@@ -439,39 +443,75 @@ fn spawn_http_connection(
     conn_tasks.spawn(async move {
         let _ = fut.await;
     });
+    // Notify observers ONLY after the socket is registered in both `GracefulShutdown` and `JoinSet`.
+    state.notify_http_connection_registered();
 }
 
 /// Core shutdown finalization shared by normal shutdown and persistent-accept fail-closed paths:
 ///
-/// 1. Immediately spawns `coordinator.drain(None)` on `tokio::task::spawn_blocking` **before**
-///    awaiting HTTP teardown, keeping potentially blocking Core drain work off Tokio executors.
-/// 2. Synchronizes on `coordinator.state() != Ok(InstanceDrainState::Accepting)` (bounded) so
-///    authoritative Core admission is closed before waiting on in-flight HTTP sockets.
-/// 3. Runs bounded `graceful.shutdown()` + bounded `JoinSet::join_next()` abort reconciliation.
-/// 4. Awaits the blocking Core drain task and classifies [`ShutdownOutcome`] truthfully.
+/// 1. Calls `coordinator.begin_drain(None)` **synchronously** under `L1` (bounded in-memory,
+///    zero sleeps/callbacks) so Core Call/Principal admission and Gate G worker startup are
+///    authoritatively closed **before** HTTP teardown begins (no polling timeout bypass).
+/// 2. Offloads potentially blocking `PendingDrain::finish()` to `tokio::task::spawn_blocking`.
+/// 3. Marks HTTP teardown started and runs bounded `graceful.shutdown()` + `JoinSet::join_next()`
+///    reconciliation (`P2-A`).
+/// 4. Awaits `drain_task` to completion and classifies [`ShutdownOutcome`] truthfully.
 async fn finalize_shutdown(
+    state: &Arc<GatewayHttpState>,
+    graceful: GracefulShutdown,
+    conn_tasks: JoinSet<()>,
+    http_shutdown_timeout: Duration,
+    http_abort_reconcile_timeout: Duration,
+) -> ShutdownOutcome {
+    finalize_shutdown_with_runner(
+        state,
+        graceful,
+        conn_tasks,
+        http_shutdown_timeout,
+        http_abort_reconcile_timeout,
+        |pending| tokio::task::spawn_blocking(move || pending.finish()),
+    )
+    .await
+}
+
+async fn finalize_shutdown_with_runner<F>(
     state: &Arc<GatewayHttpState>,
     graceful: GracefulShutdown,
     mut conn_tasks: JoinSet<()>,
     http_shutdown_timeout: Duration,
     http_abort_reconcile_timeout: Duration,
-) -> ShutdownOutcome {
-    // 1. Initiate authoritative Core drain immediately on a blocking thread BEFORE HTTP teardown.
-    let coord = Arc::clone(state.coordinator());
-    let drain_task = tokio::task::spawn_blocking(move || coord.drain(None));
-
-    // 2. Synchronize on the coordinator's Accepting -> Draining/Stopped linearization point.
-    //    `drain()` holds L1 only to flip Accepting -> Draining and releases L1 before sleeping
-    //    or running callbacks, so this resolves immediately without waiting on HTTP sockets.
-    let sync_deadline = Instant::now() + http_shutdown_timeout.max(Duration::from_millis(250));
-    while state.coordinator().state() == Ok(InstanceDrainState::Accepting) {
-        if Instant::now() >= sync_deadline {
-            break;
+    spawn_finish: F,
+) -> ShutdownOutcome
+where
+    F: FnOnce(
+        kaiwen_core::draining::PendingDrain,
+    ) -> tokio::task::JoinHandle<Result<DrainReport, kaiwen_core::error::CoreError>>,
+{
+    // 1. Synchronously close authoritative Core admission under L1 BEFORE HTTP teardown.
+    //    If L1 is poisoned, fail closed immediately while still tearing down HTTP sockets.
+    let pending_drain = match state.coordinator().begin_drain(None) {
+        Ok(pending) => pending,
+        Err(_core_err) => {
+            state.mark_shutdown_failed();
+            state.mark_http_teardown_started();
+            let _ = reconcile_http_tasks(
+                graceful.shutdown(),
+                &mut conn_tasks,
+                http_shutdown_timeout,
+                http_abort_reconcile_timeout,
+            )
+            .await;
+            return ShutdownOutcome::DrainFailed {
+                reason: "core coordinator drain initiation failed",
+            };
         }
-        tokio::task::yield_now().await;
-    }
+    };
+
+    // 2. Offload potentially blocking drain execution off Tokio executor threads.
+    let drain_task = spawn_finish(pending_drain);
 
     // 3. Bounded HTTP graceful teardown + explicit abort reconciliation (P2-A).
+    state.mark_http_teardown_started();
     let http_teardown = reconcile_http_tasks(
         graceful.shutdown(),
         &mut conn_tasks,
@@ -480,7 +520,7 @@ async fn finalize_shutdown(
     )
     .await;
 
-    // 4. Await authoritative Core drain completion.
+    // 4. Await authoritative Core drain completion (never abandon an in-flight drain task).
     let drain_join = drain_task.await;
 
     if http_teardown.tasks_unreconciled > 0 {
@@ -605,5 +645,177 @@ impl OsShutdownSignal {
             }
         }
         shutdown.trigger();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kaiwen_core::config::CoreConfig;
+    use kaiwen_core::draining::{DrainPolicy, InstanceDrainCoordinator};
+    use kaiwen_core::error::CoreError;
+    use kaiwen_core::identity::{
+        resolve_verified_connection_context, resolve_verified_principal_context,
+        CallAuthorizationPort, CallId, ConnectionId, PrincipalAuthorizationPort, PrincipalId,
+        ProviderAuthenticatorPort, ProviderId, ProviderPrincipal, ScopeSet, TenantCallBinding,
+        TenantId, TenantPrincipalBinding, UntrustedConnectionClaims,
+    };
+    use kaiwen_core::lifecycle::LifecyclePolicy;
+    use std::sync::Barrier;
+
+    struct DummyAuth;
+    impl ProviderAuthenticatorPort for DummyAuth {
+        fn authenticate_provider(
+            &self,
+            _connection_id: &ConnectionId,
+            _claims: &UntrustedConnectionClaims,
+        ) -> Result<ProviderPrincipal, CoreError> {
+            Ok(ProviderPrincipal::new(ProviderId::new("prov-r2")?))
+        }
+    }
+    struct DummyCallAuth;
+    impl CallAuthorizationPort for DummyCallAuth {
+        fn authorize_call(
+            &self,
+            principal: &ProviderPrincipal,
+            _connection_id: &ConnectionId,
+            _claims: &UntrustedConnectionClaims,
+        ) -> Result<TenantCallBinding, CoreError> {
+            Ok(TenantCallBinding::new(
+                principal.provider_id().clone(),
+                TenantId::new("tenant-r2")?,
+                CallId::new("call-r2")?,
+                ScopeSet::from_strs(["voice:connect"], "allowed_scopes")?,
+                None,
+            ))
+        }
+    }
+    struct DummyPrincipalAuth;
+    impl PrincipalAuthorizationPort for DummyPrincipalAuth {
+        fn authorize_principal(
+            &self,
+            principal: &ProviderPrincipal,
+            _connection_id: &ConnectionId,
+            _claims: &UntrustedConnectionClaims,
+        ) -> Result<TenantPrincipalBinding, CoreError> {
+            Ok(TenantPrincipalBinding::new(
+                principal.provider_id().clone(),
+                TenantId::new("tenant-r2")?,
+                PrincipalId::new("user-r2")?,
+                ScopeSet::from_strs(["events:subscribe"], "allowed_scopes")?,
+            ))
+        }
+    }
+
+    fn call_ctx(conn_id: &str) -> kaiwen_core::identity::VerifiedConnectionContext {
+        resolve_verified_connection_context(
+            &DummyAuth,
+            &DummyCallAuth,
+            ConnectionId::new(conn_id).unwrap(),
+            Some(&UntrustedConnectionClaims::default()),
+        )
+        .unwrap()
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn gw21_r2_delayed_blocking_drain_finish_still_closes_admission_before_http_teardown() {
+        let config = CoreConfig::default();
+        let coord = Arc::new(InstanceDrainCoordinator::from_config(
+            &config,
+            DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+            LifecyclePolicy::default(),
+        ));
+        let existing_sup = coord
+            .admit_connection(call_ctx("conn-r2-existing"), None)
+            .unwrap();
+
+        let state = Arc::new(GatewayHttpState::new(config, Arc::clone(&coord)));
+        state.mark_started();
+        state.mark_shutting_down();
+
+        // Controlled barrier holds `PendingDrain::finish()` on `spawn_blocking` so blocking drain
+        // execution is deliberately delayed well past any short timeout.
+        let delay_enter = Arc::new(Barrier::new(2));
+        let delay_release = Arc::new(Barrier::new(2));
+        let (de, dr) = (Arc::clone(&delay_enter), Arc::clone(&delay_release));
+
+        let st_shutdown = Arc::clone(&state);
+        let shutdown_task = tokio::spawn(async move {
+            finalize_shutdown_with_runner(
+                &st_shutdown,
+                GracefulShutdown::new(),
+                JoinSet::new(),
+                Duration::from_millis(50),
+                Duration::from_millis(100),
+                move |pending| {
+                    tokio::task::spawn_blocking(move || {
+                        de.wait();
+                        dr.wait();
+                        pending.finish()
+                    })
+                },
+            )
+            .await
+        });
+
+        // 1. Synchronize deterministically once blocking drain is held AND HTTP teardown started.
+        tokio::task::spawn_blocking(move || delay_enter.wait())
+            .await
+            .unwrap();
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            state.wait_for_http_teardown_started(),
+        )
+        .await
+        .expect("HTTP teardown must start after synchronous begin_drain");
+
+        // 2. Even while `pending.finish()` is still blocked on the barrier, Core admission and
+        //    Gate G worker startup MUST ALREADY be authoritatively closed (`Draining`)!
+        assert_eq!(coord.state(), Ok(InstanceDrainState::Draining));
+        assert_eq!(
+            coord
+                .admit_connection(call_ctx("conn-r2-call-rejected"), None)
+                .err(),
+            Some(CoreError::InstanceDraining)
+        );
+        assert_eq!(
+            coord
+                .admit_principal_connection(
+                    resolve_verified_principal_context(
+                        &DummyAuth,
+                        &DummyPrincipalAuth,
+                        ConnectionId::new("conn-r2-principal-rejected").unwrap(),
+                        Some(&UntrustedConnectionClaims::default()),
+                    )
+                    .unwrap(),
+                    None,
+                )
+                .err(),
+            Some(CoreError::InstanceDraining)
+        );
+        assert_eq!(
+            coord.start_workers_for_call(&existing_sup, 1).err(),
+            Some(CoreError::InstanceDraining)
+        );
+
+        // 3. Shutdown must NOT abandon the delayed in-flight drain task.
+        assert!(!shutdown_task.is_finished());
+
+        // 4. Release the delayed drain task and verify clean, truthful completion.
+        tokio::task::spawn_blocking(move || delay_release.wait())
+            .await
+            .unwrap();
+        let outcome = tokio::time::timeout(Duration::from_secs(2), shutdown_task)
+            .await
+            .expect("shutdown must complete once delayed drain finishes")
+            .unwrap();
+        let ShutdownOutcome::Clean { report, .. } = outcome else {
+            panic!("expected Clean shutdown outcome, got {outcome:?}");
+        };
+        assert_eq!(report.initial_connections, 1);
+        assert_eq!(report.force_closed, 1);
+        assert_eq!(report.unresolved_connections, 0);
+        assert_eq!(report.active_leases_remaining, 0);
+        assert_eq!(coord.state(), Ok(InstanceDrainState::Stopped));
     }
 }

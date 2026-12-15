@@ -4,7 +4,7 @@
 //! `kaiwen_gateway.server.app` (`v0.1.0b2`). Never reports `200 ready` in `GW2.1` because
 //! no authorized ingress transport is implemented yet (`503 ingress_disabled` fail-closed).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use bytes::Bytes;
@@ -13,6 +13,7 @@ use http_body_util::Full;
 use kaiwen_core::config::CoreConfig;
 use kaiwen_core::draining::{InstanceDrainCoordinator, InstanceDrainState};
 use serde::Serialize;
+use tokio::sync::Notify;
 
 /// Shared process-local HTTP state backed directly by authoritative `kaiwen-core` state.
 ///
@@ -25,12 +26,16 @@ pub struct GatewayHttpState {
     shutting_down: AtomicBool,
     stopped: AtomicBool,
     shutdown_failed: AtomicBool,
+    registered_http_connections: AtomicUsize,
+    connection_registered: Notify,
+    http_teardown_started: AtomicBool,
+    http_teardown_notify: Notify,
 }
 
 impl GatewayHttpState {
     /// Construct initial pre-startup HTTP state (`started = false`).
     #[must_use]
-    pub const fn new(config: CoreConfig, coordinator: Arc<InstanceDrainCoordinator>) -> Self {
+    pub fn new(config: CoreConfig, coordinator: Arc<InstanceDrainCoordinator>) -> Self {
         Self {
             config,
             coordinator,
@@ -39,6 +44,10 @@ impl GatewayHttpState {
             shutting_down: AtomicBool::new(false),
             stopped: AtomicBool::new(false),
             shutdown_failed: AtomicBool::new(false),
+            registered_http_connections: AtomicUsize::new(0),
+            connection_registered: Notify::new(),
+            http_teardown_started: AtomicBool::new(false),
+            http_teardown_notify: Notify::new(),
         }
     }
 
@@ -97,6 +106,51 @@ impl GatewayHttpState {
         self.shutting_down.load(Ordering::Acquire)
             || self.stopped.load(Ordering::Acquire)
             || self.shutdown_failed.load(Ordering::Acquire)
+    }
+
+    /// Record that an accepted TCP socket has been registered in the HTTP server's managed
+    /// `GracefulShutdown` + `JoinSet` inventory and wake any observers.
+    pub(crate) fn notify_http_connection_registered(&self) {
+        self.registered_http_connections
+            .fetch_add(1, Ordering::AcqRel);
+        self.connection_registered.notify_waiters();
+    }
+
+    /// Total number of accepted HTTP connections registered in the server's managed task inventory.
+    #[must_use]
+    pub fn registered_http_connections(&self) -> usize {
+        self.registered_http_connections.load(Ordering::Acquire)
+    }
+
+    /// Await deterministically until at least `min_count` accepted HTTP connections have been
+    /// registered in the server's managed `GracefulShutdown` + `JoinSet` inventory.
+    pub async fn wait_for_registered_http_connections(&self, min_count: usize) {
+        loop {
+            let notified = self.connection_registered.notified();
+            if self.registered_http_connections.load(Ordering::Acquire) >= min_count {
+                return;
+            }
+            notified.await;
+        }
+    }
+
+    /// Record that the server has passed the authoritative Core admission-closure gate and
+    /// entered bounded HTTP teardown.
+    pub(crate) fn mark_http_teardown_started(&self) {
+        self.http_teardown_started.store(true, Ordering::Release);
+        self.http_teardown_notify.notify_waiters();
+    }
+
+    /// Await deterministically until the server has passed the Core admission-closure gate and
+    /// entered bounded HTTP teardown.
+    pub async fn wait_for_http_teardown_started(&self) {
+        loop {
+            let notified = self.http_teardown_notify.notified();
+            if self.http_teardown_started.load(Ordering::Acquire) {
+                return;
+            }
+            notified.await;
+        }
     }
 }
 

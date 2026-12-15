@@ -3,6 +3,7 @@
 - **Status:** Experimental Draft Specification (`GW2.1` spike; **NOT** formal `D02`/`D10`/`ADR-0013` acceptance)
 - **Authoritative Python Baseline:** `kaiwen-gateway==0.1.0b2` (`src/kaiwen_gateway/server/{app,lifespan,cli}.py`)
 - **Executable Fixture:** [`tests/fixtures/gw2_1_http_contract_v1.json`](../../tests/fixtures/gw2_1_http_contract_v1.json) (frozen `tests/fixtures/gw0_golden_v1.json` remains unmodified)
+- **D10 Stack Decision Record:** [`GW2_1_HYPER_DEPENDENCY_DECISION.md`](./GW2_1_HYPER_DEPENDENCY_DECISION.md)
 
 ---
 
@@ -18,12 +19,14 @@
 
 ---
 
-## 2. Shutdown Linearization, HTTP Task Reconciliation & Accept-Error Policy (`GW2.1-R1`)
+## 2. Shutdown Linearization, HTTP Task Reconciliation & Accept-Error Policy (`GW2.1-R2`)
 
-1. **Shutdown / Admission Linearization (`P1`):**
-   - Authoritative admission-closing linearization point: `InstanceDrainCoordinator::drain()` acquiring `L1` and transitioning `Accepting -> Draining` (and setting `draining_flag = true`).
-   - Upon shutdown trigger, `LoopbackHttpServer` marks HTTP state `shutting_down`, drops the `TcpListener`, **immediately** spawns `coordinator.drain(None)` on `tokio::task::spawn_blocking`, and synchronizes on `coordinator.state() != Accepting` **before** awaiting bounded HTTP connection teardown.
-   - **Honesty boundary:** Signal receipt / `ShutdownHandle::trigger()` and Core `L1` acquisition are **not** atomically simultaneous (an async wakeup + blocking-pool scheduling hop exists). However, Core admission closure is initiated without waiting for in-flight HTTP sockets to close, and potentially blocking Core drain work never runs on Tokio executor threads.
+1. **Two-Stage Core Drain & Shutdown Linearization (`P1` / `GW2.1-R2`):**
+   - Authoritative admission-closing linearization point: `InstanceDrainCoordinator::begin_drain()` acquiring `L1` and transitioning `Accepting -> Draining` (and setting `draining_flag = true`).
+   - Upon shutdown trigger, `LoopbackHttpServer` marks HTTP state `shutting_down`, drops the `TcpListener`, calls `coordinator.begin_drain(None)` **synchronously** (bounded in-memory `L1` transition + supervisor snapshot with zero sleeps, zero I/O, and zero callbacks), and **then** offloads `PendingDrain::finish()` to `tokio::task::spawn_blocking` before entering bounded HTTP teardown.
+   - Because admission closure happens synchronously under `L1` prior to HTTP teardown, there is **no** synchronization-timeout polling loop that can expire and allow HTTP teardown to proceed while Core remains `Accepting`. If `L1` is poisoned, `begin_drain()` fails closed immediately while still tearing down HTTP sockets and returning `ShutdownOutcome::DrainFailed`.
+   - `PendingDrain` carries an RAII `Drop` guard so dropping an unconsumed drain handle transitions `Draining -> Stopped` with `DrainFailed` and wakes all single-flight waiters. `finalize_shutdown` always awaits the spawned `PendingDrain::finish()` task to completion (never abandoning in-flight drain work or unresolved Core resources).
+   - **Honesty boundary:** Signal receipt / `ShutdownHandle::trigger()` and Core `L1` acquisition are **not** atomically simultaneous (an async accept-loop wakeup hop exists), and uncooperative synchronous cleanup callbacks cannot be forcibly preempted by Tokio.
 2. **HTTP Task Cancellation & Reconciliation (`P2-A`):**
    - `GracefulShutdown::shutdown()` is bounded by `http_shutdown_timeout` (default `2s`). On expiry, `JoinSet::abort_all()` requests cancellation, and `reconcile_http_tasks()` awaits `JoinSet::join_next()` up to `http_abort_reconcile_timeout` (default `500ms`), reporting `HttpTeardownReport { graceful_timed_out, tasks_aborted, tasks_reconciled, tasks_unreconciled }`.
    - Requested cancellation (`tasks_aborted`) is never misrepresented as confirmed completion (`tasks_reconciled`). If `tasks_unreconciled > 0`, shutdown fails closed with `ShutdownOutcome::DrainFailed` (exit code `1`), never `Clean`.

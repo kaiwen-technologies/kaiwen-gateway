@@ -484,20 +484,22 @@ async fn gw21_stalled_partial_http_client_does_not_hang_shutdown_or_block_core_d
             .await
     });
 
-    // Warm up the live accept loop first, then open a fresh TCP connection sending ONLY an
-    // incomplete first HTTP request so hyper enters its non-idle first-request header-read state.
-    let warm = raw_http_get(addr, "/health", None).await;
-    assert!(warm.starts_with("HTTP/1.1 200 OK"));
-
+    // Open a raw TCP client sending ONLY an incomplete first HTTP request, and synchronize
+    // deterministically via `wait_for_registered_http_connections(1)` (zero sleeps, zero warmup).
     let stalled_client = tokio::task::spawn_blocking(move || {
         let mut s = std::net::TcpStream::connect(addr).expect("connect loopback");
         s.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n")
             .expect("write partial headers");
-        std::thread::sleep(Duration::from_millis(25));
         s
     })
     .await
     .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        state.wait_for_registered_http_connections(1),
+    )
+    .await
+    .expect("stalled HTTP connection must register in managed task inventory");
 
     // Trigger shutdown while stalled client stays open.
     shutdown.trigger();
@@ -534,6 +536,21 @@ async fn gw21_r1_p1_core_admission_closes_before_http_teardown_finishes() {
         DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
         LifecyclePolicy::default(),
     ));
+    // Admit an existing connection before shutdown so we also verify Gate G worker-startup
+    // prohibition during HTTP teardown.
+    let existing_sup = coord
+        .admit_connection(verified_call("conn-existing-before-teardown"), None)
+        .unwrap();
+    let worker_guard = coord
+        .start_workers_for_call(&existing_sup, 1)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let worker_thread = std::thread::spawn(move || {
+        worker_guard.cancellation_token().wait_cancelled();
+        let _ = worker_guard.finish(WorkerExitStatus::Cancelled);
+    });
+
     let state = Arc::new(GatewayHttpState::new(config, Arc::clone(&coord)));
     let server = LoopbackHttpServer::bind(LoopbackBindTarget::ephemeral_ipv4(), Arc::clone(&state))
         .await
@@ -549,73 +566,61 @@ async fn gw21_r1_p1_core_admission_closes_before_http_teardown_finishes() {
             .await
     });
 
-    // Warm up the live accept loop first, then open a fresh TCP connection sending ONLY an
-    // incomplete first HTTP request so hyper holds GracefulShutdown open until we close it.
-    let warm = raw_http_get(addr, "/health", None).await;
-    assert!(warm.starts_with("HTTP/1.1 200 OK"));
-
+    // Open a raw TCP connection sending ONLY an incomplete first HTTP request, and synchronize
+    // deterministically via `wait_for_registered_http_connections(1)` (zero sleeps, zero warmup).
     let stalled_client = tokio::task::spawn_blocking(move || {
         let mut s = std::net::TcpStream::connect(addr).expect("connect loopback");
         s.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n")
             .expect("write incomplete first request headers");
-        std::thread::sleep(Duration::from_millis(25));
         s
     })
     .await
     .unwrap();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        state.wait_for_registered_http_connections(1),
+    )
+    .await
+    .expect("stalled HTTP connection must register in server task inventory");
+    assert_eq!(state.registered_http_connections(), 1);
 
-    // Trigger shutdown.
+    // Trigger shutdown and synchronize deterministically on HTTP teardown entry.
     shutdown.trigger();
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        state.wait_for_http_teardown_started(),
+    )
+    .await
+    .expect("server must enter HTTP teardown after synchronous begin_drain");
 
-    // Deterministically synchronize until the server has exited the accept loop (shutting_down set
-    // AND TCP listener dropped, evidenced by successfully re-binding the port or observing
-    // non-Accepting coordinator state) while srv_task is still inside HTTP teardown.
-    let sync_deadline = std::time::Instant::now() + Duration::from_secs(2);
-    while !state.is_terminating_or_stopped() {
-        assert!(
-            std::time::Instant::now() < sync_deadline,
-            "timed out waiting for server to enter shutdown"
-        );
-        tokio::task::yield_now().await;
-    }
-
-    // Confirm HTTP teardown has NOT finished yet, and wait (bounded to 250ms, 20x shorter than
-    // the 5s HTTP teardown timeout) for the blocking drain task's L1 Accepting -> Draining hop.
+    // Confirm HTTP teardown is still pending (incomplete client socket is open).
     assert!(
         !srv_task.is_finished(),
         "server task must still be inside HTTP teardown while incomplete client is open"
     );
-    let drain_sync_deadline = std::time::Instant::now() + Duration::from_millis(250);
-    while coord.state() == Ok(InstanceDrainState::Accepting)
-        && std::time::Instant::now() < drain_sync_deadline
-    {
-        tokio::task::yield_now().await;
-    }
-    assert!(
-        !srv_task.is_finished(),
-        "server task must STILL be inside HTTP teardown after coordinator left Accepting"
-    );
 
-    // P1 invariant: Core coordinator MUST already have closed admission (Draining or Stopped),
-    // NOT Accepting, and BOTH Call and Principal admissions MUST fail closed!
+    // Authoritative P1 & Gate G invariants: Core coordinator has ALREADY left Accepting,
+    // Call admission fails with InstanceDraining/Stopped, Principal admission fails with
+    // InstanceDraining/Stopped, and Gate G worker startup is prohibited!
     let state_during_http_teardown = coord.state().expect("coord state readable");
     assert_ne!(
         state_during_http_teardown,
         InstanceDrainState::Accepting,
-        "P1 REPRODUCED: coordinator remained Accepting during HTTP teardown!"
+        "coordinator must not remain Accepting during HTTP teardown"
     );
-    assert!(
+    assert!(matches!(
+        coord.admit_connection(verified_call("conn-call-during-teardown"), None),
+        Err(CoreError::InstanceDraining)
+    ));
+    assert!(matches!(
         coord
-            .admit_connection(verified_call("conn-call-during-teardown"), None)
-            .is_err(),
-        "P1 REPRODUCED: Call admission succeeded during HTTP teardown!"
-    );
-    assert!(
-        coord
-            .admit_principal_connection(verified_principal("conn-principal-during-teardown"), None)
-            .is_err(),
-        "P1 REPRODUCED: Principal admission succeeded during HTTP teardown!"
-    );
+            .admit_principal_connection(verified_principal("conn-principal-during-teardown"), None),
+        Err(CoreError::InstanceDraining)
+    ));
+    assert!(matches!(
+        coord.start_workers_for_call(&existing_sup, 1),
+        Err(CoreError::InstanceDraining)
+    ));
 
     // Release the stalled client so HTTP teardown finishes cleanly.
     drop(stalled_client.shutdown(std::net::Shutdown::Both));
@@ -626,7 +631,14 @@ async fn gw21_r1_p1_core_admission_closes_before_http_teardown_finishes() {
         .expect("server must finish cleanly once client closes")
         .unwrap()
         .expect("serve ok");
-    assert_eq!(outcome.exit_code(), 0);
+    worker_thread.join().expect("worker joined");
+    let ShutdownOutcome::Clean { report, .. } = outcome else {
+        panic!("expected Clean shutdown outcome, got {outcome:?}");
+    };
+    assert_eq!(report.initial_connections, 1);
+    assert_eq!(report.force_closed, 1);
+    assert_eq!(report.unresolved_connections, 0);
+    assert_eq!(report.active_leases_remaining, 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
