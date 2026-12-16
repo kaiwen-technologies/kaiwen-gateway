@@ -120,6 +120,12 @@ impl ActiveCallRegistry {
         }
     }
 
+    /// Configured maximum number of active call reservations retained in this registry.
+    #[must_use]
+    pub const fn max_reservations(&self) -> usize {
+        self.max_reservations
+    }
+
     /// Atomically acquire exclusive ownership of `(tenant_id, call_id)` for `connection_id`.
     ///
     /// # Errors

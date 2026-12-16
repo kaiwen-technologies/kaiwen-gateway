@@ -15,12 +15,15 @@ use kaiwen_core::draining::{InstanceDrainCoordinator, InstanceDrainState};
 use serde::Serialize;
 use tokio::sync::Notify;
 
+use crate::ws::SyntheticWebSocketIngress;
+
 /// Shared process-local HTTP state backed directly by authoritative `kaiwen-core` state.
 ///
 /// Does not duplicate `AdmissionController` or `InstanceDrainCoordinator` state machines.
 pub struct GatewayHttpState {
     config: CoreConfig,
     coordinator: Arc<InstanceDrainCoordinator>,
+    synthetic_ws_ingress: Option<Arc<SyntheticWebSocketIngress>>,
     started: AtomicBool,
     startup_failed: AtomicBool,
     shutting_down: AtomicBool,
@@ -33,12 +36,13 @@ pub struct GatewayHttpState {
 }
 
 impl GatewayHttpState {
-    /// Construct initial pre-startup HTTP state (`started = false`).
+    /// Construct initial pre-startup HTTP state (`started = false`, WebSocket ingress disabled).
     #[must_use]
     pub fn new(config: CoreConfig, coordinator: Arc<InstanceDrainCoordinator>) -> Self {
         Self {
             config,
             coordinator,
+            synthetic_ws_ingress: None,
             started: AtomicBool::new(false),
             startup_failed: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
@@ -49,6 +53,26 @@ impl GatewayHttpState {
             http_teardown_started: AtomicBool::new(false),
             http_teardown_notify: Notify::new(),
         }
+    }
+
+    /// Construct initial pre-startup HTTP state with opt-in experimental `GW2.2-B` synthetic
+    /// WebSocket ingress enabled on `/ws/synthetic/v1`.
+    #[must_use]
+    pub fn with_synthetic_ws_ingress(
+        config: CoreConfig,
+        coordinator: Arc<InstanceDrainCoordinator>,
+        ingress: Arc<SyntheticWebSocketIngress>,
+    ) -> Self {
+        Self {
+            synthetic_ws_ingress: Some(ingress),
+            ..Self::new(config, coordinator)
+        }
+    }
+
+    /// Optional opt-in experimental `GW2.2-B` synthetic WebSocket ingress controller.
+    #[must_use]
+    pub fn synthetic_ws_ingress(&self) -> Option<&Arc<SyntheticWebSocketIngress>> {
+        self.synthetic_ws_ingress.as_ref()
     }
 
     /// Immutable Core configuration.
@@ -174,9 +198,16 @@ struct ReadyUnavailableBody {
     reason: &'static str,
 }
 
+#[derive(Serialize)]
+struct ReadyOkBody<'a> {
+    status: &'static str,
+    ingress_mode: &'static str,
+    instance: &'a str,
+}
+
 /// Inspect all `Upgrade` headers per RFC 9110 §7.8 (supporting comma-separated protocol lists
 /// and repeated headers) for any `websocket` token (ASCII case-insensitive).
-fn has_websocket_upgrade_header(headers: &HeaderMap) -> bool {
+pub(crate) fn has_websocket_upgrade_header(headers: &HeaderMap) -> bool {
     headers.get_all(header::UPGRADE).iter().any(|value| {
         value.to_str().is_ok_and(|raw| {
             raw.split(',')
@@ -276,7 +307,22 @@ fn readiness_response(state: &GatewayHttpState) -> Response<Full<Bytes>> {
         Ok(_) => {}
         Err(_) => return unavailable("stopped"),
     }
-    // 6-10. GW2.1 implements no authorized ingress transport; fail closed with ingress_disabled.
+    // 6. Opt-in experimental GW2.2-B synthetic WebSocket ingress readiness.
+    if let Some(ingress) = &state.synthetic_ws_ingress {
+        // Fail closed if active-call registry lock is poisoned.
+        if ingress.active_calls().len().is_err() {
+            return unavailable("stopped");
+        }
+        return json_response(
+            StatusCode::OK,
+            &ReadyOkBody {
+                status: "ready",
+                ingress_mode: "synthetic",
+                instance: state.config.instance_name(),
+            },
+        );
+    }
+    // Ingress disabled by default: preserve GW2.1 fail-closed `ingress_disabled`.
     unavailable("ingress_disabled")
 }
 
