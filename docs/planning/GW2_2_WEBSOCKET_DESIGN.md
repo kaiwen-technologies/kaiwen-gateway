@@ -1,7 +1,7 @@
 # GW2.2 Design Package — Authenticated WebSocket Transport Foundation
 
-- **Status:** **Design Accepted in Principle — Only `GW2.2-A` (Security Foundation) Authorized for Experimental Draft Implementation** (`GW2.2-B/C/D` remain design-only pending separate maintainer authorization)
-- **Baseline:** `main` at `82aa6eac96fc11162c794d5d7adf4692db937b6f` (`GW2.1` loopback HTTP & process-shutdown pilot complete; `GW2` phase itself incomplete)
+- **Status:** `GW2.2-A` Complete (`PR #102` / `d8a240196331cd5578ffd9c5a774428c59f7d787`) · `GW2.2-B` Complete (`PR #103` / `c8f6f9aa960c85919f6dd828f0781db1e2a343d7`) · **`GW2.2-C` Authorized (Experimental Draft)** · `GW2.2-D` Not started (`GW2.2` as a whole remains incomplete)
+- **Baseline:** `main` at `c8f6f9aa960c85919f6dd828f0781db1e2a343d7` (`GW2.2-B` live loopback WebSocket transport & bounded blocking-work ownership merged; `GW2` phase itself incomplete)
 - **Workspace Rust MSRV:** `1.99.1` (`Cargo.toml` `[workspace.package] rust-version = "1.99.1"`)
 - **Authoritative Python References:**
   - `src/kaiwen_gateway/transports/synthetic/{endpoint,protocol,auth,tokens,adapter}.py`
@@ -17,10 +17,10 @@
 
 | Package | Title | Scope | Status |
 | :--- | :--- | :--- | :--- |
-| **`GW2.2-A`** | Authentication, Handshake & Security Foundation | Synthetic HMAC-SHA256 token verification, atomic bounded replay protection, `ProviderAuthenticatorPort`/`CallAuthorizationPort` adapters, instance-local `(tenant_id, call_id)` active-call exclusivity, pure RFC 6455 handshake validation, bounded resource limits, cross-language Python token fixtures. Live WS routes remain fail-closed (`403`). | **Authorized (Experimental Draft)** |
-| **`GW2.2-B`** | WebSocket Transport & Supervised Resource Ownership | Add approved `tokio-tungstenite` framing crate, HTTP `101` upgrade handoff, supervised WebSocket session task + `WorkerGuard` + cleanup/rollback/unresolved ownership, real TCP/WS lifecycle & `SIGTERM` integration. | Design prepared (Section G); **Not yet authorized** |
-| **`GW2.2-C`** | Synthetic Control Protocol Parity | Full `/ws/synthetic/v1` text-only JSON frame vocabulary (`session.ready`, `session.ping`/`pong`, `session.end`, `call.start`/`started`, `call.end`/`ended`), telephony state transitions, strict JSON/close-code parity. | **Not yet authorized** |
-| **`GW2.2-D`** | End-to-End Security, Lifecycle & Process Qualification | Cross-language security & conformance suite, Linux `SIGTERM` with active WS sessions, rollback/unresolved qualification, independent security review before `GW2.2` merge. | **Not yet authorized** |
+| **`GW2.2-A`** | Authentication, Handshake & Security Foundation | Synthetic HMAC-SHA256 token verification, atomic bounded replay protection, `ProviderAuthenticatorPort`/`CallAuthorizationPort` adapters, instance-local `(tenant_id, call_id)` active-call exclusivity, pure RFC 6455 handshake validation, bounded resource limits, cross-language Python token fixtures. | **Complete** (`PR #102` / `d8a24019`) |
+| **`GW2.2-B`** | WebSocket Transport & Supervised Resource Ownership | Minimal `tokio-tungstenite 0.30.0` (`default-features = false`, zero TLS) + `futures-util 0.3.34` (`sink`), HTTP `101` upgrade handoff, `TrackedTcpStream` OS-socket drop proof, bounded auth/admission & pre-reserved teardown permits, cancellation-safe `SessionCleanupGuard`, 6-inventory Clean shutdown gate, real TCP/WS & Linux `SIGTERM` integration. | **Complete** (`PR #103` / `c8f6f9aa`) |
+| **`GW2.2-C`** | Synthetic Control Protocol Parity | Typed `/ws/synthetic/v1` text-only JSON control protocol (`session.ready`, `session.ping`/`session.pong`, `session.end`, `call.start`/`call.started`, `call.end`/`call.ended`), explicit `Idle`/`Connected`/`Disconnected` state machine, identity-claim validation, strict duplicate-key & depth-16 JSON parsing, exact close-code parity (`1000`/`1003`/`1007`/`1008`/`1009`/`1011`). | **Authorized (Experimental Draft)** |
+| **`GW2.2-D`** | End-to-End Security, Lifecycle & Process Qualification | Cross-language security & conformance suite, sustained load/soak qualification, rollback/unresolved qualification, independent security review before `GW2.2` closure. | **Not yet authorized** |
 
 ---
 
@@ -150,9 +150,11 @@ Covers: valid authenticated session, invalid/forged credentials, single-use repl
    - `teardown_op_semaphore` (sized to `max_concurrent_auth_operations`, default `64`) is **pre-reserved before Core admission** for every session and held inside `SessionCleanupGuard` until `supervisor.close` + `on_disconnect` actually exit — enforcing `live_sessions + in_flight_teardowns <= max_concurrent_auth_operations` with **zero shutdown deadlock** (note: configuring a small `max_concurrent_auth_operations` therefore also bounds total concurrent steady-state live WebSocket sessions).
    - `SyntheticWebSocketIngress::new` validates authoritative configuration consistency across `HandshakePolicy`, `SyntheticPreUpgradeAuthenticator`, `ReplayCache` capacity, `ActiveCallRegistry` capacity, shared `HookRegistry`, and `WebSocketSessionLimits` (`max_write_buffer_size > write_buffer_size`, matching `tungstenite-0.30.0`).
    - `ShutdownOutcome::Clean` requires all six inventories to be consistent: Core drain report (`unresolved == 0`, `active_leases == 0`), `active_calls == 0`, zero unreconciled HTTP tasks, zero in-flight auth/admission/teardown/WS tasks, and all HTTP/handshake/auth/teardown semaphore permits returned.
-4. **GW2.2-B Transport-Only Scope (Deferred GW2.2-C Application Messages):**
-   - `GW2.2-B` qualifies loopback-only `/ws/synthetic/v1` RFC 6455 transport behavior: authenticated HTTP `101`, `Ping` -> `Pong`, `Close` handshake, binary rejection (`1003`), oversized frame/message rejection (`1009`), malformed UTF-8 (`1007`) / protocol error (`1002`), idle timeout (`1000`), and graceful drain (`1000`).
-   - Application-level synthetic control messages (`session.ready`, `session.ping`/`session.pong`, `session.end`, `call.start`/`call.started`, `call.end`/`call.ended`) are explicitly **deferred to `GW2.2-C`**; text frames in `GW2.2-B` close cleanly with `1008 Policy Violation` rather than inventing a competing protocol.
+4. **GW2.2-C Synthetic Control Protocol (`protocol.rs`) & Intentional Hardening:**
+   - Emits `session.ready` immediately after authentication, admission, and actual WebSocket upgrade (never before upgrade, and never if cancellation/drain already occurred).
+   - Supports the exact Python `v1` flat `"event"` vocabulary (`session.ready`, `session.ping` -> `session.pong`, `session.end`, `call.start` -> `call.started`, `call.end` -> `call.ended` including idempotent duplicate `call.end` preserving initial `reason`/`code`) with zero JSON error frames and `<= 123` UTF-8 byte close reasons.
+   - Logical `call.end` transitions the application state machine `Connected -> Disconnected` while keeping the WebSocket session open; physical Core capacity leases and `ActiveCallReservation` remain bound strictly to verified transport termination (`TrackedTcpStream` drop + `WorkerGuard::finish` + `supervisor.close`).
+   - Intentional Rust security hardening stricter than Python: (a) rejects duplicate JSON object keys at any nesting level (`1007`), (b) enforces explicit JSON nesting depth ceiling `16` (`1007`), and (c) validates authority-bearing identity claims (`call_id`, `tenant_id`, `provider_id`, `connection_id`, `allowed_scopes`) across all four client events (`session.ping`, `session.end`, `call.start`, `call.end`).
 
 ---
 

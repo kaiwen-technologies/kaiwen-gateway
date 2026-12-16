@@ -17,6 +17,7 @@ pub mod error;
 pub mod handshake;
 pub mod http;
 pub mod limits;
+pub mod protocol;
 pub mod replay;
 pub mod server;
 pub mod tokens;
