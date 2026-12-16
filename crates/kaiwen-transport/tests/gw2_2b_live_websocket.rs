@@ -86,7 +86,19 @@ async fn connect_ws(
 ) -> Result<WebSocketStream<TcpStream>, WsError> {
     let stream = TcpStream::connect(addr).await.expect("tcp connect");
     let req = ws_request(addr, path, token);
-    let (ws, _resp) = client_async(req, stream).await?;
+    let (mut ws, _resp) = client_async(req, stream).await?;
+    // GW2.2-C emits `session.ready` immediately after upgrade.
+    let ready = tokio::time::timeout(Duration::from_secs(2), ws.next())
+        .await
+        .expect("session.ready before timeout")
+        .expect("session.ready frame")?;
+    match ready {
+        Message::Text(txt) => assert!(
+            txt.contains("\"event\":\"session.ready\""),
+            "expected session.ready first frame, got {txt}"
+        ),
+        other => panic!("expected Text(session.ready), got {other:?}"),
+    }
     Ok(ws)
 }
 
@@ -182,12 +194,13 @@ async fn wait_until_zero_leases(
         let active = coord.admission_snapshot().unwrap().active_connections;
         let calls = ingress.active_calls().len().unwrap();
         let tasks = ingress.active_ws_tasks();
-        if active == 0 && calls == 0 && tasks == 0 {
+        let auth_ops = ingress.in_flight_auth_operations();
+        if active == 0 && calls == 0 && tasks == 0 && auth_ops == 0 {
             return;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "resources did not settle to zero: active={active}, calls={calls}, tasks={tasks}"
+            "resources did not settle to zero: active={active}, calls={calls}, tasks={tasks}, auth_ops={auth_ops}"
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -525,7 +538,7 @@ async fn gw22b_live_ws_frames_binary_text_deferred_oversized_and_idle_timeout() 
     assert!(matches!(msg, Message::Close(Some(cf)) if cf.code == CloseCode::Unsupported));
     drop(ws_bin);
 
-    // 2. Text frame -> Close 1008 Policy (GW2.2-C application protocol deferred).
+    // 2. Unsupported event text frame -> Close 1008 Policy.
     let mut ws_txt = connect_ws(
         srv.addr,
         "/ws/synthetic/v1",
@@ -534,7 +547,7 @@ async fn gw22b_live_ws_frames_binary_text_deferred_oversized_and_idle_timeout() 
     .await
     .unwrap();
     ws_txt
-        .send(Message::Text("{\"type\":\"session.ping\"}".into()))
+        .send(Message::Text("{\"event\":\"unsupported.event\"}".into()))
         .await
         .unwrap();
     let msg = ws_txt.next().await.unwrap().unwrap();

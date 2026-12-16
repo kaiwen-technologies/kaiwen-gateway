@@ -1,12 +1,11 @@
-//! Experimental `GW2.2-B` loopback-only live WebSocket transport (`/ws/synthetic/v1`).
+//! Experimental `GW2.2-B`/`GW2.2-C` loopback-only live WebSocket transport (`/ws/synthetic/v1`).
 //!
 //! Implements the transactional resource ownership boundary separating `GW2.2-A` pure
 //! pre-upgrade authorization from Core admission, instance-local active-call reservation,
 //! supervised `WorkerGuard` ownership, executable OS-socket drop proof (`TrackedTcpStream`),
-//! runtime resource semaphores, and minimum RFC 6455 control-frame handling.
-//!
-//! Application-level synthetic control messages (`session.ready`, `call.start`, etc.) are
-//! explicitly deferred to `GW2.2-C`.
+//! runtime resource semaphores, minimum RFC 6455 control-frame handling, and the `GW2.2-C`
+//! typed JSON synthetic application control protocol (`session.ready`, `session.ping`/`session.pong`,
+//! `session.end`, `call.start`/`call.started`, and `call.end`/`call.ended`).
 
 use std::fmt;
 use std::io;
@@ -43,6 +42,9 @@ use crate::active_calls::ActiveCallRegistry;
 use crate::auth::SyntheticPreUpgradeAuthenticator;
 use crate::error::TransportError;
 use crate::handshake::HandshakePolicy;
+use crate::protocol::{
+    parse_client_frame, truncate_close_reason, ProtocolAction, SyntheticSessionStateMachine,
+};
 
 /// Default maximum WebSocket frame payload size (`64 KiB`, matches Python `/ws/synthetic/v1`).
 pub const DEFAULT_MAX_WS_FRAME_SIZE: usize = 64 * 1024;
@@ -1044,6 +1046,10 @@ impl SessionCleanupGuard {
         }
     }
 
+    fn verified_context(&self) -> Option<&VerifiedConnectionContext> {
+        self.verified_context.as_ref()
+    }
+
     /// Disarm `Drop` and submit tracked blocking cleanup (`supervisor.close` + `on_disconnect`).
     ///
     /// Increments `in_flight_teardown_ops` synchronously BEFORE `spawn_blocking`, so even if the
@@ -1129,8 +1135,18 @@ async fn run_supervised_ws_session(args: WsSessionArgs) {
             )
             .await;
 
-            let (status, reason) =
-                drive_ws_control_loop(&mut ws, ws_limits, &cancel_token, &shutdown_notify).await;
+            let Some(verified_ctx) = cleanup_guard.verified_context().cloned() else {
+                drop(ws);
+                return;
+            };
+            let (status, reason) = drive_ws_control_loop(
+                &mut ws,
+                &verified_ctx,
+                ws_limits,
+                &cancel_token,
+                &shutdown_notify,
+            )
+            .await;
 
             // Explicitly drop `WebSocketStream` (which owns `TrackedTcpStream`) BEFORE
             // checking `socket_tracker.is_dropped()` and calling `worker_guard.finish(...)`.
@@ -1227,30 +1243,60 @@ async fn await_upgrade_bounded(
     }
 }
 
-/// Minimum RFC 6455 transport control-frame loop for `GW2.2-B`.
+/// Supervised `/ws/synthetic/v1` WebSocket frame & application control protocol loop (`GW2.2-C`).
 ///
-/// Supports `Ping` -> `Pong`, `Pong`, `Close` handshake, binary rejection (`1003`),
-/// size-limit rejection (`1009`), malformed UTF-8 (`1007`) / protocol error (`1002`),
-/// idle timeout (`1000`), and cooperative drain cancellation (`1000`).
-///
-/// Application-level synthetic JSON control messages are explicitly deferred to `GW2.2-C`
-/// and receive close code `1008 Policy Violation`.
+/// Emits `session.ready` immediately after live upgrade (only if not already cancelled), then
+/// drives RFC 6455 control frames (`Ping`/`Pong`/`Close`, binary `1003`, oversized `1009`,
+/// invalid UTF-8 `1007`, protocol error `1002`) alongside the typed `GW2.2-C` synthetic JSON
+/// control protocol (`session.ping`/`session.pong`, `session.end`, `call.start`/`call.started`,
+/// `call.end`/`call.ended`).
 async fn drive_ws_control_loop(
     ws: &mut WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>,
+    verified_context: &VerifiedConnectionContext,
     limits: WebSocketSessionLimits,
     cancel_token: &kaiwen_core::supervisor::CancellationToken,
     shutdown_notify: &Notify,
 ) -> (WorkerExitStatus, TerminalReason) {
+    let mut state_machine = SyntheticSessionStateMachine::new();
+
+    // Never emit `session.ready` if cancellation/drain already occurred before loop entry.
+    if cancel_token.is_cancelled() {
+        send_bounded_close(
+            ws,
+            CloseCode::Normal,
+            "Server shutting down",
+            limits.close_timeout,
+        )
+        .await;
+        return (WorkerExitStatus::Cancelled, TerminalReason::Cancelled);
+    }
+
+    // Emit authoritative `session.ready` immediately after authentication, admission, and upgrade.
+    let Ok(ready_json) = state_machine.emit_session_ready(verified_context) else {
+        send_bounded_close(
+            ws,
+            CloseCode::Error,
+            "Internal server error",
+            limits.close_timeout,
+        )
+        .await;
+        return (WorkerExitStatus::Normal, TerminalReason::Normal);
+    };
+    if !send_bounded_text(ws, ready_json, limits.write_timeout).await {
+        return (WorkerExitStatus::Normal, TerminalReason::Normal);
+    }
+
     let mut idle_deadline = tokio::time::Instant::now() + limits.idle_timeout;
     let mut cancel_poll = tokio::time::interval(Duration::from_millis(10));
     cancel_poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
     loop {
         if cancel_token.is_cancelled() {
+            state_machine.on_transport_closed();
             send_bounded_close(
                 ws,
                 CloseCode::Normal,
-                "server draining",
+                "Server shutting down",
                 limits.close_timeout,
             )
             .await;
@@ -1262,70 +1308,35 @@ async fn drive_ws_control_loop(
 
         tokio::select! {
             maybe_msg = ws.next() => {
-                match maybe_msg {
-                    Some(Ok(Message::Ping(payload))) => {
-                        idle_deadline = tokio::time::Instant::now() + limits.idle_timeout;
-                        let send_res = tokio::time::timeout(
-                            limits.write_timeout,
-                            ws.send(Message::Pong(payload)),
-                        )
-                        .await;
-                        if !matches!(send_res, Ok(Ok(()))) {
-                            return (WorkerExitStatus::Failed, TerminalReason::WorkerFailed);
-                        }
-                    }
-                    Some(Ok(Message::Pong(_) | Message::Frame(_))) => {
-                        idle_deadline = tokio::time::Instant::now() + limits.idle_timeout;
-                    }
-                    Some(Ok(Message::Close(_))) => {
-                        send_bounded_close(ws, CloseCode::Normal, "normal closure", limits.close_timeout).await;
-                        return (WorkerExitStatus::Normal, TerminalReason::Normal);
-                    }
-                    Some(Ok(Message::Binary(_))) => {
-                        send_bounded_close(ws, CloseCode::Unsupported, "binary frames unsupported", limits.close_timeout).await;
-                        return (WorkerExitStatus::Normal, TerminalReason::Normal);
-                    }
-                    Some(Ok(Message::Text(_))) => {
-                        // GW2.2-C application protocol is intentionally deferred.
-                        send_bounded_close(ws, CloseCode::Policy, "synthetic application protocol deferred to GW2.2-C", limits.close_timeout).await;
-                        return (WorkerExitStatus::Normal, TerminalReason::Normal);
-                    }
-                    Some(Err(err)) => {
-                        match err {
-                            WsError::Capacity(_) => {
-                                send_bounded_close(ws, CloseCode::Size, "message too big", limits.close_timeout).await;
-                            }
-                            WsError::Utf8(_) => {
-                                send_bounded_close(ws, CloseCode::Invalid, "invalid utf-8 payload", limits.close_timeout).await;
-                            }
-                            WsError::Protocol(_) => {
-                                send_bounded_close(ws, CloseCode::Protocol, "protocol error", limits.close_timeout).await;
-                            }
-                            // Peer abrupt TCP disconnect (`ConnectionClosed`, `AlreadyClosed`,
-                            // `Io(ConnectionReset/UnexpectedEof)`): transport will be dropped
-                            // and drop-verified immediately after this loop returns.
-                            _ => {}
-                        }
-                        return (WorkerExitStatus::Normal, TerminalReason::Normal);
-                    }
-                    None => {
-                        return (WorkerExitStatus::Normal, TerminalReason::Normal);
-                    }
+                if let Some(exit) = handle_inbound_ws_message(
+                    ws,
+                    maybe_msg,
+                    verified_context,
+                    &mut state_machine,
+                    limits,
+                    &mut idle_deadline,
+                )
+                .await
+                {
+                    return exit;
                 }
             }
             () = &mut idle_sleep => {
-                send_bounded_close(ws, CloseCode::Normal, "idle timeout", limits.close_timeout).await;
+                state_machine.on_transport_closed();
+                send_bounded_close(ws, CloseCode::Normal, "Session idle timeout", limits.close_timeout).await;
                 return (WorkerExitStatus::Normal, TerminalReason::Normal);
             }
             () = shutdown_notify.notified() => {
                 if cancel_token.is_cancelled() {
-                    send_bounded_close(ws, CloseCode::Normal, "server draining", limits.close_timeout).await;
+                    state_machine.on_transport_closed();
+                    send_bounded_close(ws, CloseCode::Normal, "Server shutting down", limits.close_timeout).await;
                     return (WorkerExitStatus::Cancelled, TerminalReason::Cancelled);
                 }
             }
             _ = cancel_poll.tick() => {
                 if cancel_token.is_cancelled() {
-                    send_bounded_close(ws, CloseCode::Normal, "server draining", limits.close_timeout).await;
+                    state_machine.on_transport_closed();
+                    send_bounded_close(ws, CloseCode::Normal, "Server shutting down", limits.close_timeout).await;
                     return (WorkerExitStatus::Cancelled, TerminalReason::Cancelled);
                 }
             }
@@ -1333,15 +1344,123 @@ async fn drive_ws_control_loop(
     }
 }
 
+async fn handle_inbound_ws_message(
+    ws: &mut WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>,
+    maybe_msg: Option<Result<Message, WsError>>,
+    verified_context: &VerifiedConnectionContext,
+    state_machine: &mut SyntheticSessionStateMachine,
+    limits: WebSocketSessionLimits,
+    idle_deadline: &mut tokio::time::Instant,
+) -> Option<(WorkerExitStatus, TerminalReason)> {
+    match maybe_msg {
+        Some(Ok(Message::Ping(payload))) => {
+            *idle_deadline = tokio::time::Instant::now() + limits.idle_timeout;
+            let send_res =
+                tokio::time::timeout(limits.write_timeout, ws.send(Message::Pong(payload))).await;
+            if !matches!(send_res, Ok(Ok(()))) {
+                state_machine.on_transport_closed();
+                return Some((WorkerExitStatus::Normal, TerminalReason::Normal));
+            }
+            None
+        }
+        Some(Ok(Message::Pong(_) | Message::Frame(_))) => {
+            *idle_deadline = tokio::time::Instant::now() + limits.idle_timeout;
+            None
+        }
+        Some(Ok(Message::Close(_))) => {
+            state_machine.on_transport_closed();
+            send_bounded_close(
+                ws,
+                CloseCode::Normal,
+                "Normal closure",
+                limits.close_timeout,
+            )
+            .await;
+            Some((WorkerExitStatus::Normal, TerminalReason::Normal))
+        }
+        Some(Ok(Message::Binary(_))) => {
+            state_machine.on_transport_closed();
+            send_bounded_close(
+                ws,
+                CloseCode::Unsupported,
+                "Binary frames not supported",
+                limits.close_timeout,
+            )
+            .await;
+            Some((WorkerExitStatus::Normal, TerminalReason::Normal))
+        }
+        Some(Ok(Message::Text(text))) => {
+            *idle_deadline = tokio::time::Instant::now() + limits.idle_timeout;
+            let action = parse_client_frame(text.as_str(), verified_context)
+                .and_then(|frame| state_machine.handle_client_frame(frame, verified_context));
+            match action {
+                Ok(ProtocolAction::SendText(reply_json)) => {
+                    if !send_bounded_text(ws, reply_json, limits.write_timeout).await {
+                        state_machine.on_transport_closed();
+                        return Some((WorkerExitStatus::Normal, TerminalReason::Normal));
+                    }
+                    None
+                }
+                Ok(ProtocolAction::CloseSession { code, reason }) => {
+                    send_bounded_close(ws, code, reason, limits.close_timeout).await;
+                    Some((WorkerExitStatus::Normal, TerminalReason::Normal))
+                }
+                Err(proto_err) => {
+                    state_machine.on_transport_closed();
+                    send_bounded_close(
+                        ws,
+                        proto_err.close_code(),
+                        proto_err.close_reason(),
+                        limits.close_timeout,
+                    )
+                    .await;
+                    Some((WorkerExitStatus::Normal, TerminalReason::Normal))
+                }
+            }
+        }
+        Some(Err(err)) => {
+            state_machine.on_transport_closed();
+            let close_pair = match err {
+                WsError::Capacity(_) => {
+                    Some((CloseCode::Size, "Message size exceeds maximum limit"))
+                }
+                WsError::Utf8(_) => Some((CloseCode::Invalid, "Invalid UTF-8 payload")),
+                WsError::Protocol(_) => Some((CloseCode::Protocol, "Protocol error")),
+                _ => None,
+            };
+            if let Some((code, reason)) = close_pair {
+                send_bounded_close(ws, code, reason, limits.close_timeout).await;
+            }
+            Some((WorkerExitStatus::Normal, TerminalReason::Normal))
+        }
+        None => {
+            state_machine.on_transport_closed();
+            Some((WorkerExitStatus::Normal, TerminalReason::Normal))
+        }
+    }
+}
+
+async fn send_bounded_text(
+    ws: &mut WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>,
+    text: String,
+    timeout: Duration,
+) -> bool {
+    matches!(
+        tokio::time::timeout(timeout, ws.send(Message::Text(text.into()))).await,
+        Ok(Ok(()))
+    )
+}
+
 async fn send_bounded_close(
     ws: &mut WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>,
     code: CloseCode,
-    reason: &'static str,
+    reason: &str,
     timeout: Duration,
 ) {
+    let bounded = truncate_close_reason(reason);
     let frame = CloseFrame {
         code,
-        reason: reason.into(),
+        reason: bounded.into(),
     };
     let _ = tokio::time::timeout(timeout, ws.close(Some(frame))).await;
 }
