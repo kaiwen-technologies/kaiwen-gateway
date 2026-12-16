@@ -1396,6 +1396,12 @@ async fn gw22b_r1_p1a_bounds_blocking_admission_work_to_configured_limit() {
         .await
         .unwrap();
     wait_until_zero_leases(&srv.coord, &srv.ingress).await;
+    // Wait briefly for the `spawn_blocking` auth/admission guard to drop on loaded CI runners.
+    let auth_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while srv.ingress.in_flight_auth_operations() > 0 && tokio::time::Instant::now() < auth_deadline
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     assert_eq!(srv.ingress.available_auth_operation_permits(), 1);
     assert_eq!(srv.ingress.in_flight_auth_operations(), 0);
     srv.shutdown.trigger();
