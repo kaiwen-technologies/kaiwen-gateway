@@ -150,11 +150,27 @@ Covers: valid authenticated session, invalid/forged credentials, single-use repl
    - `teardown_op_semaphore` (sized to `max_concurrent_auth_operations`, default `64`) is **pre-reserved before Core admission** for every session and held inside `SessionCleanupGuard` until `supervisor.close` + `on_disconnect` actually exit — enforcing `live_sessions + in_flight_teardowns <= max_concurrent_auth_operations` with **zero shutdown deadlock** (note: configuring a small `max_concurrent_auth_operations` therefore also bounds total concurrent steady-state live WebSocket sessions).
    - `SyntheticWebSocketIngress::new` validates authoritative configuration consistency across `HandshakePolicy`, `SyntheticPreUpgradeAuthenticator`, `ReplayCache` capacity, `ActiveCallRegistry` capacity, shared `HookRegistry`, and `WebSocketSessionLimits` (`max_write_buffer_size > write_buffer_size`, matching `tungstenite-0.30.0`).
    - `ShutdownOutcome::Clean` requires all six inventories to be consistent: Core drain report (`unresolved == 0`, `active_leases == 0`), `active_calls == 0`, zero unreconciled HTTP tasks, zero in-flight auth/admission/teardown/WS tasks, and all HTTP/handshake/auth/teardown semaphore permits returned.
-4. **GW2.2-C Synthetic Control Protocol (`protocol.rs`) & Intentional Hardening:**
+4. **GW2.2-C Synthetic Control Protocol (`protocol.rs`), Numeric Compatibility & Contract Precision:**
    - Emits `session.ready` immediately after authentication, admission, and actual WebSocket upgrade (never before upgrade, and never if cancellation/drain already occurred).
-   - Supports the exact Python `v1` flat `"event"` vocabulary (`session.ready`, `session.ping` -> `session.pong`, `session.end`, `call.start` -> `call.started`, `call.end` -> `call.ended` including idempotent duplicate `call.end` preserving initial `reason`/`code`) with zero JSON error frames and `<= 123` UTF-8 byte close reasons.
+   - **Authoritative Server-Event JSON Key Sets (Exact Python & Rust Wire Parity):**
+     - `session.ready`: `event`, `protocol_version`, `connection_id`, `tenant_id`, `call_id`, `allowed_scopes` (sorted).
+     - `session.pong`: `event`, optional `seq` (omitted when absent; no `connection_id`).
+     - `call.started`: `event`, `call_id`, `state`, optional `stream_id` (omitted when absent; no `connection_id`).
+     - `call.ended`: `event`, `call_id`, `state`, `reason` (default `"caller_hangup"`), optional `code`, optional `idempotent` (`true` on duplicate `call.end`, omitted on initial `call.end`; no `connection_id`).
+     - Zero JSON error frames; all errors close the WebSocket with RFC 6455 close codes (`1000`, `1003`, `1007`, `1008`, `1009`, `1011`) and `<= 123` UTF-8 byte static/sanitized reasons.
    - Logical `call.end` transitions the application state machine `Connected -> Disconnected` while keeping the WebSocket session open; physical Core capacity leases and `ActiveCallReservation` remain bound strictly to verified transport termination (`TrackedTcpStream` drop + `WorkerGuard::finish` + `supervisor.close`).
-   - Intentional Rust security hardening stricter than Python: (a) rejects duplicate JSON object keys at any nesting level (`1007`), (b) enforces explicit JSON nesting depth ceiling `16` (`1007`), and (c) validates authority-bearing identity claims (`call_id`, `tenant_id`, `provider_id`, `connection_id`, `allowed_scopes`) across all four client events (`session.ping`, `session.end`, `call.start`, `call.end`).
+   - **Numeric Representation Compatibility (`serde_json` `i64`/`u64`/`f64` vs. Python arbitrary-precision `int`):**
+     - Exact parity for all bounded integer fields (`seq` `0..=2147483647`, `code` `0..=65535`), finite floats, overflowing exponents (`1e999` -> `1007`), exponent-notated integers in integer-only fields (`1e2`/`1e0` -> `1007`), and exact `i64::MIN..=u64::MAX` integers inside `metadata`.
+     - Documented `serde_json` parser differences (carried into the `GW2.2-D` differential matrix; zero wire-output corruption because `metadata` and ignored fields are not echoed on the wire):
+       1. JSON literal `-0` in integer-only fields (`seq`, `code`): Python parses `-0` as `int(0)` (accepted); `serde_json` dispatches `-0` to `visit_f64(-0.0)` (rejected with `1007`).
+       2. Integer literals outside `[i64::MIN, u64::MAX]` but within finite `f64` (e.g. `10^50`) in `metadata`: Python retains arbitrary-precision `int`; `serde_json` falls back to finite `f64` (`MetadataScalar::Float`, lossy beyond `2^53`, accepted with identical `call.started` wire output).
+       3. Integer literals overflowing `f64` (e.g. `10^400`) in `metadata` or ignored fields: Python accepts up to `sys.get_int_max_str_digits()` (`4300`); `serde_json` rejects with `1007`.
+   - **Contract Precision Classification:**
+     - *Exact wire-message parity:* Server event JSON key sets, optional-field omission, state transitions, close codes (`1000`/`1003`/`1007`/`1008`/`1009`/`1011`), idempotent duplicate `call.end`.
+     - *Equivalent semantic behavior:* Non-deterministic host-assigned `connection_id`, JSON key serialization order, whitespace formatting, sanitized close-reason phrasing.
+     - *Intentional Rust security hardening:* (a) rejects duplicate JSON object keys at root and nested levels (`1007`), (b) enforces explicit JSON container nesting depth ceiling `16` (`1007`), (c) validates authority-bearing identity claims (`call_id`, `tenant_id`, `provider_id`, `connection_id`, `allowed_scopes`) across all four client events (`session.ping`, `session.end`, `call.start`, `call.end`), and (d) enforces canonical unpadded Base64url + strict string/null `jti` + monotonic replay clock in `tokens.rs`/`replay.rs`.
+     - *Transport/parser implementation differences:* `serde_json` numeric bounds above (`-0`, `> f64::MAX` integers), Hyper/tungstenite vs Starlette/uvicorn HTTP header/framing error boundaries.
+     - *Unverified behavior:* Cross-implementation live differential conformance, multi-session stress/soak, and performance benchmarking remain unverified until `GW2.2-D`.
 
 ---
 

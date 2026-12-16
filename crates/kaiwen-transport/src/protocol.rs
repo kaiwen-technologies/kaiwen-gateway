@@ -917,4 +917,215 @@ mod tests {
         assert!(v2.get("code").is_none());
         assert_eq!(v2["idempotent"], true);
     }
+
+    fn json_keys(raw: &str) -> Vec<String> {
+        let val: serde_json::Value = serde_json::from_str(raw).expect("valid server json");
+        let mut keys: Vec<String> = val
+            .as_object()
+            .expect("server event must be JSON object")
+            .keys()
+            .cloned()
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    #[test]
+    fn exact_server_event_json_key_sets_and_optional_field_omission() {
+        let verified = sample_verified_context();
+
+        // 1. session.ready: exact 6 keys (includes connection_id).
+        let mut sm = SyntheticSessionStateMachine::new();
+        let ready = sm.emit_session_ready(&verified).expect("ready");
+        assert_eq!(
+            json_keys(&ready),
+            vec![
+                "allowed_scopes",
+                "call_id",
+                "connection_id",
+                "event",
+                "protocol_version",
+                "tenant_id",
+            ]
+        );
+
+        // 2. session.pong: NO connection_id; seq omitted when absent, present when supplied.
+        let req_no_seq = parse_client_frame(r#"{"event":"session.ping"}"#, &verified).unwrap();
+        let ProtocolAction::SendText(resp_no_seq) =
+            sm.handle_client_frame(req_no_seq, &verified).unwrap()
+        else {
+            panic!("expected SendText");
+        };
+        assert_eq!(json_keys(&resp_no_seq), vec!["event"]);
+
+        let req_with_seq =
+            parse_client_frame(r#"{"event":"session.ping","seq":42}"#, &verified).unwrap();
+        let ProtocolAction::SendText(resp_with_seq) =
+            sm.handle_client_frame(req_with_seq, &verified).unwrap()
+        else {
+            panic!("expected SendText");
+        };
+        assert_eq!(json_keys(&resp_with_seq), vec!["event", "seq"]);
+
+        // 3. call.started: NO connection_id; stream_id omitted when absent, present when supplied.
+        let start_min = parse_client_frame(r#"{"event":"call.start"}"#, &verified).unwrap();
+        let ProtocolAction::SendText(started_min) =
+            sm.handle_client_frame(start_min, &verified).unwrap()
+        else {
+            panic!("expected SendText");
+        };
+        assert_eq!(json_keys(&started_min), vec!["call_id", "event", "state"]);
+
+        let mut sm2 = SyntheticSessionStateMachine::new();
+        let _ = sm2.emit_session_ready(&verified).unwrap();
+        let start_stream =
+            parse_client_frame(r#"{"event":"call.start","stream_id":"st-1"}"#, &verified).unwrap();
+        let ProtocolAction::SendText(started_stream) =
+            sm2.handle_client_frame(start_stream, &verified).unwrap()
+        else {
+            panic!("expected SendText");
+        };
+        assert_eq!(
+            json_keys(&started_stream),
+            vec!["call_id", "event", "state", "stream_id"]
+        );
+
+        // 4. call.ended: NO connection_id; code & idempotent omitted on first default call.end.
+        let end_min = parse_client_frame(r#"{"event":"call.end"}"#, &verified).unwrap();
+        let ProtocolAction::SendText(ended_min) =
+            sm.handle_client_frame(end_min, &verified).unwrap()
+        else {
+            panic!("expected SendText");
+        };
+        assert_eq!(
+            json_keys(&ended_min),
+            vec!["call_id", "event", "reason", "state"]
+        );
+
+        // Duplicate call.end without initial code -> adds only "idempotent".
+        let end_dup_no_code =
+            parse_client_frame(r#"{"event":"call.end","code":500}"#, &verified).unwrap();
+        let ProtocolAction::SendText(ended_dup_no_code) =
+            sm.handle_client_frame(end_dup_no_code, &verified).unwrap()
+        else {
+            panic!("expected SendText");
+        };
+        assert_eq!(
+            json_keys(&ended_dup_no_code),
+            vec!["call_id", "event", "idempotent", "reason", "state"]
+        );
+
+        // call.end with explicit code -> includes "code", omits "idempotent"; duplicate adds "idempotent".
+        let end_code = parse_client_frame(
+            r#"{"event":"call.end","reason":"done","code":200}"#,
+            &verified,
+        )
+        .unwrap();
+        let ProtocolAction::SendText(ended_code) =
+            sm2.handle_client_frame(end_code, &verified).unwrap()
+        else {
+            panic!("expected SendText");
+        };
+        assert_eq!(
+            json_keys(&ended_code),
+            vec!["call_id", "code", "event", "reason", "state"]
+        );
+
+        let end_dup_code = parse_client_frame(r#"{"event":"call.end"}"#, &verified).unwrap();
+        let ProtocolAction::SendText(ended_dup_code) =
+            sm2.handle_client_frame(end_dup_code, &verified).unwrap()
+        else {
+            panic!("expected SendText");
+        };
+        assert_eq!(
+            json_keys(&ended_dup_code),
+            vec!["call_id", "code", "event", "idempotent", "reason", "state"]
+        );
+    }
+
+    #[test]
+    fn numeric_representation_compatibility_matrix() {
+        let verified = sample_verified_context();
+
+        // Exact i64::MIN, i64::MAX, u64::MAX preserved without precision loss in metadata.
+        let exact_meta = format!(
+            r#"{{"event":"call.start","metadata":{{"min":{},"imax":{},"umax":{}}}}}"#,
+            i64::MIN,
+            i64::MAX,
+            u64::MAX
+        );
+        let SyntheticClientFrame::CallStart { metadata, .. } =
+            parse_client_frame(&exact_meta, &verified).expect("i64/u64 boundaries accepted")
+        else {
+            panic!("expected CallStart");
+        };
+        assert_eq!(metadata.get("min"), Some(&MetadataScalar::Int(i64::MIN)));
+        assert_eq!(
+            metadata.get("imax"),
+            Some(&MetadataScalar::Uint(u64::try_from(i64::MAX).unwrap()))
+        );
+        assert_eq!(metadata.get("umax"), Some(&MetadataScalar::Uint(u64::MAX)));
+
+        // Immediately outside [i64::MIN, u64::MAX] and 10^50 fall back to finite f64 in serde_json.
+        let large_50 = format!("1{}", "0".repeat(50));
+        let outside_meta = format!(
+            r#"{{"event":"call.start","metadata":{{"below":-9223372036854775809,"above":18446744073709551616,"e50":{large_50},"exp":1.5e10,"nz":-0,"nzf":-0.0}}}}"#
+        );
+        let SyntheticClientFrame::CallStart { metadata, .. } =
+            parse_client_frame(&outside_meta, &verified)
+                .expect("finite f64-representable metadata numbers accepted")
+        else {
+            panic!("expected CallStart");
+        };
+        assert!(matches!(
+            metadata.get("below"),
+            Some(MetadataScalar::Float(_))
+        ));
+        assert!(matches!(
+            metadata.get("above"),
+            Some(MetadataScalar::Float(_))
+        ));
+        assert!(matches!(
+            metadata.get("e50"),
+            Some(MetadataScalar::Float(_))
+        ));
+        assert!(matches!(
+            metadata.get("exp"),
+            Some(MetadataScalar::Float(_))
+        ));
+        assert!(matches!(metadata.get("nz"), Some(MetadataScalar::Float(_))));
+        assert!(matches!(
+            metadata.get("nzf"),
+            Some(MetadataScalar::Float(_))
+        ));
+
+        // Integer literal overflowing f64 (10^400) and overflowing exponent (1e999) rejected (1007).
+        let huge_400 = format!("1{}", "0".repeat(400));
+        for payload in [
+            format!(r#"{{"event":"call.start","metadata":{{"n":{huge_400}}}}}"#),
+            format!(r#"{{"event":"session.ping","extra":{huge_400}}}"#),
+            r#"{"event":"call.start","metadata":{"n":1e999}}"#.to_owned(),
+            r#"{"event":"session.ping","extra":1e999}"#.to_owned(),
+        ] {
+            let err = parse_client_frame(&payload, &verified).expect_err("overflow must fail");
+            assert_eq!(err.close_code(), CloseCode::Invalid);
+        }
+
+        // Integer-only fields (`seq`, `code`) reject floats, exponent notation, bools, out-of-range,
+        // and `-0` (documented serde_json f64(-0.0) representation difference vs Python int(-0)==0).
+        for payload in [
+            r#"{"event":"session.ping","seq":-0}"#,
+            r#"{"event":"session.ping","seq":-0.0}"#,
+            r#"{"event":"session.ping","seq":1e2}"#,
+            r#"{"event":"session.ping","seq":1e0}"#,
+            r#"{"event":"session.ping","seq":-9223372036854775808}"#,
+            r#"{"event":"session.ping","seq":18446744073709551615}"#,
+            r#"{"event":"call.end","code":-0}"#,
+            r#"{"event":"call.end","code":1e2}"#,
+            r#"{"event":"call.end","code":65536}"#,
+        ] {
+            let err = parse_client_frame(payload, &verified).expect_err("must reject");
+            assert_eq!(err.close_code(), CloseCode::Invalid);
+        }
+    }
 }
