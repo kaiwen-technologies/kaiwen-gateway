@@ -61,11 +61,12 @@ class _FileTime(ctypes.Structure):
 
 def sample_process_resources(pid: int) -> dict[str, Any]:
     """Sample RSS, peak RSS, CPU time, and handle/FD count for a running PID."""
-    if os.name == "nt":
+    windll: Any = getattr(ctypes, "windll", None)
+    if sys.platform == "win32" and windll is not None:
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
         PROCESS_VM_READ = 0x0010
-        kernel32 = ctypes.windll.kernel32
-        psapi = ctypes.windll.psapi
+        kernel32 = windll.kernel32
+        psapi = windll.psapi
         handle = kernel32.OpenProcess(
             PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, False, pid
         )
