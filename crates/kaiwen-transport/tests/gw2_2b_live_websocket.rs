@@ -194,12 +194,13 @@ async fn wait_until_zero_leases(
         let active = coord.admission_snapshot().unwrap().active_connections;
         let calls = ingress.active_calls().len().unwrap();
         let tasks = ingress.active_ws_tasks();
-        if active == 0 && calls == 0 && tasks == 0 {
+        let auth_ops = ingress.in_flight_auth_operations();
+        if active == 0 && calls == 0 && tasks == 0 && auth_ops == 0 {
             return;
         }
         assert!(
             tokio::time::Instant::now() < deadline,
-            "resources did not settle to zero: active={active}, calls={calls}, tasks={tasks}"
+            "resources did not settle to zero: active={active}, calls={calls}, tasks={tasks}, auth_ops={auth_ops}"
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -1396,12 +1397,6 @@ async fn gw22b_r1_p1a_bounds_blocking_admission_work_to_configured_limit() {
         .await
         .unwrap();
     wait_until_zero_leases(&srv.coord, &srv.ingress).await;
-    // Wait briefly for the `spawn_blocking` auth/admission guard to drop on loaded CI runners.
-    let auth_deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    while srv.ingress.in_flight_auth_operations() > 0 && tokio::time::Instant::now() < auth_deadline
-    {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
     assert_eq!(srv.ingress.available_auth_operation_permits(), 1);
     assert_eq!(srv.ingress.in_flight_auth_operations(), 0);
     srv.shutdown.trigger();
