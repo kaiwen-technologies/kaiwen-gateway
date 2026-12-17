@@ -1,0 +1,76 @@
+{
+  "environment": {
+    "harness_revision": "gw2.2d-r1-oracle-hardened",
+    "os": "Windows-11-10.0.26300-SP0",
+    "python_version": "3.12.13",
+    "cpu_logical_cores": 12,
+    "websockets_version": "15.0.1",
+    "rust_binary": "C:\\dev\\active\\kaiwen-gateway-gw1-3b2\\target\\release\\examples\\gw2_2d_qual_server.exe",
+    "rust_build_profile": "release",
+    "python_server": "uvicorn (single worker, ws=websockets)",
+    "mode": "stress"
+  },
+  "stress_and_soak": {
+    "server_pid": 15956,
+    "start_os": {
+      "pid": 15956,
+      "rss_mb": 5.57,
+      "peak_rss_mb": 5.57,
+      "cpu_seconds": 0.0312,
+      "threads": 7,
+      "handles_or_fds": 72
+    },
+    "lifecycle_stress": {
+      "target_cycles": 1000,
+      "completed_cycles": 1000,
+      "failed_cycles": 0,
+      "elapsed_s": 2.422,
+      "cycles_per_s": 412.89,
+      "post_cycles_internal": {
+        "active_calls": 0,
+        "active_leases": 0,
+        "active_ws_tasks": 0,
+        "available_auth_permits": 64,
+        "available_handshake_permits": 64,
+        "available_http_permits": 128,
+        "available_teardown_permits": 64,
+        "in_flight_auth_ops": 0,
+        "in_flight_teardown_ops": 0
+      },
+      "post_cycles_os": {
+        "pid": 15956,
+        "rss_mb": 8.422,
+        "peak_rss_mb": 10.234,
+        "cpu_seconds": 0.9844,
+        "threads": 21,
+        "handles_or_fds": 86
+      }
+    },
+    "slow_reader_writer": {
+      "passed": true,
+      "slow_writer_ok": true,
+      "slow_reader_16_pipelined_ok": true
+    },
+    "shutdown": {
+      "active_calls": 0,
+      "active_leases": 0,
+      "active_ws_tasks": 0,
+      "available_auth_permits": 64,
+      "available_handshake_permits": 64,
+      "available_http_permits": 128,
+      "available_teardown_permits": 64,
+      "force_closed": 0,
+      "http_unreconciled": 0,
+      "in_flight_auth_ops": 0,
+      "in_flight_teardown_ops": 0,
+      "initial_connections": 1002,
+      "status": "clean",
+      "total_shutdown_ms": 0.7837000000000001,
+      "unresolved_connections": 0,
+      "process_exit_wall_ms": 6.967,
+      "exit_code": 0
+    }
+  },
+  "qualification_status": "QUALIFIED",
+  "qualification_notes": []
+}

@@ -1,0 +1,2975 @@
+{
+  "total_cases": 54,
+  "counts": {
+    "EXACT_PARITY": 28,
+    "SEMANTIC_PARITY": 13,
+    "INTENTIONAL_HARDENING": 9,
+    "DOCUMENTED_TRANSPORT_DIFFERENCE": 4,
+    "UNEXPECTED_DIVERGENCE": 0,
+    "UNVERIFIED": 0
+  },
+  "results": [
+    {
+      "case_id": "valid_session_ready_and_ping_no_seq",
+      "category": "valid",
+      "description": "session.ready exact key set + session.ping without seq -> session.pong",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_294ce917e06f4248",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-0",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000001",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-0",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_ping_seq_min_and_max",
+      "category": "valid",
+      "description": "session.ping with seq=0 and seq=2147483647",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_b68a61aea7ed4b42",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-1",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong",
+            "seq": 0
+          },
+          {
+            "event": "session.pong",
+            "seq": 2147483647
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000002",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-1",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong",
+            "seq": 0
+          },
+          {
+            "event": "session.pong",
+            "seq": 2147483647
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_call_start_minimal_and_end_default",
+      "category": "valid",
+      "description": "call.start minimal -> call.started; call.end default -> caller_hangup",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_6f6a9682fabc4ba8",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-2",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-2",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-2",
+            "state": "disconnected",
+            "reason": "caller_hangup"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000003",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-2",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-2",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-2",
+            "state": "disconnected",
+            "reason": "caller_hangup"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_call_start_stream_and_metadata_32",
+      "category": "valid",
+      "description": "call.start with stream_id and 32 scalar metadata entries including i64/u64/f64",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_55747fd3dc4f45c1",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-3",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-3",
+            "state": "connected",
+            "stream_id": "st-alpha-01"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000004",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-3",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-3",
+            "state": "connected",
+            "stream_id": "st-alpha-01"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_unicode_char_count_boundaries",
+      "category": "valid",
+      "description": "128-char multi-byte stream_id/reason and 256-char multi-byte metadata value accepted",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0443e0df0bb64ad2",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-4",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-4",
+            "state": "connected",
+            "stream_id": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-4",
+            "state": "disconnected",
+            "reason": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+            "code": 0
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000005",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-4",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-4",
+            "state": "connected",
+            "stream_id": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-4",
+            "state": "disconnected",
+            "reason": "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9",
+            "code": 0
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_call_end_explicit_max_code_and_duplicate_idempotent",
+      "category": "valid",
+      "description": "call.end code=65535 + duplicate call.end preserves initial reason & code with idempotent=true",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_e36a255c4e1840a5",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-5",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-5",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-5",
+            "state": "disconnected",
+            "reason": "hangup_ok",
+            "code": 65535
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-5",
+            "state": "disconnected",
+            "reason": "hangup_ok",
+            "idempotent": true,
+            "code": 65535
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000006",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-5",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-5",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-5",
+            "state": "disconnected",
+            "reason": "hangup_ok",
+            "code": 65535
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-5",
+            "state": "disconnected",
+            "reason": "hangup_ok",
+            "idempotent": true,
+            "code": 65535
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_session_end_from_idle",
+      "category": "valid",
+      "description": "session.end from Idle closes cleanly with 1000",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_49f65e03940a41d8",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-6",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "Session ended by client",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000007",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-6",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "Session ended by client",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_session_end_from_connected",
+      "category": "valid",
+      "description": "session.end from Connected closes cleanly with 1000",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_4a7d99ae9ec04858",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-7",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-7",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "Session ended by client",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000008",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-7",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-7",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "Session ended by client",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_session_end_from_disconnected",
+      "category": "valid",
+      "description": "session.end from Disconnected closes cleanly with 1000",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_b37d88d7489a4e47",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-8",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-8",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-8",
+            "state": "disconnected",
+            "reason": "caller_hangup"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "Session ended by client",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000009",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-8",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-8",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-8",
+            "state": "disconnected",
+            "reason": "caller_hangup"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "Session ended by client",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_unknown_non_authority_fields_ignored",
+      "category": "valid",
+      "description": "Unknown non-authority fields on session.ping are ignored",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_ae76e988fa0846d7",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-9",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong",
+            "seq": 7
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000000a",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-9",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong",
+            "seq": 7
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_fragmented_text_frame",
+      "category": "valid",
+      "description": "Valid JSON text message split across 2 RFC 6455 fragments is reassembled",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_33db322cff8f4d15",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-10",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong",
+            "seq": 9
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000000b",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-10",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong",
+            "seq": 9
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_matching_identity_claims_accepted",
+      "category": "valid",
+      "description": "Matching verified call_id/tenant_id/provider_id claims accepted",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_e906dc6cb0254bba",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-11",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-11",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000000c",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-11",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-11",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "num_meta_i64_u64_exact_and_large_50",
+      "category": "numeric",
+      "description": "i64::MIN, i64::MAX, u64::MAX, i64::MIN-1, u64::MAX+1, 10^50, -0.0, 1.5e10 in metadata",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0577b069153f4750",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-12",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-12",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000000d",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-12",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-12",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "num_seq_neg_zero",
+      "category": "numeric",
+      "description": "seq=-0: Python int(0) accepted vs serde_json f64(-0.0) rejected 1007",
+      "classification": "DOCUMENTED_TRANSPORT_DIFFERENCE",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_45d6324ce58b4081",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-13",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong",
+            "seq": 0
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000000e",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-13",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared parser/transport boundary difference (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "num_code_neg_zero",
+      "category": "numeric",
+      "description": "code=-0: Python int(0) accepted vs serde_json f64(-0.0) rejected 1007",
+      "classification": "DOCUMENTED_TRANSPORT_DIFFERENCE",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_275414961cea474f",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-14",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-14",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-14",
+            "state": "disconnected",
+            "reason": "caller_hangup",
+            "code": 0
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000000f",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-14",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-14",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'code' must be an integer between 0 and 65535",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared parser/transport boundary difference (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "num_meta_1e400_int",
+      "category": "numeric",
+      "description": "10^400 integer in metadata: Python arbitrary int vs serde_json >f64::MAX 1007",
+      "classification": "DOCUMENTED_TRANSPORT_DIFFERENCE",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_234ef4929c4c43ff",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-15",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-15",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000010",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-15",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared parser/transport boundary difference (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "num_ignored_1e400_int",
+      "category": "numeric",
+      "description": "10^400 integer in ignored field: Python arbitrary int vs serde_json 1007",
+      "classification": "DOCUMENTED_TRANSPORT_DIFFERENCE",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_4552944d42e441f9",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-16",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000011",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-16",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared parser/transport boundary difference (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "num_seq_exp_and_float_rejected",
+      "category": "numeric",
+      "description": "seq=1e2 rejected as non-int (1007)",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_fed5792c2937461e",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-17",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000012",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-17",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "num_seq_bool_rejected",
+      "category": "numeric",
+      "description": "seq=true rejected (1007)",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_1ed44f8203474c8c",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-18",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000013",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-18",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "num_seq_overflow_rejected",
+      "category": "numeric",
+      "description": "seq=2147483648 rejected (1007)",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_173bd597b02845ad",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-19",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000014",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-19",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "num_code_overflow_rejected",
+      "category": "numeric",
+      "description": "code=65536 rejected (1007)",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_e3715422a0264a72",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-20",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-20",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'code' must be an integer between 0 and 65535",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000015",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-20",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-20",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'code' must be an integer between 0 and 65535",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "num_non_finite_1e999_rejected",
+      "category": "numeric",
+      "description": "Overflowing exponent 1e999 rejected (1007)",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_fbecceee7d0f4bb1",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-21",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload: Non-finite numeric value '1e999' not permitted",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000016",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-21",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Invalid JSON payload: Non-finite numeric value '1e999' not permitted\", rs='Invalid JSON payload')"
+    },
+    {
+      "case_id": "num_nan_rejected",
+      "category": "numeric",
+      "description": "JSON NaN literal rejected (1007)",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_2d1b377d3c254336",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-22",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload: Non-standard JSON constant 'NaN' not permitted",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000017",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-22",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Invalid JSON payload: Non-standard JSON constant 'NaN' not permitted\", rs='Invalid JSON payload')"
+    },
+    {
+      "case_id": "inv_malformed_json",
+      "category": "invalid",
+      "description": "Malformed JSON closes 1007",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_bdf87e2a133b4e15",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-23",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000018",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-23",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py='Invalid JSON payload: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)', rs='Invalid JSON payload')"
+    },
+    {
+      "case_id": "inv_trailing_tokens",
+      "category": "invalid",
+      "description": "Trailing tokens after valid JSON close 1007",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_26f3d628894b4040",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-24",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload: Extra data: line 1 column 26 (char 25)",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000019",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-24",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py='Invalid JSON payload: Extra data: line 1 column 26 (char 25)', rs='Invalid JSON payload')"
+    },
+    {
+      "case_id": "inv_unsupported_event",
+      "category": "invalid",
+      "description": "Unsupported event closes 1008",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_bb8ada8e2aa34316",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-25",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1008,
+        "close_reason": "Unsupported event type",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000001a",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-25",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1008,
+        "close_reason": "Unsupported event type",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "inv_missing_event",
+      "category": "invalid",
+      "description": "Missing event discriminator closes 1007",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_6401ddecaa7e4091",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-26",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Frame payload missing non-empty 'event' string",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000001b",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-26",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: missing or invalid 'event' string",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Malformed control message: Frame payload missing non-empty 'event' string\", rs=\"Malformed control message: missing or invalid 'event' string\")"
+    },
+    {
+      "case_id": "inv_non_object_root",
+      "category": "invalid",
+      "description": "JSON array root closes 1007",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_3935c46c8b2a494d",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-27",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Frame payload must be a JSON object",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000001c",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-27",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: root payload must be a JSON object",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py='Malformed control message: Frame payload must be a JSON object', rs='Malformed control message: root payload must be a JSON object')"
+    },
+    {
+      "case_id": "inv_null_seq",
+      "category": "invalid",
+      "description": "Explicit null optional seq closes 1007",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_aed474af3720454a",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-28",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000001d",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-28",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "inv_null_stream_id",
+      "category": "invalid",
+      "description": "Explicit null optional stream_id closes 1007",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_58388ac7f7bd4580",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-29",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 characters",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000001e",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-29",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 chars",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 characters\", rs=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 chars\")"
+    },
+    {
+      "case_id": "inv_unicode_stream_id_129_rejected",
+      "category": "invalid",
+      "description": "129-char stream_id closes 1007",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_e5e59e4cee8848cd",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-30",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 characters",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000001f",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-30",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 chars",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 characters\", rs=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 chars\")"
+    },
+    {
+      "case_id": "inv_metadata_33_entries_rejected",
+      "category": "invalid",
+      "description": "33 metadata entries closes 1007",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_e1ce03384aa2435e",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-31",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'metadata' must be a JSON object with at most 32 entries",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000020",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-31",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: 'metadata' exceeds maximum 32 entries",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Malformed control message: 'metadata' must be a JSON object with at most 32 entries\", rs=\"Malformed control message: 'metadata' exceeds maximum 32 entries\")"
+    },
+    {
+      "case_id": "inv_metadata_value_257_chars_rejected",
+      "category": "invalid",
+      "description": "257-char metadata string closes 1007",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_b8e3545524ad4c2d",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-32",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Metadata string values must be <= 256 characters",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000021",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-32",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: metadata value must be bool, finite number, or string <= 256 chars",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py='Malformed control message: Metadata string values must be <= 256 characters', rs='Malformed control message: metadata value must be bool, finite number, or string <= 256 chars')"
+    },
+    {
+      "case_id": "inv_metadata_nested_object_rejected",
+      "category": "invalid",
+      "description": "Non-scalar metadata value closes 1007",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_11249fd7c19e496c",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-33",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Metadata values must be primitive scalar types (string, int, float, bool)",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000022",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-33",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: metadata value must be bool, finite number, or string <= 256 chars",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py='Malformed control message: Metadata values must be primitive scalar types (string, int, float, bool)', rs='Malformed control message: metadata value must be bool, finite number, or string <= 256 chars')"
+    },
+    {
+      "case_id": "inv_call_end_from_idle",
+      "category": "invalid",
+      "description": "call.end from Idle closes 1008",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_f3939378a4214c0f",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-34",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1008,
+        "close_reason": "Invalid telephony call transition: cannot perform 'call.end' from state 'idle'",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000023",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-34",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1008,
+        "close_reason": "Invalid telephony call transition: cannot perform 'call.end' from state 'idle'",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "inv_duplicate_call_start",
+      "category": "invalid",
+      "description": "Duplicate call.start closes 1008",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_56501a3da7fc4600",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-35",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-35",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1008,
+        "close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'connected'",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000024",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-35",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-35",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1008,
+        "close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'connected'",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "inv_call_start_after_call_end",
+      "category": "invalid",
+      "description": "call.start after call.end closes 1008",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_c27ff69d7859474e",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-36",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-36",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-36",
+            "state": "disconnected",
+            "reason": "caller_hangup"
+          }
+        ],
+        "close_code": 1008,
+        "close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'disconnected'",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000025",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-36",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-36",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-diff-36",
+            "state": "disconnected",
+            "reason": "caller_hangup"
+          }
+        ],
+        "close_code": 1008,
+        "close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'disconnected'",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "inv_binary_frame",
+      "category": "invalid",
+      "description": "Binary frame closes 1003",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_b1013059d57e48af",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-37",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1003,
+        "close_reason": "Binary frames not supported",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000026",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-37",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1003,
+        "close_reason": "Binary frames not supported",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "inv_oversized_65537_bytes",
+      "category": "invalid",
+      "description": "65537-byte text frame closes 1009",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_84a2f54688ea46bc",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-38",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1009,
+        "close_reason": "Message size (65537 bytes) exceeds maximum limit of 65536 bytes",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000027",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-38",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1009,
+        "close_reason": "Message size exceeds maximum limit",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py='Message size (65537 bytes) exceeds maximum limit of 65536 bytes', rs='Message size exceeds maximum limit')"
+    },
+    {
+      "case_id": "sec_duplicate_root_keys",
+      "category": "security",
+      "description": "Duplicate root JSON keys rejected by Rust (1007)",
+      "classification": "INTENTIONAL_HARDENING",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_4a19cfea05834020",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-39",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong",
+            "seq": 2
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000028",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-39",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload: duplicate object key not permitted",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "sec_duplicate_nested_keys",
+      "category": "security",
+      "description": "Duplicate nested JSON keys in metadata rejected by Rust (1007)",
+      "classification": "INTENTIONAL_HARDENING",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_13b3a7f0901f49f0",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-40",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-diff-40",
+            "state": "connected"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000029",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-40",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload: duplicate object key not permitted",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "sec_excessive_nesting_depth_20",
+      "category": "security",
+      "description": "JSON nesting depth 20 (>16) rejected by Rust (1007)",
+      "classification": "INTENTIONAL_HARDENING",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0f7e6719bfbf46ef",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-41",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000002a",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-41",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid JSON payload: nesting depth exceeds maximum limit",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "sec_spoof_tenant_on_call_start",
+      "category": "security",
+      "description": "Cross-tenant tenant_id on call.start rejected (1007)",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_368644f429734df3",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-42",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000002b",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-42",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "sec_spoof_call_on_call_start",
+      "category": "security",
+      "description": "Cross-call call_id on call.start rejected (1007)",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_7d675304f057416e",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-43",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied call_id cannot override verified call context",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000002c",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-43",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied call_id cannot override verified call context",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "sec_spoof_tenant_on_session_ping",
+      "category": "security",
+      "description": "Cross-tenant tenant_id on session.ping rejected by Rust hardening (1007)",
+      "classification": "INTENTIONAL_HARDENING",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_5ee21712f506424d",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-44",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000002d",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-44",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "sec_spoof_call_on_session_ping",
+      "category": "security",
+      "description": "Cross-call call_id on session.ping rejected by Rust hardening (1007)",
+      "classification": "INTENTIONAL_HARDENING",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_fc9c14f968a44b0a",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-45",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000002e",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-45",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied call_id cannot override verified call context",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "sec_spoof_provider_on_session_ping",
+      "category": "security",
+      "description": "Forged provider_id on session.ping rejected by Rust hardening (1007)",
+      "classification": "INTENTIONAL_HARDENING",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_48f3467572254985",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-46",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_000000000000002f",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-46",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied provider_id cannot override verified provider context",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "sec_spoof_conn_id_on_session_ping",
+      "category": "security",
+      "description": "Forged connection_id on session.ping rejected by Rust hardening (1007)",
+      "classification": "INTENTIONAL_HARDENING",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_4a3e443f5f86424a",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-47",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000030",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-47",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied connection_id cannot override verified connection context",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "sec_spoof_scopes_on_session_ping",
+      "category": "security",
+      "description": "allowed_scopes override on session.ping rejected by Rust hardening (1007)",
+      "classification": "INTENTIONAL_HARDENING",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_7664702b574f48b0",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-48",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "session.pong"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "client_done",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000031",
+            "tenant_id": "tenant-diff-0",
+            "call_id": "call-diff-48",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied allowed_scopes cannot override verified context",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "sec_spoof_tenant_on_session_end",
+      "category": "security",
+      "description": "Cross-tenant tenant_id on session.end rejected by Rust hardening (1007)",
+      "classification": "INTENTIONAL_HARDENING",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_e5f677cfee3548da",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-49",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "Session ended by client",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000032",
+            "tenant_id": "tenant-diff-1",
+            "call_id": "call-diff-49",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": false,
+      "close_reason_match": false,
+      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+    },
+    {
+      "case_id": "sec_spoof_provider_on_call_start",
+      "category": "security",
+      "description": "Forged provider_id on call.start rejected by Rust hardening (1007)",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_6d6bae8c50b043f7",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-50",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied provider_id cannot override verified provider context",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000033",
+            "tenant_id": "tenant-diff-2",
+            "call_id": "call-diff-50",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied provider_id cannot override verified provider context",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "sec_spoof_scopes_on_call_start",
+      "category": "security",
+      "description": "allowed_scopes override on call.start rejected by Rust hardening (1007)",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_03f2d4ba6e454a4e",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-51",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied allowed_scopes cannot override verified context",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000034",
+            "tenant_id": "tenant-diff-3",
+            "call_id": "call-diff-51",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Malformed control message: Client-supplied allowed_scopes cannot override verified context",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "valid_logical_call_end_retains_exclusivity",
+      "category": "valid",
+      "description": "Logical call.end retains active-call exclusivity until transport close",
+      "classification": "EXACT_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_cb83e6e933b84e64",
+            "tenant_id": "tenant-excl",
+            "call_id": "call-excl-1",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-excl-1",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-excl-1",
+            "state": "disconnected",
+            "reason": "done"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "Session ended by client",
+        "error": null,
+        "extra": {
+          "collision_rejected_after_logical_call_end": true,
+          "reconnect_succeeded_after_transport_close": true
+        }
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000035",
+            "tenant_id": "tenant-excl",
+            "call_id": "call-excl-1",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          },
+          {
+            "event": "call.started",
+            "call_id": "call-excl-1",
+            "state": "connected"
+          },
+          {
+            "event": "call.ended",
+            "call_id": "call-excl-1",
+            "state": "disconnected",
+            "reason": "done"
+          }
+        ],
+        "close_code": 1000,
+        "close_reason": "Session ended by client",
+        "error": null,
+        "extra": {
+          "collision_rejected_after_logical_call_end": true,
+          "reconnect_succeeded_after_transport_close": true
+        }
+      },
+      "close_code_match": true,
+      "close_reason_match": true,
+      "notes": "Exact wire-message, close-code, and close-reason parity"
+    },
+    {
+      "case_id": "inv_raw_invalid_utf8",
+      "category": "invalid",
+      "description": "Raw RFC 6455 text frame containing invalid UTF-8 bytes",
+      "classification": "SEMANTIC_PARITY",
+      "python": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_7c90f220f266422b",
+            "tenant_id": "tenant-utf8",
+            "call_id": "call-utf8",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "",
+        "error": null,
+        "extra": null
+      },
+      "rust": {
+        "upgraded": true,
+        "http_status": 101,
+        "messages": [
+          {
+            "event": "session.ready",
+            "protocol_version": "v1",
+            "connection_id": "conn_syn_0000000000000038",
+            "tenant_id": "tenant-utf8",
+            "call_id": "call-utf8",
+            "allowed_scopes": [
+              "voice.stream"
+            ]
+          }
+        ],
+        "close_code": 1007,
+        "close_reason": "Invalid UTF-8 payload",
+        "error": null,
+        "extra": null
+      },
+      "close_code_match": true,
+      "close_reason_match": false,
+      "notes": "Exact wire-message & close-code parity; reason differs (py='', rs='Invalid UTF-8 payload')"
+    }
+  ]
+}

@@ -1,0 +1,400 @@
+{
+  "environment": {
+    "harness_revision": "gw2.2d-r1-oracle-hardened",
+    "os": "Windows-11-10.0.26300-SP0",
+    "python_version": "3.12.13",
+    "cpu_logical_cores": 12,
+    "websockets_version": "15.0.1",
+    "rust_binary": "C:\\dev\\active\\kaiwen-gateway-gw1-3b2\\target\\release\\examples\\gw2_2d_qual_server.exe",
+    "rust_build_profile": "release",
+    "python_server": "uvicorn (single worker, ws=websockets)",
+    "mode": "resources"
+  },
+  "resource_bounds": {
+    "rust": {
+      "target": "rust",
+      "server_pid": 27244,
+      "baseline_os": {
+        "pid": 27244,
+        "rss_mb": 5.57,
+        "peak_rss_mb": 5.57,
+        "cpu_seconds": 0.0156,
+        "threads": 6,
+        "handles_or_fds": 72
+      },
+      "baseline_internal": {
+        "active_calls": 0,
+        "active_leases": 0,
+        "active_ws_tasks": 0,
+        "available_auth_permits": 64,
+        "available_handshake_permits": 64,
+        "available_http_permits": 128,
+        "available_teardown_permits": 64,
+        "in_flight_auth_ops": 0,
+        "in_flight_teardown_ops": 0
+      },
+      "levels": [
+        {
+          "concurrency": 1,
+          "steady_os": {
+            "pid": 27244,
+            "rss_mb": 6.031,
+            "peak_rss_mb": 6.031,
+            "cpu_seconds": 0.0156,
+            "threads": 7,
+            "handles_or_fds": 74
+          },
+          "steady_internal": {
+            "active_calls": 1,
+            "active_leases": 1,
+            "active_ws_tasks": 1,
+            "available_auth_permits": 64,
+            "available_handshake_permits": 64,
+            "available_http_permits": 127,
+            "available_teardown_permits": 63,
+            "in_flight_auth_ops": 0,
+            "in_flight_teardown_ops": 0
+          },
+          "post_cleanup_os": {
+            "pid": 27244,
+            "rss_mb": 6.055,
+            "peak_rss_mb": 6.055,
+            "cpu_seconds": 0.0156,
+            "threads": 7,
+            "handles_or_fds": 73
+          },
+          "post_cleanup_internal": {
+            "active_calls": 0,
+            "active_leases": 0,
+            "active_ws_tasks": 0,
+            "available_auth_permits": 64,
+            "available_handshake_permits": 64,
+            "available_http_permits": 128,
+            "available_teardown_permits": 64,
+            "in_flight_auth_ops": 0,
+            "in_flight_teardown_ops": 0
+          },
+          "saturation_65th_rejected": null
+        },
+        {
+          "concurrency": 8,
+          "steady_os": {
+            "pid": 27244,
+            "rss_mb": 7.031,
+            "peak_rss_mb": 7.031,
+            "cpu_seconds": 0.0312,
+            "threads": 7,
+            "handles_or_fds": 81
+          },
+          "steady_internal": {
+            "active_calls": 8,
+            "active_leases": 8,
+            "active_ws_tasks": 8,
+            "available_auth_permits": 64,
+            "available_handshake_permits": 64,
+            "available_http_permits": 120,
+            "available_teardown_permits": 56,
+            "in_flight_auth_ops": 0,
+            "in_flight_teardown_ops": 0
+          },
+          "post_cleanup_os": {
+            "pid": 27244,
+            "rss_mb": 6.035,
+            "peak_rss_mb": 7.031,
+            "cpu_seconds": 0.0312,
+            "threads": 7,
+            "handles_or_fds": 73
+          },
+          "post_cleanup_internal": {
+            "active_calls": 0,
+            "active_leases": 0,
+            "active_ws_tasks": 0,
+            "available_auth_permits": 64,
+            "available_handshake_permits": 64,
+            "available_http_permits": 128,
+            "available_teardown_permits": 64,
+            "in_flight_auth_ops": 0,
+            "in_flight_teardown_ops": 0
+          },
+          "saturation_65th_rejected": null
+        },
+        {
+          "concurrency": 16,
+          "steady_os": {
+            "pid": 27244,
+            "rss_mb": 8.133,
+            "peak_rss_mb": 8.133,
+            "cpu_seconds": 0.0469,
+            "threads": 7,
+            "handles_or_fds": 89
+          },
+          "steady_internal": {
+            "active_calls": 16,
+            "active_leases": 16,
+            "active_ws_tasks": 16,
+            "available_auth_permits": 64,
+            "available_handshake_permits": 64,
+            "available_http_permits": 112,
+            "available_teardown_permits": 48,
+            "in_flight_auth_ops": 0,
+            "in_flight_teardown_ops": 0
+          },
+          "post_cleanup_os": {
+            "pid": 27244,
+            "rss_mb": 6.125,
+            "peak_rss_mb": 8.133,
+            "cpu_seconds": 0.0469,
+            "threads": 7,
+            "handles_or_fds": 73
+          },
+          "post_cleanup_internal": {
+            "active_calls": 0,
+            "active_leases": 0,
+            "active_ws_tasks": 0,
+            "available_auth_permits": 64,
+            "available_handshake_permits": 64,
+            "available_http_permits": 128,
+            "available_teardown_permits": 64,
+            "in_flight_auth_ops": 0,
+            "in_flight_teardown_ops": 0
+          },
+          "saturation_65th_rejected": null
+        },
+        {
+          "concurrency": 32,
+          "steady_os": {
+            "pid": 27244,
+            "rss_mb": 10.352,
+            "peak_rss_mb": 10.352,
+            "cpu_seconds": 0.0625,
+            "threads": 7,
+            "handles_or_fds": 106
+          },
+          "steady_internal": {
+            "active_calls": 32,
+            "active_leases": 32,
+            "active_ws_tasks": 32,
+            "available_auth_permits": 64,
+            "available_handshake_permits": 64,
+            "available_http_permits": 96,
+            "available_teardown_permits": 32,
+            "in_flight_auth_ops": 0,
+            "in_flight_teardown_ops": 0
+          },
+          "post_cleanup_os": {
+            "pid": 27244,
+            "rss_mb": 6.371,
+            "peak_rss_mb": 10.352,
+            "cpu_seconds": 0.0625,
+            "threads": 7,
+            "handles_or_fds": 73
+          },
+          "post_cleanup_internal": {
+            "active_calls": 0,
+            "active_leases": 0,
+            "active_ws_tasks": 0,
+            "available_auth_permits": 64,
+            "available_handshake_permits": 64,
+            "available_http_permits": 128,
+            "available_teardown_permits": 64,
+            "in_flight_auth_ops": 0,
+            "in_flight_teardown_ops": 0
+          },
+          "saturation_65th_rejected": null
+        },
+        {
+          "concurrency": 64,
+          "steady_os": {
+            "pid": 27244,
+            "rss_mb": 14.766,
+            "peak_rss_mb": 14.766,
+            "cpu_seconds": 0.1094,
+            "threads": 8,
+            "handles_or_fds": 140
+          },
+          "steady_internal": {
+            "active_calls": 64,
+            "active_leases": 64,
+            "active_ws_tasks": 64,
+            "available_auth_permits": 64,
+            "available_handshake_permits": 64,
+            "available_http_permits": 64,
+            "available_teardown_permits": 0,
+            "in_flight_auth_ops": 0,
+            "in_flight_teardown_ops": 0
+          },
+          "post_cleanup_os": {
+            "pid": 27244,
+            "rss_mb": 6.691,
+            "peak_rss_mb": 14.77,
+            "cpu_seconds": 0.1406,
+            "threads": 8,
+            "handles_or_fds": 74
+          },
+          "post_cleanup_internal": {
+            "active_calls": 0,
+            "active_leases": 0,
+            "active_ws_tasks": 0,
+            "available_auth_permits": 64,
+            "available_handshake_permits": 64,
+            "available_http_permits": 128,
+            "available_teardown_permits": 64,
+            "in_flight_auth_ops": 0,
+            "in_flight_teardown_ops": 0
+          },
+          "saturation_65th_rejected": true
+        }
+      ],
+      "shutdown": {
+        "active_calls": 0,
+        "active_leases": 0,
+        "active_ws_tasks": 0,
+        "available_auth_permits": 64,
+        "available_handshake_permits": 64,
+        "available_http_permits": 128,
+        "available_teardown_permits": 64,
+        "force_closed": 0,
+        "http_unreconciled": 0,
+        "in_flight_auth_ops": 0,
+        "in_flight_teardown_ops": 0,
+        "initial_connections": 121,
+        "status": "clean",
+        "total_shutdown_ms": 0.2697,
+        "unresolved_connections": 0,
+        "process_exit_wall_ms": 3.599,
+        "exit_code": 0
+      }
+    },
+    "python": {
+      "target": "python",
+      "server_pid": 14276,
+      "baseline_os": {
+        "pid": 14276,
+        "rss_mb": 36.852,
+        "peak_rss_mb": 36.852,
+        "cpu_seconds": 0.5469,
+        "threads": 6,
+        "handles_or_fds": 179
+      },
+      "baseline_internal": null,
+      "levels": [
+        {
+          "concurrency": 1,
+          "steady_os": {
+            "pid": 14276,
+            "rss_mb": 37.18,
+            "peak_rss_mb": 37.18,
+            "cpu_seconds": 0.5469,
+            "threads": 6,
+            "handles_or_fds": 182
+          },
+          "steady_internal": null,
+          "post_cleanup_os": {
+            "pid": 14276,
+            "rss_mb": 37.195,
+            "peak_rss_mb": 37.195,
+            "cpu_seconds": 0.5469,
+            "threads": 6,
+            "handles_or_fds": 181
+          },
+          "post_cleanup_internal": null,
+          "saturation_65th_rejected": null
+        },
+        {
+          "concurrency": 8,
+          "steady_os": {
+            "pid": 14276,
+            "rss_mb": 38.785,
+            "peak_rss_mb": 38.785,
+            "cpu_seconds": 0.5625,
+            "threads": 6,
+            "handles_or_fds": 203
+          },
+          "steady_internal": null,
+          "post_cleanup_os": {
+            "pid": 14276,
+            "rss_mb": 38.797,
+            "peak_rss_mb": 38.797,
+            "cpu_seconds": 0.5625,
+            "threads": 6,
+            "handles_or_fds": 195
+          },
+          "post_cleanup_internal": null,
+          "saturation_65th_rejected": null
+        },
+        {
+          "concurrency": 16,
+          "steady_os": {
+            "pid": 14276,
+            "rss_mb": 42.02,
+            "peak_rss_mb": 42.02,
+            "cpu_seconds": 0.5938,
+            "threads": 6,
+            "handles_or_fds": 243
+          },
+          "steady_internal": null,
+          "post_cleanup_os": {
+            "pid": 14276,
+            "rss_mb": 42.098,
+            "peak_rss_mb": 42.098,
+            "cpu_seconds": 0.5938,
+            "threads": 6,
+            "handles_or_fds": 227
+          },
+          "post_cleanup_internal": null,
+          "saturation_65th_rejected": null
+        },
+        {
+          "concurrency": 32,
+          "steady_os": {
+            "pid": 14276,
+            "rss_mb": 43.867,
+            "peak_rss_mb": 43.867,
+            "cpu_seconds": 0.6406,
+            "threads": 6,
+            "handles_or_fds": 275
+          },
+          "steady_internal": null,
+          "post_cleanup_os": {
+            "pid": 14276,
+            "rss_mb": 43.91,
+            "peak_rss_mb": 43.91,
+            "cpu_seconds": 0.6719,
+            "threads": 6,
+            "handles_or_fds": 243
+          },
+          "post_cleanup_internal": null,
+          "saturation_65th_rejected": null
+        },
+        {
+          "concurrency": 64,
+          "steady_os": {
+            "pid": 14276,
+            "rss_mb": 52.188,
+            "peak_rss_mb": 52.188,
+            "cpu_seconds": 0.9062,
+            "threads": 6,
+            "handles_or_fds": 385
+          },
+          "steady_internal": null,
+          "post_cleanup_os": {
+            "pid": 14276,
+            "rss_mb": 52.328,
+            "peak_rss_mb": 52.328,
+            "cpu_seconds": 0.9375,
+            "threads": 6,
+            "handles_or_fds": 321
+          },
+          "post_cleanup_internal": null,
+          "saturation_65th_rejected": true
+        }
+      ],
+      "shutdown": {
+        "process_exit_wall_ms": 231.065,
+        "exit_code": 0
+      }
+    }
+  },
+  "qualification_status": "QUALIFIED",
+  "qualification_notes": []
+}
