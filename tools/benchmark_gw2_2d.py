@@ -1,12 +1,24 @@
-"""Reproducible GW2.2-D resource-bound, performance, stress, and bounded soak harness.
+"""Reproducible GW2.2-D resource-bound, performance, stress, and continuous soak harness (R1 Hardened).
 
-Measures the release-mode Rust ``gw2_2d_qual_server`` and the authoritative Python
-``v0.1.0b2`` ``uvicorn`` ASGI runtime over real loopback TCP/WebSocket connections
-with equivalent HMAC-SHA256 authentication, replay protection, and active-call
+Measures the release-mode Rust ``gw2_2d_qual_server`` (1-worker and 2-worker) and the
+authoritative Python ``v0.1.0b2`` ``uvicorn`` ASGI runtime over real loopback TCP/WebSocket
+connections with equivalent HMAC-SHA256 authentication, replay protection, and active-call
 exclusivity. Zero external dependencies beyond the repository's existing environment.
 
+R1 Correctness Guarantees:
+- Strict reusable validators verify every ``session.ready``, ``session.pong``,
+  ``call.started``, ``call.ended``, and ``session.end`` close code (1000).
+- Explicit ``evaluate_qualification_status`` returns ``QUALIFIED``, ``PARTIALLY_QUALIFIED``,
+  or ``FAILED`` and exits non-zero on any failure while preserving the JSON diagnostic artifact.
+- Continuous soak samples OS resources (RSS, peak RSS, CPU%, threads, handles/FDs) and
+  Rust internal inventories every 10 seconds and reconciles all attempted/completed/expected/failed counts.
+
 Usage:
-    uv run --no-sync python tools/benchmark_gw2_2d.py --soak-seconds 60
+    uv run --no-sync python tools/benchmark_gw2_2d.py --mode all --soak-seconds 1800
+    uv run --no-sync python tools/benchmark_gw2_2d.py --mode resources
+    uv run --no-sync python tools/benchmark_gw2_2d.py --mode perf --repetitions 3
+    uv run --no-sync python tools/benchmark_gw2_2d.py --mode stress --lifecycle-cycles 1000
+    uv run --no-sync python tools/benchmark_gw2_2d.py --mode soak --soak-seconds 1800
 """
 
 from __future__ import annotations
@@ -34,6 +46,278 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 QUAL_SECRET = "gw22d-benchmark-loopback-secret-0123456789abcdef"
 DEFAULT_OUTPUT = REPO_ROOT / "docs" / "planning" / "artifacts" / "gw2_2d_benchmark_results.json"
 
+READY_KEYS: set[str] = {
+    "event",
+    "protocol_version",
+    "connection_id",
+    "tenant_id",
+    "call_id",
+    "allowed_scopes",
+}
+
+
+# ---------------------------------------------------------------------------
+# P1-B Strict Reusable Wire-Protocol Validators
+# ---------------------------------------------------------------------------
+
+
+def validate_session_ready(
+    payload: Any, *, expected_tenant: str, expected_call: str
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError(f"session.ready must be a JSON object, got {type(payload).__name__}")
+    if set(payload.keys()) != READY_KEYS:
+        raise ValueError(f"session.ready keys mismatch: {sorted(payload.keys())}")
+    if payload["event"] != "session.ready":
+        raise ValueError(f"expected session.ready, got {payload['event']!r}")
+    if payload["protocol_version"] != "v1":
+        raise ValueError(f"unexpected protocol_version={payload['protocol_version']!r}")
+    cid = payload["connection_id"]
+    if not isinstance(cid, str) or not cid.startswith("conn_syn_"):
+        raise ValueError(f"invalid connection_id={cid!r}")
+    if payload["tenant_id"] != expected_tenant or payload["call_id"] != expected_call:
+        raise ValueError(
+            f"session.ready identity mismatch: tenant={payload['tenant_id']!r}, call={payload['call_id']!r}"
+        )
+    if payload["allowed_scopes"] != ["voice.stream"]:
+        raise ValueError(f"unexpected allowed_scopes={payload['allowed_scopes']!r}")
+    return payload
+
+
+def validate_session_pong(payload: Any, *, expected_seq: int | None = None) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError(f"session.pong must be a JSON object, got {type(payload).__name__}")
+    expected_keys = {"event"} if expected_seq is None else {"event", "seq"}
+    if set(payload.keys()) != expected_keys:
+        raise ValueError(f"session.pong keys mismatch: {sorted(payload.keys())}")
+    if payload["event"] != "session.pong":
+        raise ValueError(f"expected session.pong, got {payload['event']!r}")
+    if expected_seq is not None and (
+        payload.get("seq") != expected_seq or type(payload.get("seq")) is not int
+    ):
+        raise ValueError(
+            f"session.pong seq mismatch: got {payload.get('seq')!r}, expected {expected_seq}"
+        )
+    return payload
+
+
+def validate_call_started(
+    payload: Any, *, expected_call: str, expected_stream_id: str | None = None
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError(f"call.started must be a JSON object, got {type(payload).__name__}")
+    expected_keys = (
+        {"event", "call_id", "state"}
+        if expected_stream_id is None
+        else {"event", "call_id", "state", "stream_id"}
+    )
+    if set(payload.keys()) != expected_keys:
+        raise ValueError(f"call.started keys mismatch: {sorted(payload.keys())}")
+    if payload["event"] != "call.started":
+        raise ValueError(f"expected call.started, got {payload['event']!r}")
+    if payload["call_id"] != expected_call or payload["state"] != "connected":
+        raise ValueError(f"call.started mismatch: {payload!r}")
+    if expected_stream_id is not None and payload.get("stream_id") != expected_stream_id:
+        raise ValueError(f"call.started stream_id mismatch: {payload.get('stream_id')!r}")
+    return payload
+
+
+def validate_call_ended(
+    payload: Any,
+    *,
+    expected_call: str,
+    expected_reason: str = "caller_hangup",
+    expected_code: int | None = None,
+    expected_idempotent: bool | None = None,
+) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise ValueError(f"call.ended must be a JSON object, got {type(payload).__name__}")
+    expected_keys = {"event", "call_id", "state", "reason"}
+    if expected_code is not None:
+        expected_keys.add("code")
+    if expected_idempotent is not None:
+        expected_keys.add("idempotent")
+    if set(payload.keys()) != expected_keys:
+        raise ValueError(f"call.ended keys mismatch: {sorted(payload.keys())}")
+    if payload["event"] != "call.ended":
+        raise ValueError(f"expected call.ended, got {payload['event']!r}")
+    if (
+        payload["call_id"] != expected_call
+        or payload["state"] != "disconnected"
+        or payload["reason"] != expected_reason
+    ):
+        raise ValueError(f"call.ended mismatch: {payload!r}")
+    if expected_code is not None and payload.get("code") != expected_code:
+        raise ValueError(f"call.ended code mismatch: {payload.get('code')!r}")
+    if expected_idempotent is not None and payload.get("idempotent") is not expected_idempotent:
+        raise ValueError(f"call.ended idempotent mismatch: {payload.get('idempotent')!r}")
+    return payload
+
+
+async def send_session_end_and_verify_close(ws: Any) -> None:
+    """Send session.end and assert the server actually closes with RFC 6455 1000."""
+    await ws.send('{"event":"session.end"}')
+    try:
+        unexpected = await asyncio.wait_for(ws.recv(), timeout=3.0)
+    except ConnectionClosed as cc:
+        code = cc.rcvd.code if cc.rcvd else None
+        if code != 1000:
+            raise ValueError(f"session.end closed with code={code}, expected 1000") from cc
+        return
+    raise ValueError(f"session.end returned unexpected frame instead of close 1000: {unexpected!r}")
+
+
+def _check_clean_internal(
+    inv: dict[str, Any] | None, expected_limits: tuple[int, int, int, int], label: str
+) -> list[str]:
+    if inv is None:
+        return [f"{label}: missing internal inventory"]
+    max_http, max_hs, max_auth, max_td = expected_limits
+    errs: list[str] = []
+    for k in (
+        "active_calls",
+        "active_leases",
+        "active_ws_tasks",
+        "in_flight_auth_ops",
+        "in_flight_teardown_ops",
+    ):
+        if inv.get(k) != 0:
+            errs.append(f"{label}: {k}={inv.get(k)} != 0")
+    if inv.get("available_http_permits") != max_http:
+        errs.append(
+            f"{label}: available_http_permits={inv.get('available_http_permits')} != {max_http}"
+        )
+    if inv.get("available_handshake_permits") != max_hs:
+        errs.append(
+            f"{label}: available_handshake_permits={inv.get('available_handshake_permits')} != {max_hs}"
+        )
+    if inv.get("available_auth_permits") != max_auth:
+        errs.append(
+            f"{label}: available_auth_permits={inv.get('available_auth_permits')} != {max_auth}"
+        )
+    if inv.get("available_teardown_permits") != max_td:
+        errs.append(
+            f"{label}: available_teardown_permits={inv.get('available_teardown_permits')} != {max_td}"
+        )
+    return errs
+
+
+def _check_clean_shutdown(
+    shut: dict[str, Any] | None, expected_limits: tuple[int, int, int, int], label: str
+) -> list[str]:
+    if not isinstance(shut, dict):
+        return [f"{label}: missing shutdown metrics"]
+    errs = _check_clean_internal(shut, expected_limits, label)
+    if shut.get("status") != "clean":
+        errs.append(f"{label}: status={shut.get('status')!r} != 'clean'")
+    if shut.get("unresolved_connections") != 0:
+        errs.append(f"{label}: unresolved_connections={shut.get('unresolved_connections')} != 0")
+    if shut.get("http_unreconciled") != 0:
+        errs.append(f"{label}: http_unreconciled={shut.get('http_unreconciled')} != 0")
+    if shut.get("exit_code") != 0:
+        errs.append(f"{label}: exit_code={shut.get('exit_code')} != 0")
+    return errs
+
+
+def evaluate_qualification_status(
+    report: dict[str, Any], *, expected_limits: tuple[int, int, int, int] = (128, 64, 64, 64)
+) -> tuple[str, list[str]]:
+    """Evaluate report invariants strictly. Returns (QUALIFIED|PARTIALLY_QUALIFIED|FAILED, reasons)."""
+    failures: list[str] = []
+    partial_reasons: list[str] = []
+
+    rb = report.get("resource_bounds")
+    if isinstance(rb, dict) and "rust" in rb:
+        rust_rb = rb["rust"]
+        for lvl in rust_rb.get("levels", []):
+            n = lvl.get("concurrency")
+            failures.extend(
+                _check_clean_internal(
+                    lvl.get("post_cleanup_internal"), expected_limits, f"rb(N={n})"
+                )
+            )
+            if n == 64 and lvl.get("saturation_65th_rejected") is not True:
+                failures.append("rb(N=64): saturation_65th_rejected was not True")
+        failures.extend(
+            _check_clean_shutdown(rust_rb.get("shutdown"), expected_limits, "rb.shutdown")
+        )
+    if isinstance(rb, dict) and "python" in rb:
+        py_rb = rb["python"]
+        for lvl in py_rb.get("levels", []):
+            if lvl.get("concurrency") == 64 and lvl.get("saturation_65th_rejected") is not True:
+                failures.append("rb.python(N=64): saturation_65th_rejected was not True")
+        py_shut = py_rb.get("shutdown")
+        if isinstance(py_shut, dict) and py_shut.get("exit_code") != 0:
+            failures.append(f"rb.python.shutdown: exit_code={py_shut.get('exit_code')} != 0")
+
+    perf = report.get("performance")
+    if isinstance(perf, dict):
+        for target_key, target_data in perf.items():
+            for rep in target_data.get("repetitions", []):
+                if rep.get("errors", 0) != 0:
+                    failures.append(
+                        f"perf.{target_key}.rep{rep.get('repetition')}: errors={rep.get('errors')}"
+                    )
+                if target_key.startswith("rust"):
+                    failures.extend(
+                        _check_clean_shutdown(
+                            rep.get("shutdown_under_8_active"),
+                            expected_limits,
+                            f"perf.{target_key}.rep{rep.get('repetition')}.shutdown",
+                        )
+                    )
+
+    ss = report.get("stress_and_soak")
+    if isinstance(ss, dict):
+        lc = ss.get("lifecycle_stress")
+        if isinstance(lc, dict):
+            if lc.get("failed_cycles", 0) != 0:
+                failures.append(f"lifecycle_stress: failed_cycles={lc.get('failed_cycles')}")
+            if lc.get("completed_cycles", 0) < lc.get("target_cycles", 1000):
+                failures.append(
+                    f"lifecycle_stress: completed={lc.get('completed_cycles')} < target={lc.get('target_cycles')}"
+                )
+            failures.extend(
+                _check_clean_internal(
+                    lc.get("post_cycles_internal"), expected_limits, "lifecycle_stress"
+                )
+            )
+        sr = ss.get("slow_reader_writer")
+        if isinstance(sr, dict) and not sr.get("passed", False):
+            failures.append(f"slow_reader_writer: failed ({sr})")
+        sk = ss.get("bounded_soak")
+        if isinstance(sk, dict):
+            if sk.get("unexpected_errors", 0) != 0:
+                failures.append(f"soak: unexpected_errors={sk.get('unexpected_errors')}")
+            if (
+                "attempted_operations" in sk
+                and "accounted_operations" in sk
+                and sk.get("attempted_operations") != sk.get("accounted_operations")
+            ):
+                failures.append(
+                    f"soak: attempted={sk.get('attempted_operations')} != "
+                    f"accounted={sk.get('accounted_operations')}"
+                )
+            failures.extend(
+                _check_clean_internal(sk.get("post_soak_internal"), expected_limits, "soak.post")
+            )
+            actual_s = float(sk.get("actual_completed_seconds", 0.0))
+            target_s = float(sk.get("requested_target_minutes", 30)) * 60.0
+            if actual_s < target_s - 1.0:
+                partial_reasons.append(
+                    f"soak duration {actual_s:.1f}s < required {target_s:.0f}s (30 minutes)"
+                )
+        if "shutdown" in ss:
+            failures.extend(
+                _check_clean_shutdown(ss.get("shutdown"), expected_limits, "stress.shutdown")
+            )
+
+    if failures:
+        return "FAILED", failures
+    if partial_reasons:
+        return "PARTIALLY_QUALIFIED", partial_reasons
+    return "QUALIFIED", []
+
 
 # ---------------------------------------------------------------------------
 # Cross-platform Process Resource Sampling (Zero External Dependencies)
@@ -59,8 +343,42 @@ class _FileTime(ctypes.Structure):
     _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
 
 
+class _ProcessEntry32(ctypes.Structure):
+    _fields_ = [
+        ("dwSize", ctypes.c_uint32),
+        ("cntUsage", ctypes.c_uint32),
+        ("th32ProcessID", ctypes.c_uint32),
+        ("th32DefaultHeapID", ctypes.c_void_p),
+        ("th32ModuleID", ctypes.c_uint32),
+        ("cntThreads", ctypes.c_uint32),
+        ("th32ParentProcessID", ctypes.c_uint32),
+        ("pcPriClassBase", ctypes.c_long),
+        ("dwFlags", ctypes.c_uint32),
+        ("szExeFile", ctypes.c_char * 260),
+    ]
+
+
+def _win32_thread_count(pid: int, kernel32: Any) -> int | None:
+    TH32CS_SNAPPROCESS = 0x00000002
+    snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    if snap in (0, -1, ctypes.c_void_p(-1).value):
+        return None
+    try:
+        entry = _ProcessEntry32()
+        entry.dwSize = ctypes.sizeof(_ProcessEntry32)
+        if kernel32.Process32First(snap, ctypes.byref(entry)):
+            while True:
+                if entry.th32ProcessID == pid:
+                    return int(entry.cntThreads)
+                if not kernel32.Process32Next(snap, ctypes.byref(entry)):
+                    break
+        return None
+    finally:
+        kernel32.CloseHandle(snap)
+
+
 def sample_process_resources(pid: int) -> dict[str, Any]:
-    """Sample RSS, peak RSS, CPU time, and handle/FD count for a running PID."""
+    """Sample RSS, peak RSS, CPU time, thread count, and handle/FD count for a running PID."""
     windll: Any = getattr(ctypes, "windll", None)
     if sys.platform == "win32" and windll is not None:
         PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
@@ -75,14 +393,14 @@ def sample_process_resources(pid: int) -> dict[str, Any]:
         try:
             pmc = _ProcessMemoryCounters()
             pmc.cb = ctypes.sizeof(_ProcessMemoryCounters)
-            rss_mb = 0.0
-            peak_rss_mb = 0.0
+            rss_mb: float | None = None
+            peak_rss_mb: float | None = None
             if psapi.GetProcessMemoryInfo(handle, ctypes.byref(pmc), pmc.cb):
                 rss_mb = round(pmc.WorkingSetSize / (1024 * 1024), 3)
                 peak_rss_mb = round(pmc.PeakWorkingSetSize / (1024 * 1024), 3)
 
             c_time, e_time, k_time, u_time = _FileTime(), _FileTime(), _FileTime(), _FileTime()
-            cpu_s = 0.0
+            cpu_s: float | None = None
             if kernel32.GetProcessTimes(
                 handle,
                 ctypes.byref(c_time),
@@ -95,24 +413,25 @@ def sample_process_resources(pid: int) -> dict[str, Any]:
                 cpu_s = round((k_val + u_val) / 10_000_000.0, 4)
 
             handles = ctypes.c_uint32(0)
-            handle_count = 0
+            handle_count: int | None = None
             if kernel32.GetProcessHandleCount(handle, ctypes.byref(handles)):
                 handle_count = int(handles.value)
 
             return {
+                "pid": pid,
                 "rss_mb": rss_mb,
                 "peak_rss_mb": peak_rss_mb,
                 "cpu_seconds": cpu_s,
+                "threads": _win32_thread_count(pid, kernel32),
                 "handles_or_fds": handle_count,
             }
         finally:
             kernel32.CloseHandle(handle)
 
-    # Linux /proc fallback
     status_path = Path(f"/proc/{pid}/status")
-    rss_mb = 0.0
-    peak_rss_mb = 0.0
-    threads = 0
+    rss_mb = None
+    peak_rss_mb = None
+    threads: int | None = None
     if status_path.exists():
         for line in status_path.read_text(encoding="utf-8").splitlines():
             if line.startswith("VmRSS:"):
@@ -122,10 +441,12 @@ def sample_process_resources(pid: int) -> dict[str, Any]:
             elif line.startswith("Threads:"):
                 threads = int(line.split()[1])
     fd_dir = Path(f"/proc/{pid}/fd")
-    fds = len(list(fd_dir.iterdir())) if fd_dir.exists() else 0
+    fds: int | None = len(list(fd_dir.iterdir())) if fd_dir.exists() else None
     return {
+        "pid": pid,
         "rss_mb": rss_mb,
         "peak_rss_mb": peak_rss_mb,
+        "cpu_seconds": None,
         "threads": threads,
         "handles_or_fds": fds,
     }
@@ -188,7 +509,7 @@ from kaiwen_gateway.transports.synthetic.tokens import SyntheticTokenVerifier
 verifier = SyntheticTokenVerifier(
     {QUAL_SECRET!r},
     enable_replay_protection=True,
-    max_replay_entries=200_000,
+    max_replay_entries=500_000,
 )
 bridge = SyntheticAuthBridge(verifier=verifier, enforce_call_exclusivity=True)
 cfg = CoreConfig(
@@ -238,8 +559,10 @@ def start_rust_server(
     max_http: int = 128,
     max_handshakes: int = 64,
     max_auth: int = 64,
+    replay_cap: int = 500_000,
     idle_timeout_ms: int = 30_000,
     worker_threads: int = 2,
+    drain_grace_ms: int = 500,
 ) -> tuple[subprocess.Popen[str], str]:
     binary = _find_rust_release_binary()
     env = os.environ.copy()
@@ -251,9 +574,10 @@ def start_rust_server(
             "KAIWEN_QUAL_MAX_HTTP": str(max_http),
             "KAIWEN_QUAL_MAX_HANDSHAKES": str(max_handshakes),
             "KAIWEN_QUAL_MAX_AUTH": str(max_auth),
-            "KAIWEN_QUAL_REPLAY_CAP": "200000",
+            "KAIWEN_QUAL_REPLAY_CAP": str(replay_cap),
             "KAIWEN_QUAL_IDLE_TIMEOUT_MS": str(idle_timeout_ms),
             "KAIWEN_QUAL_WORKER_THREADS": str(worker_threads),
+            "KAIWEN_QUAL_DRAIN_GRACE_MS": str(drain_grace_ms),
         }
     )
     proc = subprocess.Popen(
@@ -309,8 +633,7 @@ def stop_rust_server(proc: subprocess.Popen[str]) -> dict[str, Any]:
     except subprocess.TimeoutExpired:
         proc.kill()
         rc = -1
-    wall_ms = round((time.perf_counter() - t0) * 1000.0, 3)
-    shut_metrics["process_exit_wall_ms"] = wall_ms
+    shut_metrics["process_exit_wall_ms"] = round((time.perf_counter() - t0) * 1000.0, 3)
     shut_metrics["exit_code"] = rc
     return shut_metrics
 
@@ -364,13 +687,18 @@ async def wait_http_ready(addr: str, timeout_s: float = 10.0) -> None:
 # ---------------------------------------------------------------------------
 
 
-async def run_resource_bounds(target: str) -> dict[str, Any]:
+async def run_resource_bounds(target: str, *, rust_workers: int = 2) -> dict[str, Any]:
     levels = [1, 8, 16, 32, 64]
     issuer = SyntheticTokenVerifier(QUAL_SECRET, enable_replay_protection=False)
 
     if target == "rust":
         proc, addr = start_rust_server(
-            max_conns=64, max_per_tenant=64, max_http=128, max_handshakes=64, max_auth=64
+            max_conns=64,
+            max_per_tenant=64,
+            max_http=128,
+            max_handshakes=64,
+            max_auth=64,
+            worker_threads=rust_workers,
         )
         target_pid = proc.pid
     else:
@@ -391,24 +719,32 @@ async def run_resource_bounds(target: str) -> dict[str, Any]:
             sockets: list[Any] = []
             for i in range(n):
                 seq_id += 1
+                tenant = f"t-res-{i % 4}"
+                call_id = f"c-res-{seq_id}"
                 tok = issuer.issue_token(
                     provider_id="synthetic",
-                    tenant_id=f"t-res-{i % 4}",
-                    call_id=f"c-res-{seq_id}",
+                    tenant_id=tenant,
+                    call_id=call_id,
                     allowed_scopes=["voice.stream"],
                 )
                 ws = await websockets.connect(
                     uri, additional_headers={"Authorization": f"Bearer {tok}"}, open_timeout=5.0
                 )
-                _ = await asyncio.wait_for(ws.recv(), timeout=3.0)  # session.ready
+                validate_session_ready(
+                    json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                    expected_tenant=tenant,
+                    expected_call=call_id,
+                )
                 await ws.send('{"event":"call.start"}')
-                _ = await asyncio.wait_for(ws.recv(), timeout=3.0)  # call.started
+                validate_call_started(
+                    json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                    expected_call=call_id,
+                )
                 sockets.append(ws)
 
             steady_os = sample_process_resources(target_pid)
             steady_internal = query_rust_metrics(proc) if target == "rust" else None
 
-            # Verify saturation rejection at 64 (65th connection must be rejected, no silent raising).
             saturation_rejected = None
             if n == 64:
                 seq_id += 1
@@ -425,17 +761,12 @@ async def run_resource_bounds(target: str) -> dict[str, Any]:
                         open_timeout=3.0,
                     ):
                         saturation_rejected = False
-                except Exception:
-                    saturation_rejected = True
+                except Exception as exc:
+                    status_code = getattr(getattr(exc, "response", None), "status_code", None)
+                    saturation_rejected = status_code in (403, 503)
 
-            # Close all n sessions cleanly.
             for ws in sockets:
-                await ws.send('{"event":"session.end"}')
-            for ws in sockets:
-                try:
-                    await asyncio.wait_for(ws.wait_closed(), timeout=3.0)
-                except Exception:
-                    await ws.close()
+                await send_session_end_and_verify_close(ws)
             await asyncio.sleep(0.25)
 
             post_os = sample_process_resources(target_pid)
@@ -455,6 +786,7 @@ async def run_resource_bounds(target: str) -> dict[str, Any]:
         shutdown_info = stop_rust_server(proc) if target == "rust" else stop_python_server(proc)
         return {
             "target": target,
+            "server_pid": target_pid,
             "baseline_os": baseline_os,
             "baseline_internal": baseline_internal,
             "levels": level_results,
@@ -466,18 +798,25 @@ async def run_resource_bounds(target: str) -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
-# §8 Performance Benchmarks (3 Repetitions, Warm-up, RTT, Throughput, Shutdown)
+# §8 Performance Benchmarks (3 Repetitions, Strict Response Validation)
 # ---------------------------------------------------------------------------
 
 
-async def run_perf_target(target: str, repetitions: int = 3) -> dict[str, Any]:
+async def run_perf_target(
+    target: str, *, repetitions: int = 3, rust_workers: int = 2
+) -> dict[str, Any]:
     issuer = SyntheticTokenVerifier(QUAL_SECRET, enable_replay_protection=False)
     rep_results: list[dict[str, Any]] = []
 
     for rep in range(repetitions):
         if target == "rust":
             proc, addr = start_rust_server(
-                max_conns=64, max_per_tenant=64, max_http=128, max_handshakes=64, max_auth=64
+                max_conns=64,
+                max_per_tenant=64,
+                max_http=128,
+                max_handshakes=64,
+                max_auth=64,
+                worker_threads=rust_workers,
             )
             target_pid = proc.pid
         else:
@@ -490,37 +829,42 @@ async def run_perf_target(target: str, repetitions: int = 3) -> dict[str, Any]:
             uri = f"ws://{addr}/ws/synthetic/v1"
             idle_os = sample_process_resources(target_pid)
 
-            # Warm-up (10 connections + 20 pings).
+            # Warm-up (10 strictly validated lifecycles).
             for w in range(10):
+                w_call = f"c-warm-{rep}-{w}"
                 tok = issuer.issue_token(
                     provider_id="synthetic",
                     tenant_id="t-warm",
-                    call_id=f"c-warm-{rep}-{w}",
+                    call_id=w_call,
                     allowed_scopes=["voice.stream"],
                 )
                 async with websockets.connect(
                     uri, additional_headers={"Authorization": f"Bearer {tok}"}, open_timeout=5.0
                 ) as ws:
-                    _ = await ws.recv()
+                    validate_session_ready(
+                        json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                        expected_tenant="t-warm",
+                        expected_call=w_call,
+                    )
                     await ws.send('{"event":"session.ping","seq":1}')
-                    _ = await ws.recv()
-                    await ws.send('{"event":"session.end"}')
-                    try:
-                        await ws.recv()
-                    except ConnectionClosed:
-                        pass
+                    validate_session_pong(
+                        json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)), expected_seq=1
+                    )
+                    await send_session_end_and_verify_close(ws)
 
-            # 1. Connection establishment + call.start/call.end RTT (50 cycles).
+            # 1. Connection establishment + call.start/call.end RTT (50 strictly validated cycles).
             connect_ready_ms: list[float] = []
             call_start_ms: list[float] = []
             call_end_ms: list[float] = []
             errors = 0
             t_conn_start = time.perf_counter()
             for i in range(50):
+                tenant = f"t-perf-{i % 4}"
+                call_id = f"c-perf-{rep}-{i}"
                 tok = issuer.issue_token(
                     provider_id="synthetic",
-                    tenant_id=f"t-perf-{i % 4}",
-                    call_id=f"c-perf-{rep}-{i}",
+                    tenant_id=tenant,
+                    call_id=call_id,
                     allowed_scopes=["voice.stream"],
                 )
                 t0 = time.perf_counter()
@@ -528,68 +872,89 @@ async def run_perf_target(target: str, repetitions: int = 3) -> dict[str, Any]:
                     async with websockets.connect(
                         uri, additional_headers={"Authorization": f"Bearer {tok}"}, open_timeout=5.0
                     ) as ws:
-                        _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
+                        ready_raw = await asyncio.wait_for(ws.recv(), timeout=3.0)
                         connect_ready_ms.append((time.perf_counter() - t0) * 1000.0)
+                        validate_session_ready(
+                            json.loads(ready_raw), expected_tenant=tenant, expected_call=call_id
+                        )
 
                         ts = time.perf_counter()
                         await ws.send('{"event":"call.start","stream_id":"st-bench"}')
-                        _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
+                        started_raw = await asyncio.wait_for(ws.recv(), timeout=3.0)
                         call_start_ms.append((time.perf_counter() - ts) * 1000.0)
+                        validate_call_started(
+                            json.loads(started_raw),
+                            expected_call=call_id,
+                            expected_stream_id="st-bench",
+                        )
 
                         te = time.perf_counter()
                         await ws.send('{"event":"call.end","reason":"bench_done","code":200}')
-                        _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
+                        ended_raw = await asyncio.wait_for(ws.recv(), timeout=3.0)
                         call_end_ms.append((time.perf_counter() - te) * 1000.0)
+                        validate_call_ended(
+                            json.loads(ended_raw),
+                            expected_call=call_id,
+                            expected_reason="bench_done",
+                            expected_code=200,
+                        )
 
-                        await ws.send('{"event":"session.end"}')
-                        try:
-                            await asyncio.wait_for(ws.recv(), timeout=2.0)
-                        except ConnectionClosed:
-                            pass
+                        await send_session_end_and_verify_close(ws)
                 except Exception:
                     errors += 1
             conn_elapsed = time.perf_counter() - t_conn_start
 
-            # 2. session.ping / session.pong RTT & throughput (300 sequential pings on 1 session).
+            # 2. Sequential session.ping / session.pong RTT (300 strictly validated pings).
             ping_ms: list[float] = []
+            ping_call = f"c-ping-{rep}"
             tok_ping = issuer.issue_token(
                 provider_id="synthetic",
                 tenant_id="t-ping",
-                call_id=f"c-ping-{rep}",
+                call_id=ping_call,
                 allowed_scopes=["voice.stream"],
             )
             t_ping_start = time.perf_counter()
             async with websockets.connect(
                 uri, additional_headers={"Authorization": f"Bearer {tok_ping}"}, open_timeout=5.0
             ) as ws_p:
-                _ = await asyncio.wait_for(ws_p.recv(), timeout=3.0)
+                validate_session_ready(
+                    json.loads(await asyncio.wait_for(ws_p.recv(), timeout=3.0)),
+                    expected_tenant="t-ping",
+                    expected_call=ping_call,
+                )
                 for seq in range(300):
                     tp = time.perf_counter()
                     await ws_p.send(f'{{"event":"session.ping","seq":{seq}}}')
-                    _ = await asyncio.wait_for(ws_p.recv(), timeout=3.0)
+                    pong_raw = await asyncio.wait_for(ws_p.recv(), timeout=3.0)
                     ping_ms.append((time.perf_counter() - tp) * 1000.0)
-                await ws_p.send('{"event":"session.end"}')
-                try:
-                    await asyncio.wait_for(ws_p.recv(), timeout=2.0)
-                except ConnectionClosed:
-                    pass
+                    validate_session_pong(json.loads(pong_raw), expected_seq=seq)
+                await send_session_end_and_verify_close(ws_p)
             ping_elapsed = time.perf_counter() - t_ping_start
 
             # 3. Shutdown under 8 active calls.
             active_ws: list[Any] = []
             for k in range(8):
+                sh_tenant = f"t-sh-{k % 4}"
+                sh_call = f"c-sh-{rep}-{k}"
                 tok_s = issuer.issue_token(
                     provider_id="synthetic",
-                    tenant_id=f"t-sh-{k % 4}",
-                    call_id=f"c-sh-{rep}-{k}",
+                    tenant_id=sh_tenant,
+                    call_id=sh_call,
                     allowed_scopes=["voice.stream"],
                 )
                 ws_s = await websockets.connect(
                     uri, additional_headers={"Authorization": f"Bearer {tok_s}"}, open_timeout=5.0
                 )
-                _ = await asyncio.wait_for(ws_s.recv(), timeout=3.0)
+                validate_session_ready(
+                    json.loads(await asyncio.wait_for(ws_s.recv(), timeout=3.0)),
+                    expected_tenant=sh_tenant,
+                    expected_call=sh_call,
+                )
                 await ws_s.send('{"event":"call.start"}')
-                _ = await asyncio.wait_for(ws_s.recv(), timeout=3.0)
+                validate_call_started(
+                    json.loads(await asyncio.wait_for(ws_s.recv(), timeout=3.0)),
+                    expected_call=sh_call,
+                )
                 active_ws.append(ws_s)
 
             active_os = sample_process_resources(target_pid)
@@ -603,6 +968,7 @@ async def run_perf_target(target: str, repetitions: int = 3) -> dict[str, Any]:
             rep_results.append(
                 {
                     "repetition": rep + 1,
+                    "server_pid": target_pid,
                     "idle_os": idle_os,
                     "active_8_os": active_os,
                     "connect_to_ready": summarize_ms(connect_ready_ms, conn_elapsed),
@@ -617,16 +983,83 @@ async def run_perf_target(target: str, repetitions: int = 3) -> dict[str, Any]:
             proc.kill()
             raise
 
-    return {"target": target, "repetitions": rep_results}
+    return {
+        "target": target,
+        "worker_threads": rust_workers if target == "rust" else 1,
+        "repetitions": rep_results,
+    }
 
 
 # ---------------------------------------------------------------------------
-# §9 Stress (>= 1,000 Lifecycle Cycles) + Fault Churn + Bounded Soak
+# §9 Stress (1,000 Cycles + Slow Reader/Writer) & Full Continuous Soak (10s Telemetry)
 # ---------------------------------------------------------------------------
+
+
+async def run_slow_reader_writer_scenario(
+    uri: str, issuer: SyntheticTokenVerifier
+) -> dict[str, Any]:
+    """Exercise a slow-writing (fragmented delayed) and slow-reading client alongside normal traffic."""
+    # Slow writer: split valid JSON across 2 fragments with 150ms delay -> server reassembles & responds.
+    sw_tok = issuer.issue_token(
+        provider_id="synthetic",
+        tenant_id="t-slow",
+        call_id="c-slow-writer",
+        allowed_scopes=["voice.stream"],
+    )
+    async with websockets.connect(
+        uri, additional_headers={"Authorization": f"Bearer {sw_tok}"}, open_timeout=5.0
+    ) as ws_w:
+        validate_session_ready(
+            json.loads(await asyncio.wait_for(ws_w.recv(), timeout=3.0)),
+            expected_tenant="t-slow",
+            expected_call="c-slow-writer",
+        )
+
+        async def _slow_chunks() -> Any:
+            yield '{"event":"session.ping",'
+            await asyncio.sleep(0.15)
+            yield '"seq":77}'
+
+        await ws_w.send(_slow_chunks())
+        validate_session_pong(
+            json.loads(await asyncio.wait_for(ws_w.recv(), timeout=3.0)), expected_seq=77
+        )
+        await send_session_end_and_verify_close(ws_w)
+
+    # Slow reader: send 16 pipelined pings before draining responses after 150ms pause.
+    sr_tok = issuer.issue_token(
+        provider_id="synthetic",
+        tenant_id="t-slow",
+        call_id="c-slow-reader",
+        allowed_scopes=["voice.stream"],
+    )
+    async with websockets.connect(
+        uri, additional_headers={"Authorization": f"Bearer {sr_tok}"}, open_timeout=5.0
+    ) as ws_r:
+        validate_session_ready(
+            json.loads(await asyncio.wait_for(ws_r.recv(), timeout=3.0)),
+            expected_tenant="t-slow",
+            expected_call="c-slow-reader",
+        )
+        for s in range(16):
+            await ws_r.send(f'{{"event":"session.ping","seq":{s}}}')
+        await asyncio.sleep(0.15)
+        for s in range(16):
+            validate_session_pong(
+                json.loads(await asyncio.wait_for(ws_r.recv(), timeout=3.0)), expected_seq=s
+            )
+        await send_session_end_and_verify_close(ws_r)
+
+    return {"passed": True, "slow_writer_ok": True, "slow_reader_16_pipelined_ok": True}
 
 
 async def run_rust_stress_and_soak(
-    lifecycle_cycles: int = 1000, soak_seconds: int = 60
+    *,
+    run_stress: bool = True,
+    run_soak: bool = True,
+    lifecycle_cycles: int = 1000,
+    soak_seconds: int = 1800,
+    sample_interval_s: float = 10.0,
 ) -> dict[str, Any]:
     issuer = SyntheticTokenVerifier(QUAL_SECRET, enable_replay_protection=False)
     proc, addr = start_rust_server(
@@ -635,189 +1068,280 @@ async def run_rust_stress_and_soak(
         max_http=128,
         max_handshakes=64,
         max_auth=64,
+        replay_cap=500_000,
         idle_timeout_ms=2_000,
     )
     try:
         await wait_http_ready(addr)
         uri = f"ws://{addr}/ws/synthetic/v1"
         start_os = sample_process_resources(proc.pid)
+        out: dict[str, Any] = {"server_pid": proc.pid, "start_os": start_os}
 
-        # 1. >= 1,000 completed lifecycle cycles across 16 concurrent workers.
-        completed = 0
-        failed = 0
-        counter_lock = asyncio.Lock()
-        next_id = 0
-        t0 = time.perf_counter()
+        if run_stress:
+            completed = 0
+            failed = 0
+            counter_lock = asyncio.Lock()
+            next_id = 0
+            t0 = time.perf_counter()
 
-        async def lifecycle_worker() -> None:
-            nonlocal completed, failed, next_id
-            while True:
-                async with counter_lock:
-                    if next_id >= lifecycle_cycles:
-                        return
-                    cid = next_id
-                    next_id += 1
-                tok = issuer.issue_token(
-                    provider_id="synthetic",
-                    tenant_id=f"t-stress-{cid % 8}",
-                    call_id=f"c-stress-{cid}",
-                    allowed_scopes=["voice.stream"],
-                )
-                try:
-                    async with websockets.connect(
-                        uri, additional_headers={"Authorization": f"Bearer {tok}"}, open_timeout=5.0
-                    ) as ws:
-                        _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                        await ws.send('{"event":"call.start"}')
-                        _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                        await ws.send('{"event":"session.ping","seq":1}')
-                        _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                        await ws.send('{"event":"call.end","reason":"stress_ok"}')
-                        _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                        await ws.send('{"event":"session.end"}')
-                        try:
-                            await asyncio.wait_for(ws.recv(), timeout=2.0)
-                        except ConnectionClosed:
-                            pass
-                    completed += 1
-                except Exception:
-                    failed += 1
-
-        await asyncio.gather(*(lifecycle_worker() for _ in range(16)))
-        cycles_elapsed = time.perf_counter() - t0
-        await asyncio.sleep(0.2)
-        post_cycles_internal = query_rust_metrics(proc)
-        post_cycles_os = sample_process_resources(proc.pid)
-
-        # 2. Bounded sustained mixed-workload soak (valid + invalid + idle expiry + abrupt drops).
-        soak_valid = 0
-        soak_invalid_rejected = 0
-        soak_abrupt = 0
-        soak_idle_expired = 0
-        soak_unexpected_errors = 0
-        soak_id = 0
-        soak_start = time.monotonic()
-        soak_deadline = soak_start + soak_seconds
-
-        async def soak_worker(worker_idx: int) -> None:
-            nonlocal \
-                soak_valid, \
-                soak_invalid_rejected, \
-                soak_abrupt, \
-                soak_idle_expired, \
-                soak_unexpected_errors, \
-                soak_id
-            while time.monotonic() < soak_deadline:
-                soak_id += 1
-                cid = soak_id
-                tok = issuer.issue_token(
-                    provider_id="synthetic",
-                    tenant_id=f"t-soak-{worker_idx % 4}",
-                    call_id=f"c-soak-{cid}",
-                    allowed_scopes=["voice.stream"],
-                )
-                mode = cid % 10
-                try:
-                    if mode == 9 and (soak_deadline - time.monotonic()) > 3.5:
-                        # Idle session expiry check (idle_timeout_ms=2000).
+            async def lifecycle_worker() -> None:
+                nonlocal completed, failed, next_id
+                while True:
+                    async with counter_lock:
+                        if next_id >= lifecycle_cycles:
+                            return
+                        cid = next_id
+                        next_id += 1
+                    tenant = f"t-stress-{cid % 8}"
+                    call_id = f"c-stress-{cid}"
+                    tok = issuer.issue_token(
+                        provider_id="synthetic",
+                        tenant_id=tenant,
+                        call_id=call_id,
+                        allowed_scopes=["voice.stream"],
+                    )
+                    try:
                         async with websockets.connect(
                             uri,
                             additional_headers={"Authorization": f"Bearer {tok}"},
                             open_timeout=5.0,
                         ) as ws:
-                            _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                            try:
-                                _ = await asyncio.wait_for(ws.recv(), timeout=4.0)
-                                soak_unexpected_errors += 1
-                            except ConnectionClosed as cc:
-                                if cc.rcvd and cc.rcvd.code == 1000:
-                                    soak_idle_expired += 1
-                                else:
-                                    soak_unexpected_errors += 1
-                    elif mode == 8:
-                        # Malformed/duplicate-key rejection.
-                        async with websockets.connect(
-                            uri,
-                            additional_headers={"Authorization": f"Bearer {tok}"},
-                            open_timeout=5.0,
-                        ) as ws:
-                            _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                            await ws.send('{"event":"session.ping","seq":1,"seq":2}')
-                            try:
-                                _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                                soak_unexpected_errors += 1
-                            except ConnectionClosed as cc:
-                                if cc.rcvd and cc.rcvd.code == 1007:
-                                    soak_invalid_rejected += 1
-                                else:
-                                    soak_unexpected_errors += 1
-                    elif mode == 7:
-                        # Abrupt TCP drop during active call.
-                        ws = await websockets.connect(
-                            uri,
-                            additional_headers={"Authorization": f"Bearer {tok}"},
-                            open_timeout=5.0,
-                        )
-                        _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                        await ws.send('{"event":"call.start"}')
-                        _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                        ws.transport.close()
-                        soak_abrupt += 1
-                    else:
-                        # Valid full lifecycle.
-                        async with websockets.connect(
-                            uri,
-                            additional_headers={"Authorization": f"Bearer {tok}"},
-                            open_timeout=5.0,
-                        ) as ws:
-                            _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
+                            validate_session_ready(
+                                json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                expected_tenant=tenant,
+                                expected_call=call_id,
+                            )
                             await ws.send('{"event":"call.start"}')
-                            _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                            await ws.send('{"event":"session.ping","seq":42}')
-                            _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                            await ws.send('{"event":"call.end"}')
-                            _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
-                            await ws.send('{"event":"session.end"}')
-                            try:
-                                await asyncio.wait_for(ws.recv(), timeout=2.0)
-                            except ConnectionClosed:
-                                pass
-                        soak_valid += 1
-                except Exception:
-                    soak_unexpected_errors += 1
+                            validate_call_started(
+                                json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                expected_call=call_id,
+                            )
+                            await ws.send('{"event":"session.ping","seq":1}')
+                            validate_session_pong(
+                                json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                expected_seq=1,
+                            )
+                            await ws.send('{"event":"call.end","reason":"stress_ok"}')
+                            validate_call_ended(
+                                json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                expected_call=call_id,
+                                expected_reason="stress_ok",
+                            )
+                            await send_session_end_and_verify_close(ws)
+                        completed += 1
+                    except Exception:
+                        failed += 1
 
-        await asyncio.gather(*(soak_worker(w) for w in range(8)))
-        actual_soak_s = round(time.monotonic() - soak_start, 2)
-        await asyncio.sleep(0.5)
-        post_soak_internal = query_rust_metrics(proc)
-        post_soak_os = sample_process_resources(proc.pid)
-        shutdown_info = stop_rust_server(proc)
-
-        return {
-            "start_os": start_os,
-            "lifecycle_stress": {
+            await asyncio.gather(*(lifecycle_worker() for _ in range(16)))
+            cycles_elapsed = time.perf_counter() - t0
+            await asyncio.sleep(0.25)
+            out["lifecycle_stress"] = {
                 "target_cycles": lifecycle_cycles,
                 "completed_cycles": completed,
                 "failed_cycles": failed,
                 "elapsed_s": round(cycles_elapsed, 3),
                 "cycles_per_s": round(completed / cycles_elapsed, 2) if cycles_elapsed > 0 else 0.0,
-                "post_cycles_internal": post_cycles_internal,
-                "post_cycles_os": post_cycles_os,
-            },
-            "bounded_soak": {
+                "post_cycles_internal": query_rust_metrics(proc),
+                "post_cycles_os": sample_process_resources(proc.pid),
+            }
+            out["slow_reader_writer"] = await run_slow_reader_writer_scenario(uri, issuer)
+
+        if run_soak:
+            soak_attempted = 0
+            soak_valid = 0
+            soak_invalid_rejected = 0
+            soak_abrupt = 0
+            soak_idle_expired = 0
+            soak_unexpected_errors = 0
+            soak_id = 0
+            soak_start = time.monotonic()
+            soak_deadline = soak_start + soak_seconds
+            time_series: list[dict[str, Any]] = []
+            sampler_stop = asyncio.Event()
+
+            async def periodic_sampler() -> None:
+                prev_cpu = sample_process_resources(proc.pid).get("cpu_seconds")
+                prev_t = time.monotonic()
+                while not sampler_stop.is_set():
+                    try:
+                        await asyncio.wait_for(sampler_stop.wait(), timeout=sample_interval_s)
+                        break
+                    except TimeoutError:
+                        pass
+                    now_t = time.monotonic()
+                    os_snap = sample_process_resources(proc.pid)
+                    int_snap = query_rust_metrics(proc)
+                    cur_cpu = os_snap.get("cpu_seconds")
+                    cpu_pct: float | None = None
+                    if isinstance(cur_cpu, (int, float)) and isinstance(prev_cpu, (int, float)):
+                        dt = now_t - prev_t
+                        if dt > 0:
+                            cpu_pct = round(((cur_cpu - prev_cpu) / dt) * 100.0, 2)
+                    prev_cpu = cur_cpu
+                    prev_t = now_t
+                    time_series.append(
+                        {
+                            "elapsed_s": round(now_t - soak_start, 1),
+                            "rss_mb": os_snap.get("rss_mb"),
+                            "peak_rss_mb": os_snap.get("peak_rss_mb"),
+                            "cpu_pct": cpu_pct,
+                            "threads": os_snap.get("threads"),
+                            "handles_or_fds": os_snap.get("handles_or_fds"),
+                            "active_leases": int_snap.get("active_leases"),
+                            "active_calls": int_snap.get("active_calls"),
+                            "active_ws_tasks": int_snap.get("active_ws_tasks"),
+                            "in_flight_auth_ops": int_snap.get("in_flight_auth_ops"),
+                            "in_flight_teardown_ops": int_snap.get("in_flight_teardown_ops"),
+                            "available_http_permits": int_snap.get("available_http_permits"),
+                            "available_teardown_permits": int_snap.get(
+                                "available_teardown_permits"
+                            ),
+                        }
+                    )
+
+            async def soak_worker(worker_idx: int) -> None:
+                nonlocal soak_attempted, soak_valid, soak_invalid_rejected, soak_abrupt
+                nonlocal soak_idle_expired, soak_unexpected_errors, soak_id
+                while time.monotonic() < soak_deadline:
+                    soak_id += 1
+                    cid = soak_id
+                    soak_attempted += 1
+                    tenant = f"t-soak-{worker_idx % 4}"
+                    call_id = f"c-soak-{cid}"
+                    tok = issuer.issue_token(
+                        provider_id="synthetic",
+                        tenant_id=tenant,
+                        call_id=call_id,
+                        allowed_scopes=["voice.stream"],
+                        ttl_seconds=30.0,
+                    )
+                    mode = cid % 10
+                    try:
+                        if mode == 9 and (soak_deadline - time.monotonic()) > 3.5:
+                            async with websockets.connect(
+                                uri,
+                                additional_headers={"Authorization": f"Bearer {tok}"},
+                                open_timeout=5.0,
+                            ) as ws:
+                                validate_session_ready(
+                                    json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                    expected_tenant=tenant,
+                                    expected_call=call_id,
+                                )
+                                try:
+                                    _ = await asyncio.wait_for(ws.recv(), timeout=4.0)
+                                    soak_unexpected_errors += 1
+                                except ConnectionClosed as cc:
+                                    if cc.rcvd and cc.rcvd.code == 1000:
+                                        soak_idle_expired += 1
+                                    else:
+                                        soak_unexpected_errors += 1
+                        elif mode == 8:
+                            async with websockets.connect(
+                                uri,
+                                additional_headers={"Authorization": f"Bearer {tok}"},
+                                open_timeout=5.0,
+                            ) as ws:
+                                validate_session_ready(
+                                    json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                    expected_tenant=tenant,
+                                    expected_call=call_id,
+                                )
+                                await ws.send('{"event":"session.ping","seq":1,"seq":2}')
+                                try:
+                                    _ = await asyncio.wait_for(ws.recv(), timeout=3.0)
+                                    soak_unexpected_errors += 1
+                                except ConnectionClosed as cc:
+                                    if cc.rcvd and cc.rcvd.code == 1007:
+                                        soak_invalid_rejected += 1
+                                    else:
+                                        soak_unexpected_errors += 1
+                        elif mode == 7:
+                            ws = await websockets.connect(
+                                uri,
+                                additional_headers={"Authorization": f"Bearer {tok}"},
+                                open_timeout=5.0,
+                            )
+                            validate_session_ready(
+                                json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                expected_tenant=tenant,
+                                expected_call=call_id,
+                            )
+                            await ws.send('{"event":"call.start"}')
+                            validate_call_started(
+                                json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                expected_call=call_id,
+                            )
+                            ws.transport.close()
+                            soak_abrupt += 1
+                        else:
+                            async with websockets.connect(
+                                uri,
+                                additional_headers={"Authorization": f"Bearer {tok}"},
+                                open_timeout=5.0,
+                            ) as ws:
+                                validate_session_ready(
+                                    json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                    expected_tenant=tenant,
+                                    expected_call=call_id,
+                                )
+                                await ws.send('{"event":"call.start"}')
+                                validate_call_started(
+                                    json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                    expected_call=call_id,
+                                )
+                                await ws.send('{"event":"session.ping","seq":42}')
+                                validate_session_pong(
+                                    json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                    expected_seq=42,
+                                )
+                                await ws.send('{"event":"call.end"}')
+                                validate_call_ended(
+                                    json.loads(await asyncio.wait_for(ws.recv(), timeout=3.0)),
+                                    expected_call=call_id,
+                                    expected_reason="caller_hangup",
+                                )
+                                await send_session_end_and_verify_close(ws)
+                            soak_valid += 1
+                    except Exception:
+                        soak_unexpected_errors += 1
+                    # Brief pacing so 8 workers stay bounded well under replay cache ceiling over 30m.
+                    await asyncio.sleep(0.08)
+
+            sampler_task = asyncio.create_task(periodic_sampler())
+            await asyncio.gather(*(soak_worker(w) for w in range(8)))
+            sampler_stop.set()
+            await sampler_task
+            actual_soak_s = round(time.monotonic() - soak_start, 2)
+            await asyncio.sleep(0.5)
+
+            accounted = (
+                soak_valid
+                + soak_invalid_rejected
+                + soak_abrupt
+                + soak_idle_expired
+                + soak_unexpected_errors
+            )
+            out["bounded_soak"] = {
                 "requested_target_minutes": 30,
                 "actual_completed_seconds": actual_soak_s,
-                "full_30m_soak_status": "completed" if actual_soak_s >= 1800 else "pending",
+                "full_30m_soak_status": "completed" if actual_soak_s >= 1799.0 else "pending",
+                "attempted_operations": soak_attempted,
+                "accounted_operations": accounted,
                 "valid_cycles": soak_valid,
                 "invalid_rejected_1007": soak_invalid_rejected,
                 "abrupt_disconnects": soak_abrupt,
                 "idle_expired_1000": soak_idle_expired,
                 "unexpected_errors": soak_unexpected_errors,
-                "post_soak_internal": post_soak_internal,
-                "post_soak_os": post_soak_os,
-            },
-            "shutdown": shutdown_info,
-        }
+                "time_series_interval_s": sample_interval_s,
+                "time_series_samples": len(time_series),
+                "time_series": time_series,
+                "post_soak_internal": query_rust_metrics(proc),
+                "post_soak_os": sample_process_resources(proc.pid),
+            }
+
+        out["shutdown"] = stop_rust_server(proc)
+        return out
     except Exception:
         proc.kill()
         raise
@@ -825,37 +1349,59 @@ async def run_rust_stress_and_soak(
 
 async def main_async(args: argparse.Namespace) -> dict[str, Any]:
     env_manifest = {
+        "harness_revision": "gw2.2d-r1-oracle-hardened",
         "os": platform.platform(),
         "python_version": sys.version.split()[0],
         "cpu_logical_cores": os.cpu_count(),
         "websockets_version": str(getattr(websockets, "__version__", "unknown")),
         "rust_binary": str(_find_rust_release_binary()),
         "rust_build_profile": "release",
-        "rust_worker_threads": 2,
         "python_server": "uvicorn (single worker, ws=websockets)",
+        "mode": args.mode,
     }
-    print("[1/5] Running Rust resource-bound qualification (1, 8, 16, 32, 64)...", flush=True)
-    rust_res = await run_resource_bounds("rust")
-    print("[2/5] Running Python resource-bound qualification (1, 8, 16, 32, 64)...", flush=True)
-    py_res = await run_resource_bounds("python")
-    print("[3/5] Running Rust performance benchmarks (3 repetitions)...", flush=True)
-    rust_perf = await run_perf_target("rust", repetitions=args.repetitions)
-    print("[4/5] Running Python performance benchmarks (3 repetitions)...", flush=True)
-    py_perf = await run_perf_target("python", repetitions=args.repetitions)
-    print(
-        f"[5/5] Running Rust stress ({args.lifecycle_cycles} cycles) & bounded soak ({args.soak_seconds}s)...",
-        flush=True,
-    )
-    rust_stress = await run_rust_stress_and_soak(
-        lifecycle_cycles=args.lifecycle_cycles, soak_seconds=args.soak_seconds
-    )
+    report: dict[str, Any] = {"environment": env_manifest}
 
-    report = {
-        "environment": env_manifest,
-        "resource_bounds": {"rust": rust_res, "python": py_res},
-        "performance": {"rust": rust_perf, "python": py_perf},
-        "stress_and_soak": rust_stress,
-    }
+    if args.mode in ("all", "resources"):
+        print(
+            "[resources] Running Rust & Python resource-bound qualification (1, 8, 16, 32, 64)...",
+            flush=True,
+        )
+        report["resource_bounds"] = {
+            "rust": await run_resource_bounds("rust", rust_workers=2),
+            "python": await run_resource_bounds("python"),
+        }
+
+    if args.mode in ("all", "perf"):
+        print(
+            f"[perf] Running Rust (2w & 1w) & Python (1w) performance ({args.repetitions} reps)...",
+            flush=True,
+        )
+        report["performance"] = {
+            "rust_2w": await run_perf_target("rust", repetitions=args.repetitions, rust_workers=2),
+            "rust_1w": await run_perf_target("rust", repetitions=args.repetitions, rust_workers=1),
+            "python_1w": await run_perf_target("python", repetitions=args.repetitions),
+        }
+
+    if args.mode in ("all", "stress", "soak"):
+        run_stress = args.mode in ("all", "stress")
+        run_soak = args.mode in ("all", "soak")
+        print(
+            f"[stress/soak] run_stress={run_stress} ({args.lifecycle_cycles} cycles), "
+            f"run_soak={run_soak} ({args.soak_seconds}s)...",
+            flush=True,
+        )
+        report["stress_and_soak"] = await run_rust_stress_and_soak(
+            run_stress=run_stress,
+            run_soak=run_soak,
+            lifecycle_cycles=args.lifecycle_cycles,
+            soak_seconds=args.soak_seconds,
+            sample_interval_s=args.sample_interval,
+        )
+
+    qual_status, reasons = evaluate_qualification_status(report)
+    report["qualification_status"] = qual_status
+    report["qualification_notes"] = reasons
+
     out_path = Path(args.output)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
@@ -863,27 +1409,25 @@ async def main_async(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="GW2.2-D benchmark, resource & stress harness")
+    parser = argparse.ArgumentParser(
+        description="GW2.2-D R1 benchmark, resource, stress & soak harness"
+    )
+    parser.add_argument(
+        "--mode",
+        choices=("all", "resources", "perf", "stress", "soak"),
+        default="all",
+    )
     parser.add_argument("--repetitions", type=int, default=3)
     parser.add_argument("--lifecycle-cycles", type=int, default=1000)
-    parser.add_argument("--soak-seconds", type=int, default=60)
+    parser.add_argument("--soak-seconds", type=int, default=1800)
+    parser.add_argument("--sample-interval", type=float, default=10.0)
     parser.add_argument("--output", type=str, default=str(DEFAULT_OUTPUT))
     args = parser.parse_args()
 
     report = asyncio.run(main_async(args))
-    stress = report["stress_and_soak"]
-    print(
-        f"DONE: lifecycle={stress['lifecycle_stress']['completed_cycles']}/{stress['lifecycle_stress']['target_cycles']} "
-        f"(failed={stress['lifecycle_stress']['failed_cycles']}), "
-        f"soak={stress['bounded_soak']['actual_completed_seconds']}s "
-        f"(valid={stress['bounded_soak']['valid_cycles']}, "
-        f"invalid_1007={stress['bounded_soak']['invalid_rejected_1007']}, "
-        f"abrupt={stress['bounded_soak']['abrupt_disconnects']}, "
-        f"idle_1000={stress['bounded_soak']['idle_expired_1000']}, "
-        f"errors={stress['bounded_soak']['unexpected_errors']}), "
-        f"shutdown={stress['shutdown'].get('status')}"
-    )
-    return 0
+    status = report["qualification_status"]
+    print(f"QUALIFICATION_STATUS={status} notes={report['qualification_notes']}", flush=True)
+    return 1 if status == "FAILED" else 0
 
 
 if __name__ == "__main__":

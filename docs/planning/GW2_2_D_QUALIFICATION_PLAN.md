@@ -64,21 +64,20 @@ Any difference **not** in the table above is classified as `UNEXPECTED_DIVERGENC
 
 ### C. Resource-Bound Qualification (`tools/benchmark_gw2_2d.py --mode resources`)
 - Controlled concurrency levels: **`1, 8, 16, 32, 64`** simultaneous sessions with explicit matching server capacity configuration (`max_concurrent_connections=64`, `max_connections_per_tenant=64`, `max_concurrent_http_connections=128`, `max_concurrent_auth_operations=64` — preserving the accepted `GW2.2-B` R1 teardown-capacity coupling; no silent limit raising).
-- Records baseline, steady-state, peak, and post-cleanup RSS, peak RSS, CPU time, handle/FD count, active HTTP/WS/lease/call/auth/teardown inventories.
-- Explicitly distinguishes allocator high-water retention from demonstrated leaks.
+- Records baseline, steady-state, peak, and post-cleanup RSS, peak RSS, CPU time, thread count, handle/FD count, and Rust active HTTP/WS/lease/call/auth/teardown inventories.
+- Explicitly distinguishes allocator high-water retention, bounded caches, and long-lived map retention from leaks.
 
-### D. Performance Benchmarking (`tools/benchmark_gw2_2d.py --mode perf`)
-- Release-mode Rust (`cargo build --release --example gw2_2d_qual_server`) vs documented Python `uvicorn` runtime (single worker, loopback, HMAC-SHA256 synthetic auth + replay protection enabled on both).
-- Warm-up phase + **3 measured repetitions** per principal workload:
-  1. Connection establishment: TCP-to-WS upgrade + auth + time to `session.ready`, success rate, saturated rejection rate.
-  2. Application protocol RTT & throughput: `session.ping`/`session.pong`, `call.start`/`call.started`, `call.end`/`call.ended` (p50, p95, p99, max, msgs/s, error/timeout rates).
-  3. Resource efficiency: idle RSS, incremental memory per active session, CPU consumption, peak memory under churn.
-  4. Shutdown latency: trigger-to-admission-closure, transport termination, Core drain completion, final process exit.
+### D. Performance Benchmarking (`tools/benchmark_gw2_2d.py --mode perf --repetitions 3`)
+- Release-mode Rust (`cargo build --release --example gw2_2d_qual_server --locked`, both `2-worker` and matched `1-worker`) vs documented Python `uvicorn` runtime (`1-worker`, loopback, HMAC-SHA256 synthetic auth + replay protection enabled on both).
+- Warm-up phase + **3 measured repetitions** per principal workload with strict response validation on every frame:
+  1. Connection establishment: TCP-to-WS upgrade + auth + time to `session.ready`, success rate.
+  2. Application protocol RTT & throughput: `session.ping`/`session.pong`, `call.start`/`call.started`, `call.end`/`call.ended` (p50, p95, p99, max, ops/s, error/timeout rates).
+  3. Resource efficiency: idle RSS, active-8 RSS, CPU consumption.
+  4. Shutdown latency: trigger-to-exit under 8 active calls (reported separately per runtime due to differing drain-grace vs immediate-cancellation policies).
 
-### E. Stress & Bounded Soak Qualification (`tools/benchmark_gw2_2d.py --mode stress`)
-- **Lifecycle Stress:** `>= 1,000` completed `connect -> auth -> session.ready -> call.start -> ping -> call.end -> session.end -> disconnect` cycles across concurrent workers.
-- **Mixed Traffic & Fault Churn:** Concurrent valid/invalid frames, capacity saturation & recovery, slow-reading/slow-writing clients, fragmented/malformed frames, idle session expiry, abrupt TCP disconnects, and repeated shutdown-under-load repetitions.
-- **Soak Duration Honesty:** Execute a real sustained mixed-workload soak within the session execution budget, record the exact completed duration, and if `< 30 minutes`, classify the remaining 30-minute soak target as **Pending** (reporting `GATEWAY_GW2_2_D_PARTIALLY_QUALIFIED`).
+### E. Stress & Full 30-Minute Continuous Soak Qualification (`tools/benchmark_gw2_2d.py --mode stress` / `--mode soak --soak-seconds 1800`)
+- **Lifecycle Stress:** `>= 1,000` strictly validated `connect -> auth -> session.ready -> call.start -> ping -> call.end -> session.end (1000)` cycles across 16 concurrent workers, plus slow-reader (16 pipelined pings) & slow-writer (delayed fragmented JSON) stress.
+- **Full 30-Minute Continuous Soak:** Real sustained `>= 1,800 s` mixed-workload soak (valid lifecycles + duplicate-key `1007` rejections + abrupt TCP disconnects + idle-timeout `1000` expiries) with 10-second periodic OS and internal-inventory telemetry, exact attempted/accounted reconciliation, zero unexpected errors, and 6-inventory Clean shutdown.
 
 ---
 

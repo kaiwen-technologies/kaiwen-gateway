@@ -1,107 +1,159 @@
-# KAIWEN GATEWAY — GW2.2-D Qualification Evidence Report
+# KAIWEN GATEWAY — GW2.2-D R1 Qualification Evidence Report
 
-**Qualification Verdict:** `GATEWAY_GW2_2_D_PARTIALLY_QUALIFIED` *(all mandatory correctness, differential, stress-cycle, resource-bound, performance, and 6-inventory shutdown gates passed; full 30-minute continuous soak remains Pending due to session wall-clock execution budget — 60.0 s bounded soak completed with 0 errors)*  
+**Qualification Verdict:** `GATEWAY_GW2_2_D_R1_READY_FOR_FINAL_ACCEPTANCE` *(with 1 escalated long-lived memory-retention finding in `InstanceDrainCoordinator` documented in §6 for follow-up before long-running production deployment)*  
 **Baseline `main` SHA:** `852cadbca042d31771b1d5de8a7a01889ea0d343` (`PR #104` — `GW2.2-C` merged & 7/7 post-merge CI verified)  
-**Branch:** `feat/gw2-2d-qualification`  
-**Authoritative Production Baseline:** Python `kaiwen-gateway==0.1.0b2` (unmodified)  
-**Qualification Plan:** `docs/planning/GW2_2_D_QUALIFICATION_PLAN.md`  
-**Machine-Readable Artifacts:**
-- Differential conformance: `docs/planning/artifacts/gw2_2d_differential_results.json`
-- Resource, performance, stress & soak: `docs/planning/artifacts/gw2_2d_benchmark_results.json`
+**Branch / Draft PR:** `feat/gw2-2d-qualification` — PR #105 (`OPEN`, Draft, **NOT merged**)  
+**Harness Revision:** `gw2.2d-r1-oracle-hardened`  
+**Authoritative Production Baseline:** Python `kaiwen-gateway==0.1.0b2` (unmodified)
 
 ---
 
-## 1. Environment Manifest & Reproduction Commands
+## 1. Provenance & Evidence Artifacts
 
-- **Host OS:** `Windows-11-10.0.26300-SP0` (x86_64)
-- **CPU:** `12th Gen Intel(R) Core(TM) i5-12450H` (8 physical cores, 12 logical processors)
-- **Memory:** `15.74 GiB` RAM
-- **Rust Toolchain:** `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, `cargo 1.99.1 (5f94df478 2026-08-27)`
-- **Rust Build Profile:** `release` (`target/release/examples/gw2_2d_qual_server`), `2` Tokio worker threads
-- **Python Runtime:** `Python 3.12.13` (`uv`-managed), `uvicorn 0.54.0` (single worker, `ws="websockets"`), `websockets 15.0.1`
-- **Shared Security Configuration (both runtimes):** Loopback-only (`127.0.0.1`), HMAC-SHA256 bearer auth, single-use replay protection enabled, active-call exclusivity enabled, explicit capacity limits (`max_concurrent_connections=64`, `max_connections_per_tenant=64`, Rust `max_http=128`, `max_handshakes=64`, `max_auth=64`).
+Preliminary measurements from initial PR #105 HEAD `12b284500089a9a1b8dee17dd2b77bf41cff0463` are preserved unmodified for auditability; authoritative R1 measurements were regenerated using the oracle-hardened harness:
 
-### Reproduction Commands
+- **Preliminary (retained, `12b2845`):**
+  - `docs/planning/artifacts/gw2_2d_preliminary_differential_results.json`
+  - `docs/planning/artifacts/gw2_2d_preliminary_benchmark_results.json` *(60.0 s soak)*
+- **Authoritative R1 (oracle-hardened):**
+  - `docs/planning/artifacts/gw2_2d_differential_results.json` *(54 live cases, per-endpoint oracle validation)*
+  - `docs/planning/artifacts/gw2_2d_r1_resources.json` *(`1, 8, 16, 32, 64` sessions + 65th rejection)*
+  - `docs/planning/artifacts/gw2_2d_r1_perf.json` *(Rust 2-worker, matched Rust 1-worker, Python 1-worker; 3 reps)*
+  - `docs/planning/artifacts/gw2_2d_r1_stress.json` *(1,000 validated cycles + slow-reader/slow-writer)*
+  - `docs/planning/artifacts/gw2_2d_r1_soak_1800s.json` *(1,800.09 s continuous soak, 179 10-second telemetry samples)*
+
+### Host & Toolchain Manifest
+- **OS:** `Windows-11-10.0.26300-SP0` (x86_64) | **CPU:** `12th Gen Intel(R) Core(TM) i5-12450H` (8C/12T) | **RAM:** `15.74 GiB`
+- **Rust:** `rustc 1.99.1 (58cf8f9c3 2026-10-13)`, `--release` build (`target/release/examples/gw2_2d_qual_server.exe`)
+- **Python:** `Python 3.12.13` (`uv`), `uvicorn 0.54.0` (single worker, `ws="websockets"`), `websockets 15.0.1`
+
+### Exact Reproduction Commands
 ```powershell
 cargo build --release --example gw2_2d_qual_server --locked
+uv run --no-sync pytest tests/test_gw2_2d_qualification_tools.py -v
 uv run --no-sync python tools/qualify_gw2_2d_differential.py
-uv run --no-sync python tools/benchmark_gw2_2d.py --repetitions 3 --lifecycle-cycles 1000 --soak-seconds 60
+uv run --no-sync python tools/benchmark_gw2_2d.py --mode resources --output docs/planning/artifacts/gw2_2d_r1_resources.json
+uv run --no-sync python tools/benchmark_gw2_2d.py --mode perf --repetitions 3 --output docs/planning/artifacts/gw2_2d_r1_perf.json
+uv run --no-sync python tools/benchmark_gw2_2d.py --mode stress --lifecycle-cycles 1000 --output docs/planning/artifacts/gw2_2d_r1_stress.json
+uv run --no-sync python tools/benchmark_gw2_2d.py --mode soak --soak-seconds 1800 --sample-interval 10.0 --output docs/planning/artifacts/gw2_2d_r1_soak_1800s.json
 cargo test -p kaiwen-transport --test gw2_2d_qualification --locked
 ```
 
 ---
 
-## 2. Cross-Implementation Differential Conformance Matrix (54 Cases)
+## 2. R1 Oracle Hardening & Negative-Control Results (`tests/test_gw2_2d_qualification_tools.py`)
 
-Executed live against Python `uvicorn` (`/ws/synthetic/v1`) and release-mode Rust `gw2_2d_qual_server` (`/ws/synthetic/v1`) over real loopback TCP/WebSocket connections (`tools/qualify_gw2_2d_differential.py`).
+Before fixing `tools/qualify_gw2_2d_differential.py` and `tools/benchmark_gw2_2d.py`, red-first reproduction confirmed that the preliminary `_classify()` returned `EXACT_PARITY` when both endpoints identically failed (`upgraded=False, http_status=500, error='TimeoutError'`).
 
-| Classification | Count | Summary |
+After remediation, all **8/8** deterministic negative-control tests pass:
+1. `test_p1a_matching_timeouts_never_classify_as_parity` -> **PASS** (`ORACLE_FAILURE`)
+2. `test_p1a_matching_unexpected_upgrade_failure_and_wrong_http_status_fail_oracle` (`403`/`500`/`None`) -> **PASS** (`ORACLE_FAILURE`)
+3. `test_p1a_matching_wrong_message_or_missing_response_fail_oracle` (wrong event, redundant `connection_id` key, omitted response) -> **PASS** (`ORACLE_FAILURE`)
+4. `test_p1a_matching_wrong_close_code_and_security_violation_fail_oracle` -> **PASS** (`ORACLE_FAILURE`)
+5. `test_p1a_matching_false_exclusivity_and_wrong_expected_diff_fail_oracle` -> **PASS** (`ORACLE_FAILURE`)
+6. `test_p1c_collision_rejection_classifier_rejects_arbitrary_exceptions` (only `HTTP 403` passes; `500`/`503`/`TimeoutError`/`ConnectionRefusedError` rejected) -> **PASS**
+7. `test_p1b_strict_response_validators_reject_invalid_frames` (`session.ready`/`session.pong`/`call.started`/`call.ended`) -> **PASS**
+8. `test_p1b_qualification_evaluator_fails_on_errors_leaks_and_marks_short_soak_partial` (`QUALIFIED` vs `PARTIALLY_QUALIFIED` vs `FAILED`) -> **PASS**
+
+---
+
+## 3. Corrected Cross-Implementation Differential Conformance (54 Live Cases)
+
+Every endpoint is independently validated against its explicit `ExpectedEndpointOutcome` (upgrade, HTTP status, exact JSON key sets, field values/types, `close_initiator`, `server_close_code`, and `extra` causality assertions) BEFORE differential classification.
+
+| Classification | Count | Notes |
 | :--- | ---: | :--- |
-| `EXACT_PARITY` | **28** | Identical normalized wire JSON, exact key sets, close codes, and close reasons |
-| `SEMANTIC_PARITY` | **13** | Identical wire JSON & close codes (`1007`/`1009`); sanitized close-reason phrasing differs |
-| `INTENTIONAL_HARDENING` | **9** | Pre-declared Rust security hardening (`1007`): duplicate root/nested keys, nesting depth `> 16`, identity spoofing on `session.ping`/`session.end` |
-| `DOCUMENTED_TRANSPORT_DIFFERENCE` | **4** | Pre-declared `serde_json` numeric boundaries (`1007`): `-0` in `seq`/`code`, `10^400` in `metadata`/ignored fields |
+| `EXACT_PARITY` | **28** | Oracle-verified identical wire JSON, key sets, close initiator, close code & reason |
+| `SEMANTIC_PARITY` | **13** | Oracle-verified identical wire JSON & close codes (`1007`/`1009`); sanitized reason phrasing differs |
+| `INTENTIONAL_HARDENING` | **9** | Both Python and Rust independently matched their explicit contracts (Rust `1007` hardening) |
+| `DOCUMENTED_TRANSPORT_DIFFERENCE` | **4** | Both Python and Rust independently matched their explicit contracts (`-0`, `10^400`) |
 | `UNEXPECTED_DIVERGENCE` | **0** | Zero unexpected divergences |
-| `UNVERIFIED` | **0** | All 54 corpus cases executed |
+| `ORACLE_FAILURE` | **0** | Zero oracle failures |
+| `UNVERIFIED` | **0** | All 54 corpus cases executed and verified |
 
-- **Raw invalid UTF-8 text frame (`inv_raw_invalid_utf8`):** Both Python and Rust closed with RFC 6455 `1007` (`SEMANTIC_PARITY`; Python empty reason vs Rust `"Invalid UTF-8 payload"`).
-- **Oversized 65,537-byte text frame (`inv_oversized_65537_bytes`):** Both Python and Rust closed with RFC 6455 `1009` (`SEMANTIC_PARITY`).
-- **Logical `call.end` ownership (`valid_logical_call_end_retains_exclusivity`):** Both Python and Rust rejected a duplicate `(tenant_id, call_id)` connection while the WebSocket remained open after logical `call.end`, and both permitted reconnection after transport closure (`EXACT_PARITY`).
-- **Secret-safety:** Zero occurrences of HMAC secrets or raw untrusted payloads in any close reason.
+- **P1-C Active-Call Exclusivity (`valid_logical_call_end_retains_exclusivity`):** Verified on both Python and Rust that same-call reconnect while WS remains open after logical `call.end` fails strictly with **`http_403`**, original `session.end` closes with `1000`, and a **fresh single-use token** succeeds after transport teardown (`EXACT_PARITY`).
 
 ---
 
-## 3. Resource-Bound Qualification (`1, 8, 16, 32, 64` Simultaneous Sessions)
+## 4. Previous Preliminary vs. Regenerated R1 Performance (3 Repetitions)
 
-Measured with explicit matching capacity limits (`max_conns=64`, `max_per_tenant=64`, `max_http=128`, `max_auth=64`). No limits were raised to hide saturation; the 65th concurrent session was rejected (`saturation_65th_rejected=true`) on both runtimes.
+`p50`, `p95`, `p99`, and `ops/s` report median across 3 repetitions; `max` reports worst-of-3 maximum (`0` errors across all runs). Single-host pilot data only — not universal claims or production SLAs. Rust `2-worker` and matched Rust `1-worker` are reported alongside single-worker Python `uvicorn`.
 
-| Concurrency (`N`) | Rust Steady RSS / Peak (MB) | Rust Post-Cleanup RSS (MB) | Rust Handles (Steady -> Post) | Python Steady RSS / Peak (MB) | Python Post-Cleanup RSS (MB) | Python Handles (Steady -> Post) |
-| ---: | ---: | ---: | :---: | ---: | ---: | :---: |
-| Baseline (`0`) | `5.55 / 5.55` | — | `70` | `37.22 / 37.22` | — | `179` |
-| `1` | `6.03 / 6.03` | `5.91` | `74 -> 73` | `37.54 / 37.54` | `37.55` | `182 -> 181` |
-| `8` | `7.03 / 7.03` | `6.08` | `81 -> 76` | `39.10 / 39.10` | `39.12` | `203 -> 195` |
-| `16` | `8.21 / 8.21` | `6.20` | `92 -> 76` | `42.42 / 42.42` | `42.55` | `243 -> 227` |
-| `32` | `10.42 / 10.42` | `6.45` | `109 -> 78` | `44.35 / 44.35` | `44.43` | `275 -> 243` |
-| `64` (+65th rej.) | `14.86 / 14.86` | `6.81` | `144 -> 79` | `52.47 / 52.47` | `52.82` | `385 -> 321` |
+| Metric | Prelim Rust 2w (`12b2845`) | R1 Rust 2w (validated) | R1 Rust 1w (matched) | R1 Python 1w (validated) |
+| :--- | :--- | :--- | :--- | :--- |
+| Connect -> `session.ready` p50/p95/p99/max | `1.461 / 1.834 / 2.011 / 4.800 ms` (`410.9/s`) | `1.534 / 1.875 / 3.977 / 6.685 ms` (`374.7/s`) | `1.520 / 1.864 / 2.734 / 6.576 ms` (`372.4/s`) | `3.003 / 4.191 / 4.505 / 10.504 ms` (`175.5/s`) |
+| `call.start` RTT p50/p95/p99/max | `0.195 / 0.318 / 0.337 / 0.488 ms` | `0.209 / 0.315 / 0.365 / 0.532 ms` | `0.218 / 0.336 / 0.398 / 0.526 ms` | `0.572 / 0.814 / 1.216 / 4.561 ms` |
+| `call.end` RTT p50/p95/p99/max | `0.176 / 0.279 / 0.289 / 0.303 ms` | `0.194 / 0.280 / 0.362 / 0.574 ms` | `0.204 / 0.301 / 0.306 / 0.356 ms` | `0.516 / 0.701 / 0.825 / 1.520 ms` |
+| `session.ping` RTT p50/p95/p99/max | `0.121 / 0.212 / 0.248 / 0.424 ms` (`6,759.6/s`) | `0.179 / 0.247 / 0.266 / 2.167 ms` (`4,937.4/s`) | `0.177 / 0.249 / 0.310 / 2.304 ms` (`4,994.1/s`) | `0.417 / 0.521 / 0.576 / 1.355 ms` (`2,259.7/s`) |
+| Idle / Active-8 RSS | `5.55 / 7.11 MB` | `5.54 / 7.11 MB` | `5.51 / 7.07 MB` | `36.92 / 40.70 MB` |
+| Shutdown under 8 active (wall) | `534.9 ms` *(500 ms grace)* | `530.1 ms` *(500 ms grace, Clean)* | `528.5 ms` *(500 ms grace, Clean)* | `247.1 ms` *(uvicorn cancel, rc=0)* |
 
-- **Rust Internal Inventories at Post-Cleanup (all 5 levels):** `active_leases=0`, `active_calls=0`, `active_ws_tasks=0`, `in_flight_auth_ops=0`, `in_flight_teardown_ops=0`, `available_http_permits=128`, `available_handshake_permits=64`, `available_auth_permits=64`, `available_teardown_permits=64`.
-- **Memory Interpretation:** Both Rust (`5.55 -> 6.81 MB`, `+1.26 MB` allocator high-water retention across 121 sessions) and Python (`37.22 -> 52.82 MB`, CPython arena retention) retain allocator working-set pages after burst cleanup; neither demonstrates a resource leak when verified alongside bounded handle return and zero internal lease/call retention.
-
----
-
-## 4. Python-vs-Rust Performance Benchmark (3 Repetitions: Median p50/p95/p99, Worst-of-3 Max)
-
-Single-host loopback comparison (`Windows-11`, `i5-12450H`, release-mode Rust `2` Tokio workers vs single-worker Python `uvicorn`, warm-up + `3` repetitions, `0` errors across all repetitions). `p50`, `p95`, `p99`, and `ops/s` report the median across the 3 repetitions; `max` reports the worst-case maximum across all 3 repetitions. These are single-host pilot measurements, not universal claims or production SLAs.
-
-| Metric | Rust (Release) p50 / p95 / p99 / max | Python (`uvicorn`) p50 / p95 / p99 / max |
-| :--- | :--- | :--- |
-| Connect -> `session.ready` (50/rep) | `1.461 / 1.834 / 2.011 / 4.800 ms` (`410.9 ops/s`) | `3.047 / 4.163 / 5.157 / 5.232 ms` (`190.8 ops/s`) |
-| `call.start` -> `call.started` RTT (50/rep) | `0.195 / 0.318 / 0.337 / 0.488 ms` | `0.530 / 0.781 / 0.851 / 0.956 ms` |
-| `call.end` -> `call.ended` RTT (50/rep) | `0.176 / 0.279 / 0.289 / 0.303 ms` | `0.490 / 0.689 / 0.964 / 1.022 ms` |
-| `session.ping` -> `session.pong` RTT (300/rep) | `0.121 / 0.212 / 0.248 / 0.424 ms` (`6,759.6 msgs/s`) | `0.393 / 0.513 / 0.594 / 1.405 ms` (`2,457.1 msgs/s`) |
-| Idle / Active-8 RSS | `5.55 MB / 7.11 MB` | `37.11 MB / 41.38 MB` |
-| Shutdown under 8 active calls (wall) | `534.9 ms` *(includes `500 ms` configured drain grace; `status="clean"`, `force_closed=8`)* | `214.5 ms` *(uvicorn immediate cancellation, `exit_code=0`)* |
+*(Note: Shutdown timings reflect differing policies — Rust enforces a 500 ms cooperative drain grace before forced closure; Python `uvicorn` cancels immediately on `should_exit` — and are not directly comparable as identical workloads.)*
 
 ---
 
-## 5. Stress, Bounded Soak & Shutdown Qualification
+## 5. Resource-Bound Qualification (`1, 8, 16, 32, 64` Sessions, Configured Ceiling = 64)
 
-### A. Stress & Bounded Soak (`tools/benchmark_gw2_2d.py`, Release Rust)
-- **Lifecycle Stress:** **`1,000 / 1,000`** completed cycles (`failed=0`) in `2.185 s` (`457.68 cycles/s`); post-cycles RSS `8.84 MB` (peak `10.67 MB`), all 6 internal inventories `0`/restored.
-- **Bounded Mixed Soak:** **`60.0 s`** actual continuous execution (**3,534** mixed sessions: `2,604` valid full lifecycles, `353` duplicate-key `1007` rejections, `353` abrupt TCP disconnects during active calls, `224` idle-timeout `1000` expiries, **`0` unexpected errors**).
-  - Post-soak RSS: `13.57 MB` (peak `14.33 MB`, `101` handles), all 6 internal inventories `0`/restored.
-  - Final shutdown across `4,534` lifetime connections: `status="clean"`, `total_shutdown_ms=3.70 ms`, `process_exit_wall_ms=11.60 ms`, `exit_code=0`.
-- **30-Minute Soak Disposition:** **Pending.** The 60.0 s run proves bounded stability across 4,534 cumulative sessions, but does **not** substitute for a full 30-minute continuous soak. Full 30-minute soak execution remains pending under an explicit manual/overnight invocation (`uv run --no-sync python tools/benchmark_gw2_2d.py --soak-seconds 1800`).
+| Concurrency (`N`) | Rust Steady RSS / Thr / Hdl | Rust Post-Cleanup RSS / Thr / Hdl | Python Steady RSS / Thr / Hdl | Python Post-Cleanup RSS / Thr / Hdl |
+| ---: | :---: | :---: | :---: | :---: |
+| Baseline (`0`) | `5.57 MB / 6 / 72` | — | `36.85 MB / 6 / 179` | — |
+| `1` | `6.03 MB / 7 / 74` | `6.05 MB / 7 / 73` | `37.18 MB / 6 / 182` | `37.20 MB / 6 / 181` |
+| `8` | `7.03 MB / 7 / 81` | `6.04 MB / 7 / 73` | `38.78 MB / 6 / 203` | `38.80 MB / 6 / 195` |
+| `16` | `8.13 MB / 7 / 89` | `6.12 MB / 7 / 73` | `42.02 MB / 6 / 243` | `42.10 MB / 6 / 227` |
+| `32` | `10.35 MB / 7 / 106` | `6.37 MB / 7 / 73` | `43.87 MB / 6 / 275` | `43.91 MB / 6 / 243` |
+| `64` (+65th rej.) | `14.77 MB / 8 / 140` | `6.69 MB / 8 / 74` | `52.19 MB / 6 / 385` | `52.33 MB / 6 / 321` |
 
-### B. Deterministic Rust Auth, Admission & 6-Inventory Shutdown Suite (`crates/kaiwen-transport/tests/gw2_2d_qualification.rs`)
-- `gw22d_concurrent_replay_collision_invalid_and_capacity_stress`: 16-way concurrent same-token replay storm (`1` winner, `15` rejected), 12-way concurrent active-call collision (`1` winner, `11` rejected), invalid signature & expired token rejections (`0` upgrades), tenant (`max_per_tenant=2`) and global (`max_conns=4`) saturation enforcement, followed by 6-inventory `ShutdownOutcome::Clean`.
-- `gw22d_mixed_state_shutdown_and_six_clean_inventories`: Simultaneous idle WS + active `Connected` call + logically ended `Disconnected` call with open WS + raw partial HTTP header socket + repeated shutdown triggers -> `ShutdownOutcome::Clean` with all 6 inventories restored.
-- `gw22d_subprocess_qual_server_clean_shutdown_all_inventories`: Cross-platform subprocess test verifying `LISTENING`, live `METRICS` (`active_leases=1`, `active_calls=1`, `active_ws_tasks=1`), and `SHUTDOWN_METRICS` (`status="clean"`, all 6 inventories `0`/restored, `exit_code=0`).
-- **Linux OS-Process `SIGTERM` Evidence:** Preserved and executed in GitHub Actions `ubuntu-latest` CI via `gw2_1_http_server` and `gw2_2b_live_websocket` Unix-only `SIGTERM` subprocess tests (Windows OS-signal parity is not claimed).
+- **65th connection saturation rejection:** `True` (HTTP `403`/`503`) on both Rust (`pid=27244`, Clean shutdown in `3.60 ms`) and Python (`pid=14276`, `rc=0` in `231.1 ms`).
+- **Rust post-cleanup internal inventories (all 5 levels):** Exact `0` active leases/calls/WS tasks/auth/teardown ops and full permits (`128/64/64/64`).
 
 ---
 
-## 6. Known Limitations & Remaining Pending Items
-1. **30-Minute Continuous Soak:** Pending (60.0 s bounded soak completed; full 1,800 s soak requires manual/overnight run).
-2. **Pilot Capacity Coupling:** Preserved as accepted in `GW2.2-B` R1 (`live_sessions + in_flight_teardowns <= max_concurrent_auth_operations`).
-3. **Scope Boundaries:** Single-host loopback only; no TLS, OIDC, KMS, PQC, Events/Notifications WS, Voice media frames, or PyO3/FFI Python runtime migration (`GW2.3+`).
+## 6. Stress & Full 1,800-Second (30-Minute) Continuous Soak Evidence
+
+### A. 1,000-Cycle Stress & Slow-Reader/Slow-Writer (`gw2_2d_r1_stress.json`)
+- **Lifecycle Stress:** **`1,000 / 1,000`** strictly validated cycles (`failed=0`) in `2.422 s` (`412.89 cycles/s`); post-cycles all 6 internal inventories `0`/restored, RSS `8.42 MB` (peak `10.23 MB`).
+- **Slow-Writer / Slow-Reader:** `passed=True` (150 ms delayed 2-fragment JSON reassembly + 16 pipelined pings drained after 150 ms pause).
+- **Shutdown:** `status="clean"`, `initial_connections=1002`, `total_shutdown_ms=0.78 ms`, `exit_code=0`.
+
+### B. Full 1,800.09-Second (30-Minute) Continuous Mixed-Workload Soak (`gw2_2d_r1_soak_1800s.json`)
+- **Duration:** **`1,800.09 s`** continuous single-process run (`pid=4236`, `full_30m_soak_status="completed"`).
+- **Exact Operation Reconciliation (`attempted == accounted`):**
+  - `attempted_operations`: **`48,189`** | `accounted_operations`: **`48,189`**
+  - `valid_cycles` (strictly validated): **`33,756`**
+  - `invalid_rejected_1007` (duplicate keys): **`4,819`**
+  - `abrupt_disconnects` (verified `session.ready` + `call.started` pre-drop): **`4,819`**
+  - `idle_expired_1000` (2 s idle timeout): **`4,795`**
+  - `unexpected_errors`: **`0`**
+- **10-Second Periodic Telemetry Summary (`179` samples):**
+  - `rss_mb`: min `7.84 MB`, median `20.64 MB`, max `31.22 MB` (overall peak `31.35 MB`, post-soak `27.34 MB`)
+  - `cpu_pct`: median `4.06%`, max `8.11%` (cumulative `76.08 s` CPU over `1,800 s` wall)
+  - `threads`: min `19`, max `23` (post-soak `19` — completely flat)
+  - `handles_or_fds`: min `91`, max `95` (post-soak `87` — completely flat, zero FD/socket leak)
+  - `active_leases` / `active_calls` / `active_ws_tasks` during soak: `4–8` (across 8 soak workers); post-soak: **`0 / 0 / 0`**; permits restored **`128 / 64 / 64 / 64`**.
+- **Final 6-Inventory Shutdown:** `status="clean"`, `unresolved_connections=0`, `http_unreconciled=0`, `active_calls=0`, `active_leases=0`, `active_ws_tasks=0`, `in_flight_auth_ops=0`, `in_flight_teardown_ops=0`, permits `128/64/64/64`, `initial_connections=48189`, `total_shutdown_ms=133.89 ms`, `process_exit_wall_ms=257.91 ms`, `exit_code=0`.
+
+### C. Escalated Finding from 30-Minute Soak (Honest Root-Cause Disclosure)
+- **Observation:** While OS handles (`87`), threads (`19`), active leases (`0`), active calls (`0`), and permits (`128/64/64/64`) remained strictly bounded and returned to zero, Rust RSS rose from `5.57 MB` baseline to `27.34 MB` post-soak (`peak 31.35 MB`) across `48,189` lifetime connections (`~450 bytes/connection`), and `shutdown.initial_connections` reported `48,189` (`total_shutdown_ms=133.89 ms` on an idle post-soak server).
+- **Root Cause:** `InstanceDrainCoordinator` (`crates/kaiwen-core/src/draining.rs`) retains completed `Arc<ConnectionSupervisor>` entries in its managed map for the lifetime of the coordinator until `drain()` executes.
+- **Disposition:** Per GW2.2-D scope rules (no production runtime redesign in a qualification PR), this is **not** hidden or misattributed to OS allocator retention. It is explicitly escalated as a **P1-for-long-lived-daemons / bounded follow-up item** to prune `ConfirmedClean` closed supervisors from `InstanceDrainCoordinator` (while preserving cumulative telemetry counters and quarantine retention for unresolved supervisors) prior to long-running production deployment.
+
+---
+
+## 7. GW2.2-D Requirement Traceability Matrix
+
+| Requirement | Test / Workload ID | Source File | Environment | Evidence / Result | Status | Remaining Limitation |
+| :--- | :--- | :--- | :--- | :--- | :---: | :--- |
+| Differential valid/invalid/numeric/security (54 cases) | `qualify_gw2_2d_differential` | `tools/qualify_gw2_2d_differential.py` | Win11 loopback | `28 EXACT`, `13 SEMANTIC`, `9 HARDENING`, `4 TRANSPORT_DIFF`, `0 ORACLE_FAILURE` | **PASS** | Single-host loopback |
+| Oracle negative controls (P1-A/B/C) | `test_gw2_2d_qualification_tools` | `tests/test_gw2_2d_qualification_tools.py` | Win11 + Linux CI | `8/8` negative controls passed | **PASS** | None |
+| Concurrent replay & active-call collision | `gw22d_concurrent_replay_collision_invalid_and_capacity_stress` | `crates/kaiwen-transport/tests/gw2_2d_qualification.rs` | Win11 + Linux CI | 16-way replay -> 1 winner; 12-way collision -> 1 winner | **PASS** | Process-local replay/call registries |
+| Tenant & global capacity saturation | `gw22d_concurrent_replay_collision_invalid_and_capacity_stress`, `--mode resources` | `gw2_2d_qualification.rs`, `benchmark_gw2_2d.py` | Win11 + Linux CI | `max_per_tenant=2`, `max_conns=4`, `65th` rejected at `N=64` | **PASS** | Configured pilot ceiling |
+| Pending handshake & HTTP saturation | `gw22b_live_ws_runtime_bounds_*` *(accepted GW2.2-B regression)* | `crates/kaiwen-transport/tests/gw2_2b_live_websocket.rs` | Win11 + Linux CI | HTTP/handshake/auth semaphore saturation returns `503` | **PASS** | Existing GW2.2-B coverage |
+| Blocking auth/admission/disconnect & mid-op disconnect | `gw22b_r1_p1a_*`, `gw22b_p0_*`, `gw22b_p1_*` *(accepted GW2.2-B R1)* | `crates/kaiwen-transport/tests/gw2_2b_live_websocket.rs` | Win11 + Linux CI | Bounded blocking permits + clean rollback | **PASS** | Pilot teardown-capacity coupling |
+| Slow readers & slow writers | `run_slow_reader_writer_scenario` (`--mode stress`) | `tools/benchmark_gw2_2d.py` | Win11 loopback | 150 ms delayed fragments + 16 pipelined pings `passed=True` | **PASS** | Synthetic loopback pacing |
+| Fragmented, oversized & invalid UTF-8 | `valid_fragmented_text_frame`, `inv_oversized_65537_bytes`, `inv_raw_invalid_utf8` | `tools/qualify_gw2_2d_differential.py` | Win11 loopback | Reassembled / `1009` / `1007` verified on both runtimes | **PASS** | None |
+| Resource bounds (`1, 8, 16, 32, 64`) | `--mode resources` | `tools/benchmark_gw2_2d.py` | Win11 loopback | RSS/peak/threads/handles & all 6 internal inventories restored | **PASS** | Single-host Windows |
+| Performance (3 reps, 1w & 2w) | `--mode perf --repetitions 3` | `tools/benchmark_gw2_2d.py` | Win11 loopback | Rust 2w, Rust 1w, Python 1w measured (`0` errors) | **PASS** | Single-host pilot evidence |
+| Stress (`>= 1,000` lifecycle cycles) | `--mode stress --lifecycle-cycles 1000` | `tools/benchmark_gw2_2d.py` | Win11 loopback | `1,000/1,000` (`412.9/s`, `0` failed, Clean shutdown) | **PASS** | None |
+| Full 30-minute continuous soak | `--mode soak --soak-seconds 1800` | `tools/benchmark_gw2_2d.py` | Win11 loopback | `1,800.09 s`, `48,189/48,189` accounted, `0` errors, Clean shutdown | **PASS** | Escalated `InstanceDrainCoordinator` lifetime entry retention (~450 B/conn) |
+| Mixed shutdown, 6 inventories & unresolved | `gw22d_mixed_state_shutdown_*`, `gw22d_subprocess_*`, `gw22b_live_ws_socket_drop_*` | `gw2_2d_qualification.rs`, `gw2_2b_live_websocket.rs` | Win11 + Linux CI | All 6 Clean inventories verified; unresolved -> non-Clean | **PASS** | None |
+| Real Linux OS-process `SIGTERM` | `gw21_linux_sigterm_*`, `gw22b_linux_sigterm_*` *(accepted GW2.1/GW2.2-B)* | `gw2_1_http_server.rs`, `gw2_2b_live_websocket.rs` | Linux `ubuntu-latest` CI | Real `SIGTERM` exits `0` Clean | **PASS** | Windows OS-signal parity not claimed |

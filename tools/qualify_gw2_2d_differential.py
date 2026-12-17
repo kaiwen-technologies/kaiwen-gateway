@@ -1,13 +1,20 @@
-"""Cross-implementation differential conformance harness for GW2.2-D.
+"""Cross-implementation differential conformance harness for GW2.2-D (R1 Oracle-Hardened).
 
 Exercises the authoritative Python ``v0.1.0b2`` ``/ws/synthetic/v1`` ASGI endpoint
 (via ``uvicorn`` on loopback) and the Rust ``kaiwen-transport`` ``gw2_2d_qual_server``
 (on loopback) with identical HMAC secrets, replay protection, active-call exclusivity,
-and fresh single-use credentials per case.
+and fresh single-use credentials per independent attempt.
 
-Normalizes only legitimately non-deterministic fields (``connection_id`` value).
-Never normalizes away missing/extra wire keys, state transitions, close codes,
-authorization differences, or resource ownership failures.
+R1 Oracle Correctness Guarantees:
+- Each endpoint is independently validated against its explicit authoritative contract
+  (``ExpectedEndpointOutcome``) BEFORE differential classification.
+- Matching failures (e.g., both timing out, both returning wrong status/messages/close
+  codes, or both reporting false exclusivity) ALWAYS classify as ``ORACLE_FAILURE`` and
+  fail the run with non-zero exit code.
+- Client-initiated close is explicitly distinguished from server-initiated close; no
+  close code or reason is ever synthesized when not actually sent by the server.
+- Active-call collision checks distinguish actual HTTP 403 rejection from timeouts,
+  connection refusals, or 5xx errors, and issue a fresh token on every reconnect retry.
 
 Usage:
     uv run --no-sync python tools/qualify_gw2_2d_differential.py
@@ -25,7 +32,7 @@ import struct
 import subprocess
 import sys
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -38,7 +45,24 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 QUAL_SECRET = "gw22d-differential-loopback-secret-0123456789abcdef"
 DEFAULT_OUTPUT = REPO_ROOT / "docs" / "planning" / "artifacts" / "gw2_2d_differential_results.json"
 
-# Pre-declared expected non-parity cases (matching docs/planning/GW2_2_D_QUALIFICATION_PLAN.md §3).
+READY_KEYS: set[str] = {
+    "event",
+    "protocol_version",
+    "connection_id",
+    "tenant_id",
+    "call_id",
+    "allowed_scopes",
+}
+PONG_MIN_KEYS: set[str] = {"event"}
+PONG_SEQ_KEYS: set[str] = {"event", "seq"}
+CALL_STARTED_MIN_KEYS: set[str] = {"event", "call_id", "state"}
+CALL_STARTED_STREAM_KEYS: set[str] = {"event", "call_id", "state", "stream_id"}
+CALL_ENDED_MIN_KEYS: set[str] = {"event", "call_id", "state", "reason"}
+CALL_ENDED_CODE_KEYS: set[str] = {"event", "call_id", "state", "reason", "code"}
+CALL_ENDED_DUP_CODE_KEYS: set[str] = {"event", "call_id", "state", "reason", "code", "idempotent"}
+
+# Pre-declared expected non-parity cases (each still requires BOTH Python and Rust
+# to independently match their explicit ExpectedEndpointOutcome contracts).
 EXPECTED_INTENTIONAL_HARDENING: set[str] = {
     "sec_duplicate_root_keys",
     "sec_duplicate_nested_keys",
@@ -49,10 +73,6 @@ EXPECTED_INTENTIONAL_HARDENING: set[str] = {
     "sec_spoof_conn_id_on_session_ping",
     "sec_spoof_scopes_on_session_ping",
     "sec_spoof_tenant_on_session_end",
-    "sec_spoof_provider_on_call_start",
-    "sec_spoof_conn_id_on_call_start",
-    "sec_spoof_scopes_on_call_start",
-    "sec_spoof_provider_on_call_end",
 }
 
 EXPECTED_TRANSPORT_DIFFERENCE: set[str] = {
@@ -60,20 +80,33 @@ EXPECTED_TRANSPORT_DIFFERENCE: set[str] = {
     "num_code_neg_zero",
     "num_meta_1e400_int",
     "num_ignored_1e400_int",
-    "inv_raw_invalid_utf8",
-    "inv_oversized_65537_bytes",
 }
+
+
+@dataclass(frozen=True)
+class ExpectedEndpointOutcome:
+    """Authoritative expected contract for a single endpoint on a single test case."""
+
+    expect_upgrade: bool = True
+    expected_http_status: int | None = 101
+    expected_events: list[str] = field(default_factory=list)
+    expected_key_sets: list[set[str]] | None = None
+    expected_field_values: list[dict[str, Any]] | None = None
+    close_initiator: str = "client"  # "client" | "server"
+    expected_server_close_code: int | None = None
+    expected_extra: dict[str, Any] | None = None
 
 
 @dataclass
 class EndpointOutcome:
-    """Structured capture from one endpoint for one test case."""
+    """Structured factual capture from one endpoint for one test case."""
 
     upgraded: bool
     http_status: int | None
     messages: list[Any]
-    close_code: int | None
-    close_reason: str | None
+    close_initiator: str  # "client" | "server" | "none"
+    server_close_code: int | None
+    server_close_reason: str | None
     error: str | None = None
     extra: dict[str, Any] | None = None
 
@@ -91,6 +124,195 @@ class DifferentialResult:
     close_code_match: bool
     close_reason_match: bool
     notes: str
+
+
+def classify_collision_exception(exc: BaseException) -> tuple[bool, str]:
+    """Distinguish genuine HTTP 403 active-call collision from transport/server failures."""
+    if isinstance(exc, TimeoutError):
+        return False, "timeout"
+    if isinstance(exc, ConnectionRefusedError):
+        return False, "connection_refused"
+    resp = getattr(exc, "response", None)
+    status_code = getattr(resp, "status_code", None)
+    if isinstance(status_code, int):
+        if status_code == 403:
+            return True, "http_403"
+        return False, f"http_{status_code}"
+    return False, f"unexpected_{type(exc).__name__}"
+
+
+def validate_endpoint_outcome(
+    label: str, expected: ExpectedEndpointOutcome, observed: EndpointOutcome
+) -> list[str]:
+    """Validate one endpoint's observed outcome against its explicit authoritative contract."""
+    errors: list[str] = []
+    if observed.error is not None:
+        errors.append(f"{label}: unexpected execution error={observed.error!r}")
+    if observed.upgraded != expected.expect_upgrade:
+        errors.append(f"{label}: upgraded={observed.upgraded}, expected={expected.expect_upgrade}")
+    if (
+        expected.expected_http_status is not None
+        and observed.http_status != expected.expected_http_status
+    ):
+        errors.append(
+            f"{label}: http_status={observed.http_status}, expected={expected.expected_http_status}"
+        )
+
+    if len(observed.messages) != len(expected.expected_events):
+        errors.append(
+            f"{label}: message count={len(observed.messages)}, "
+            f"expected={len(expected.expected_events)} ({expected.expected_events})"
+        )
+    else:
+        for i, (msg, exp_ev) in enumerate(
+            zip(observed.messages, expected.expected_events, strict=True)
+        ):
+            if not isinstance(msg, dict):
+                errors.append(f"{label}: message[{i}] not a JSON object: {type(msg).__name__}")
+                continue
+            if msg.get("event") != exp_ev:
+                errors.append(
+                    f"{label}: message[{i}].event={msg.get('event')!r}, expected={exp_ev!r}"
+                )
+            if exp_ev == "session.ready":
+                cid = msg.get("connection_id")
+                if not isinstance(cid, str) or not cid.startswith("conn_syn_"):
+                    errors.append(f"{label}: invalid session.ready connection_id={cid!r}")
+                if msg.get("protocol_version") != "v1":
+                    errors.append(
+                        f"{label}: invalid session.ready protocol_version={msg.get('protocol_version')!r}"
+                    )
+            if expected.expected_key_sets is not None and i < len(expected.expected_key_sets):
+                exp_keys = expected.expected_key_sets[i]
+                actual_keys = set(msg.keys())
+                if actual_keys != exp_keys:
+                    errors.append(
+                        f"{label}: message[{i}] keys={sorted(actual_keys)}, expected={sorted(exp_keys)}"
+                    )
+            if expected.expected_field_values is not None and i < len(
+                expected.expected_field_values
+            ):
+                for fk, fv in expected.expected_field_values[i].items():
+                    if msg.get(fk) != fv or type(msg.get(fk)) is not type(fv):
+                        errors.append(
+                            f"{label}: message[{i}][{fk!r}]={msg.get(fk)!r}, expected={fv!r}"
+                        )
+
+    if observed.close_initiator != expected.close_initiator:
+        errors.append(
+            f"{label}: close_initiator={observed.close_initiator!r}, "
+            f"expected={expected.close_initiator!r}"
+        )
+    if expected.close_initiator == "server":
+        if observed.server_close_code != expected.expected_server_close_code:
+            errors.append(
+                f"{label}: server_close_code={observed.server_close_code}, "
+                f"expected={expected.expected_server_close_code}"
+            )
+    elif observed.server_close_code is not None:
+        errors.append(
+            f"{label}: unexpected server_close_code={observed.server_close_code} on client-closed case"
+        )
+
+    if expected.expected_extra is not None:
+        obs_extra = observed.extra or {}
+        for ek, ev in expected.expected_extra.items():
+            if obs_extra.get(ek) != ev:
+                errors.append(f"{label}: extra[{ek!r}]={obs_extra.get(ek)!r}, expected={ev!r}")
+
+    return errors
+
+
+def _normalize_message(msg: Any) -> Any:
+    if isinstance(msg, dict) and msg.get("event") == "session.ready":
+        cloned = dict(msg)
+        cid = cloned.get("connection_id")
+        if isinstance(cid, str) and cid.startswith("conn_syn_"):
+            cloned["connection_id"] = "<normalized:conn_syn_*>"
+        return cloned
+    return msg
+
+
+def classify_with_oracle(
+    case_id: str,
+    expected_py: ExpectedEndpointOutcome,
+    expected_rs: ExpectedEndpointOutcome,
+    obs_py: EndpointOutcome,
+    obs_rs: EndpointOutcome,
+) -> tuple[str, bool, bool, str]:
+    """Validate both endpoints against authoritative oracles before differential classification."""
+    code_match = obs_py.server_close_code == obs_rs.server_close_code
+    reason_match = obs_py.server_close_reason == obs_rs.server_close_reason
+
+    # Secret-safety invariant: never echo QUAL_SECRET in close reasons.
+    for label, out in (("python", obs_py), ("rust", obs_rs)):
+        if out.server_close_reason and QUAL_SECRET in out.server_close_reason:
+            return (
+                "ORACLE_FAILURE",
+                code_match,
+                reason_match,
+                f"CRITICAL: {label} leaked secret in server_close_reason",
+            )
+
+    py_errs = validate_endpoint_outcome("python", expected_py, obs_py)
+    rs_errs = validate_endpoint_outcome("rust", expected_rs, obs_rs)
+    if py_errs or rs_errs:
+        return (
+            "ORACLE_FAILURE",
+            code_match,
+            reason_match,
+            "; ".join(py_errs + rs_errs),
+        )
+
+    if case_id in EXPECTED_INTENTIONAL_HARDENING:
+        return (
+            "INTENTIONAL_HARDENING",
+            code_match,
+            reason_match,
+            f"Verified expected Python ({obs_py.close_initiator}, code={obs_py.server_close_code}) "
+            f"vs Rust hardening ({obs_rs.close_initiator}, code={obs_rs.server_close_code})",
+        )
+
+    if case_id in EXPECTED_TRANSPORT_DIFFERENCE:
+        return (
+            "DOCUMENTED_TRANSPORT_DIFFERENCE",
+            code_match,
+            reason_match,
+            f"Verified documented parser boundary: Python ({obs_py.close_initiator}, "
+            f"code={obs_py.server_close_code}) vs Rust ({obs_rs.close_initiator}, "
+            f"code={obs_rs.server_close_code})",
+        )
+
+    py_msgs = [_normalize_message(m) for m in obs_py.messages]
+    rs_msgs = [_normalize_message(m) for m in obs_rs.messages]
+    if (
+        obs_py.upgraded == obs_rs.upgraded
+        and py_msgs == rs_msgs
+        and obs_py.close_initiator == obs_rs.close_initiator
+        and code_match
+        and obs_py.extra == obs_rs.extra
+    ):
+        if reason_match:
+            return (
+                "EXACT_PARITY",
+                True,
+                True,
+                "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity",
+            )
+        return (
+            "SEMANTIC_PARITY",
+            True,
+            False,
+            f"Oracle-verified wire & close-code parity; reason differs "
+            f"(py={obs_py.server_close_reason!r}, rs={obs_rs.server_close_reason!r})",
+        )
+
+    return (
+        "UNEXPECTED_DIVERGENCE",
+        code_match,
+        reason_match,
+        f"Unexpected divergence after oracle pass: py={py_msgs} vs rs={rs_msgs}",
+    )
 
 
 def _find_rust_qual_binary() -> Path:
@@ -115,7 +337,7 @@ def _pick_free_port() -> int:
 
 def _start_python_server(port: int) -> subprocess.Popen[str]:
     code = f"""
-import uvicorn
+import asyncio, sys, threading, uvicorn
 from kaiwen_gateway.core.config import CoreConfig
 from kaiwen_gateway.server.app import create_gateway_app
 from kaiwen_gateway.transports.synthetic.auth import SyntheticAuthBridge
@@ -134,11 +356,22 @@ cfg = CoreConfig(
     ingress_mode="synthetic",
 )
 app = create_gateway_app(config=cfg, synthetic_auth_bridge=bridge)
-uvicorn.run(app, host="127.0.0.1", port={port}, log_level="error", ws="websockets")
+config = uvicorn.Config(app, host="127.0.0.1", port={port}, log_level="error", ws="websockets")
+server = uvicorn.Server(config)
+
+def _watch_stdin():
+    for line in sys.stdin:
+        if line.strip() == "SHUTDOWN":
+            server.should_exit = True
+            break
+
+threading.Thread(target=_watch_stdin, daemon=True).start()
+asyncio.run(server.serve())
 """
     return subprocess.Popen(
         [sys.executable, "-c", code],
         cwd=str(REPO_ROOT),
+        stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -204,23 +437,12 @@ async def _wait_http_ready(addr: str, timeout_s: float = 10.0) -> None:
     raise TimeoutError(f"Server at {addr} did not become /ready")
 
 
-def _normalize_message(msg: Any) -> Any:
-    if isinstance(msg, dict) and msg.get("event") == "session.ready":
-        cloned = dict(msg)
-        cid = cloned.get("connection_id")
-        if isinstance(cid, str) and cid.startswith("conn_syn_"):
-            cloned["connection_id"] = "<normalized:conn_syn_*>"
-        return cloned
-    return msg
-
-
 async def _run_standard_sequence(
     addr: str,
     token: str,
     frames: list[tuple[str, str | bytes]],
     *,
     expect_responses: list[bool],
-    clean_close_after: bool = True,
 ) -> EndpointOutcome:
     uri = f"ws://{addr}/ws/synthetic/v1"
     headers = {"Authorization": f"Bearer {token}"}
@@ -256,7 +478,7 @@ async def _run_standard_sequence(
                     assert isinstance(resp, str)
                     messages.append(json.loads(resp))
                 else:
-                    # Expect server-initiated close.
+                    # Wait for server-initiated close (or unexpected response).
                     try:
                         extra = await asyncio.wait_for(ws.recv(), timeout=3.0)
                         messages.append(
@@ -267,34 +489,38 @@ async def _run_standard_sequence(
                             upgraded=True,
                             http_status=101,
                             messages=messages,
-                            close_code=cc.rcvd.code if cc.rcvd else None,
-                            close_reason=cc.rcvd.reason if cc.rcvd else None,
+                            close_initiator="server",
+                            server_close_code=cc.rcvd.code if cc.rcvd else None,
+                            server_close_reason=cc.rcvd.reason if cc.rcvd else None,
                         )
-            if clean_close_after:
-                await ws.close(code=1000, reason="client_done")
+            # All frames exchanged with server still open -> explicit client-initiated close.
+            await ws.close(code=1000, reason="client_done")
             return EndpointOutcome(
                 upgraded=True,
                 http_status=101,
                 messages=messages,
-                close_code=1000 if clean_close_after else None,
-                close_reason="client_done" if clean_close_after else None,
+                close_initiator="client",
+                server_close_code=None,
+                server_close_reason=None,
             )
     except ConnectionClosed as cc:
         return EndpointOutcome(
             upgraded=True,
             http_status=101,
             messages=messages,
-            close_code=cc.rcvd.code if cc.rcvd else None,
-            close_reason=cc.rcvd.reason if cc.rcvd else None,
+            close_initiator="server",
+            server_close_code=cc.rcvd.code if cc.rcvd else None,
+            server_close_reason=cc.rcvd.reason if cc.rcvd else None,
         )
     except Exception as exc:
         status = getattr(getattr(exc, "response", None), "status_code", None)
         return EndpointOutcome(
             upgraded=False,
-            http_status=status,
+            http_status=status if isinstance(status, int) else None,
             messages=messages,
-            close_code=None,
-            close_reason=None,
+            close_initiator="none",
+            server_close_code=None,
+            server_close_reason=None,
             error=type(exc).__name__,
         )
 
@@ -337,11 +563,11 @@ async def _run_raw_invalid_utf8(addr: str, token: str) -> EndpointOutcome:
                 upgraded=False,
                 http_status=None,
                 messages=[],
-                close_code=None,
-                close_reason=None,
+                close_initiator="none",
+                server_close_code=None,
+                server_close_reason=None,
                 error="non_101",
             )
-        # Drain initial session.ready frame header+payload.
         first_two = await asyncio.wait_for(reader.readexactly(2), timeout=3.0)
         plen = first_two[1] & 0x7F
         if plen == 126:
@@ -351,11 +577,9 @@ async def _run_raw_invalid_utf8(addr: str, token: str) -> EndpointOutcome:
         ready_bytes = await asyncio.wait_for(reader.readexactly(plen), timeout=3.0)
         ready_msg = json.loads(ready_bytes.decode("utf-8"))
 
-        # Send masked text frame (opcode 0x1) with invalid UTF-8 bytes 0xFF 0xFE.
         writer.write(_encode_masked_ws_frame(0x1, b"\xff\xfe\xfd"))
         await writer.drain()
 
-        # Read server close frame.
         try:
             fh = await asyncio.wait_for(reader.readexactly(2), timeout=3.0)
             opcode = fh[0] & 0x0F
@@ -370,23 +594,28 @@ async def _run_raw_invalid_utf8(addr: str, token: str) -> EndpointOutcome:
                     upgraded=True,
                     http_status=101,
                     messages=[ready_msg],
-                    close_code=code,
-                    close_reason=reason,
+                    close_initiator="server",
+                    server_close_code=code,
+                    server_close_reason=reason,
                 )
             return EndpointOutcome(
                 upgraded=True,
                 http_status=101,
                 messages=[ready_msg],
-                close_code=None,
-                close_reason=f"unexpected_opcode_{opcode}",
+                close_initiator="none",
+                server_close_code=None,
+                server_close_reason=None,
+                error=f"unexpected_opcode_{opcode}",
             )
         except asyncio.IncompleteReadError:
             return EndpointOutcome(
                 upgraded=True,
                 http_status=101,
                 messages=[ready_msg],
-                close_code=None,
-                close_reason="eof_without_close_frame",
+                close_initiator="none",
+                server_close_code=None,
+                server_close_reason=None,
+                error="eof_without_close_frame",
             )
     finally:
         writer.close()
@@ -396,7 +625,7 @@ async def _run_raw_invalid_utf8(addr: str, token: str) -> EndpointOutcome:
 async def _run_logical_call_end_retains_exclusivity(
     addr: str, issuer: SyntheticTokenVerifier, tenant: str, call_id: str
 ) -> EndpointOutcome:
-    """Verify logical call.end keeps active-call exclusivity until WS closes, then allows reconnect."""
+    """Verify all 7 P1-C active-call exclusivity steps with fresh tokens per attempt."""
     tok1 = issuer.issue_token(
         provider_id="synthetic",
         tenant_id=tenant,
@@ -409,15 +638,12 @@ async def _run_logical_call_end_retains_exclusivity(
         call_id=call_id,
         allowed_scopes=["voice.stream"],
     )
-    tok3 = issuer.issue_token(
-        provider_id="synthetic",
-        tenant_id=tenant,
-        call_id=call_id,
-        allowed_scopes=["voice.stream"],
-    )
     uri = f"ws://{addr}/ws/synthetic/v1"
     msgs: list[Any] = []
-    collision_rejected = False
+    collision_rejected_http_403 = False
+    collision_rejection_kind = "none"
+    server_close_code: int | None = None
+    server_close_reason: str | None = None
     reconnect_succeeded = False
 
     async with websockets.connect(
@@ -429,29 +655,42 @@ async def _run_logical_call_end_retains_exclusivity(
         await ws1.send(json.dumps({"event": "call.end", "reason": "done"}))
         msgs.append(json.loads(await asyncio.wait_for(ws1.recv(), timeout=3.0)))
 
-        # Second connection for the SAME (tenant, call_id) while ws1 is still open must be rejected.
+        # Step 4: Fresh same-call token while original WS is still open MUST fail with HTTP 403.
         try:
             async with websockets.connect(
                 uri, additional_headers={"Authorization": f"Bearer {tok2}"}, open_timeout=3.0
             ):
-                collision_rejected = False
-        except Exception:
-            collision_rejected = True
+                collision_rejected_http_403 = False
+                collision_rejection_kind = "unexpected_upgrade"
+        except Exception as exc:
+            collision_rejected_http_403, collision_rejection_kind = classify_collision_exception(
+                exc
+            )
 
+        # Step 5: Terminate original transport cleanly via session.end and capture actual close.
         await ws1.send(json.dumps({"event": "session.end"}))
         try:
-            await asyncio.wait_for(ws1.recv(), timeout=2.0)
-        except ConnectionClosed:
-            pass
+            _ = await asyncio.wait_for(ws1.recv(), timeout=3.0)
+        except ConnectionClosed as cc:
+            server_close_code = cc.rcvd.code if cc.rcvd else None
+            server_close_reason = cc.rcvd.reason if cc.rcvd else None
 
-    # Brief settle for transport teardown, then reconnect with tok3 must succeed.
+    # Step 6 & 7: Issue a FRESH valid token for each reconnect attempt (never retry consumed token).
     for _ in range(20):
+        fresh_tok = issuer.issue_token(
+            provider_id="synthetic",
+            tenant_id=tenant,
+            call_id=call_id,
+            allowed_scopes=["voice.stream"],
+        )
         try:
             async with websockets.connect(
-                uri, additional_headers={"Authorization": f"Bearer {tok3}"}, open_timeout=3.0
+                uri, additional_headers={"Authorization": f"Bearer {fresh_tok}"}, open_timeout=3.0
             ) as ws3:
-                _ = await asyncio.wait_for(ws3.recv(), timeout=3.0)
-                reconnect_succeeded = True
+                ready3 = json.loads(await asyncio.wait_for(ws3.recv(), timeout=3.0))
+                if ready3.get("event") == "session.ready" and ready3.get("call_id") == call_id:
+                    reconnect_succeeded = True
+                await ws3.close(code=1000)
                 break
         except Exception:
             await asyncio.sleep(0.05)
@@ -460,86 +699,25 @@ async def _run_logical_call_end_retains_exclusivity(
         upgraded=True,
         http_status=101,
         messages=msgs,
-        close_code=1000,
-        close_reason="Session ended by client",
+        close_initiator="server" if server_close_code is not None else "none",
+        server_close_code=server_close_code,
+        server_close_reason=server_close_reason,
         extra={
-            "collision_rejected_after_logical_call_end": collision_rejected,
+            "collision_rejected_http_403": collision_rejected_http_403,
+            "collision_rejection_kind": collision_rejection_kind,
             "reconnect_succeeded_after_transport_close": reconnect_succeeded,
         },
     )
 
 
-def _classify(
-    case_id: str,
-    py: EndpointOutcome,
-    rs: EndpointOutcome,
-) -> tuple[str, bool, bool, str]:
-    py_msgs = [_normalize_message(m) for m in py.messages]
-    rs_msgs = [_normalize_message(m) for m in rs.messages]
-    code_match = py.close_code == rs.close_code
-    reason_match = py.close_reason == rs.close_reason
-
-    # Secret-safety check: never echo QUAL_SECRET in close reasons.
-    for label, out in (("python", py), ("rust", rs)):
-        if out.close_reason and QUAL_SECRET in out.close_reason:
-            return (
-                "UNEXPECTED_DIVERGENCE",
-                code_match,
-                reason_match,
-                f"CRITICAL: {label} leaked secret in close reason",
-            )
-
-    if py.upgraded == rs.upgraded and py_msgs == rs_msgs and code_match and py.extra == rs.extra:
-        if reason_match:
-            return (
-                "EXACT_PARITY",
-                True,
-                True,
-                "Exact wire-message, close-code, and close-reason parity",
-            )
-        return (
-            "SEMANTIC_PARITY",
-            True,
-            False,
-            f"Exact wire-message & close-code parity; reason differs (py={py.close_reason!r}, rs={rs.close_reason!r})",
-        )
-
-    if case_id in EXPECTED_INTENTIONAL_HARDENING:
-        if rs.close_code == 1007:
-            return (
-                "INTENTIONAL_HARDENING",
-                code_match,
-                reason_match,
-                f"Pre-declared Rust hardening (py_code={py.close_code}, rs_code={rs.close_code})",
-            )
-        return (
-            "UNEXPECTED_DIVERGENCE",
-            code_match,
-            reason_match,
-            f"Expected Rust hardening close 1007, got rs_code={rs.close_code}",
-        )
-
-    if case_id in EXPECTED_TRANSPORT_DIFFERENCE:
-        if rs.close_code in (1007, 1009, 1002):
-            return (
-                "DOCUMENTED_TRANSPORT_DIFFERENCE",
-                code_match,
-                reason_match,
-                f"Pre-declared parser/transport boundary difference (py_code={py.close_code}, rs_code={rs.close_code})",
-            )
-        return (
-            "UNEXPECTED_DIVERGENCE",
-            code_match,
-            reason_match,
-            f"Expected documented transport close code (1007/1009/1002), got rs_code={rs.close_code}",
-        )
-
-    return (
-        "UNEXPECTED_DIVERGENCE",
-        code_match,
-        reason_match,
-        f"Unexpected difference: py=(msgs={len(py_msgs)}, code={py.close_code}, extra={py.extra}) vs "
-        f"rs=(msgs={len(rs_msgs)}, code={rs.close_code}, extra={rs.extra})",
+def _exp_server_close(code: int, prior_events: list[str] | None = None) -> ExpectedEndpointOutcome:
+    events = ["session.ready"] + (prior_events or [])
+    return ExpectedEndpointOutcome(
+        expect_upgrade=True,
+        expected_http_status=101,
+        expected_events=events,
+        close_initiator="server",
+        expected_server_close_code=code,
     )
 
 
@@ -563,7 +741,12 @@ def _build_corpus() -> list[dict[str, Any]]:
             "category": "valid",
             "desc": "session.ready exact key set + session.ping without seq -> session.pong",
             "frames": [("text", '{"event":"session.ping"}')],
-            "expect": [True],
+            "expect_resp": [True],
+            "exp_both": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_MIN_KEYS],
+                close_initiator="client",
+            ),
         },
         {
             "id": "valid_ping_seq_min_and_max",
@@ -573,7 +756,13 @@ def _build_corpus() -> list[dict[str, Any]]:
                 ("text", '{"event":"session.ping","seq":0}'),
                 ("text", '{"event":"session.ping","seq":2147483647}'),
             ],
-            "expect": [True, True],
+            "expect_resp": [True, True],
+            "exp_both": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_SEQ_KEYS, PONG_SEQ_KEYS],
+                expected_field_values=[{}, {"seq": 0}, {"seq": 2147483647}],
+                close_initiator="client",
+            ),
         },
         {
             "id": "valid_call_start_minimal_and_end_default",
@@ -583,12 +772,22 @@ def _build_corpus() -> list[dict[str, Any]]:
                 ("text", '{"event":"call.start"}'),
                 ("text", '{"event":"call.end"}'),
             ],
-            "expect": [True, True],
+            "expect_resp": [True, True],
+            "exp_both": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "call.started", "call.ended"],
+                expected_key_sets=[READY_KEYS, CALL_STARTED_MIN_KEYS, CALL_ENDED_MIN_KEYS],
+                expected_field_values=[
+                    {},
+                    {"state": "connected"},
+                    {"state": "disconnected", "reason": "caller_hangup"},
+                ],
+                close_initiator="client",
+            ),
         },
         {
             "id": "valid_call_start_stream_and_metadata_32",
             "category": "valid",
-            "desc": "call.start with stream_id and 32 scalar metadata entries including i64/u64/f64",
+            "desc": "call.start with stream_id and 32 scalar metadata entries",
             "frames": [
                 (
                     "text",
@@ -601,7 +800,13 @@ def _build_corpus() -> list[dict[str, Any]]:
                     ),
                 )
             ],
-            "expect": [True],
+            "expect_resp": [True],
+            "exp_both": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "call.started"],
+                expected_key_sets=[READY_KEYS, CALL_STARTED_STREAM_KEYS],
+                expected_field_values=[{}, {"state": "connected", "stream_id": "st-alpha-01"}],
+                close_initiator="client",
+            ),
         },
         {
             "id": "valid_unicode_char_count_boundaries",
@@ -611,11 +816,7 @@ def _build_corpus() -> list[dict[str, Any]]:
                 (
                     "text",
                     json.dumps(
-                        {
-                            "event": "call.start",
-                            "stream_id": u128,
-                            "metadata": {"u": u256},
-                        },
+                        {"event": "call.start", "stream_id": u128, "metadata": {"u": u256}},
                         ensure_ascii=False,
                     ),
                 ),
@@ -626,7 +827,13 @@ def _build_corpus() -> list[dict[str, Any]]:
                     ),
                 ),
             ],
-            "expect": [True, True],
+            "expect_resp": [True, True],
+            "exp_both": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "call.started", "call.ended"],
+                expected_key_sets=[READY_KEYS, CALL_STARTED_STREAM_KEYS, CALL_ENDED_CODE_KEYS],
+                expected_field_values=[{}, {"stream_id": u128}, {"reason": u128, "code": 0}],
+                close_initiator="client",
+            ),
         },
         {
             "id": "valid_call_end_explicit_max_code_and_duplicate_idempotent",
@@ -637,14 +844,31 @@ def _build_corpus() -> list[dict[str, Any]]:
                 ("text", '{"event":"call.end","reason":"hangup_ok","code":65535}'),
                 ("text", '{"event":"call.end","reason":"override_ignored","code":1}'),
             ],
-            "expect": [True, True, True],
+            "expect_resp": [True, True, True],
+            "exp_both": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "call.started", "call.ended", "call.ended"],
+                expected_key_sets=[
+                    READY_KEYS,
+                    CALL_STARTED_MIN_KEYS,
+                    CALL_ENDED_CODE_KEYS,
+                    CALL_ENDED_DUP_CODE_KEYS,
+                ],
+                expected_field_values=[
+                    {},
+                    {"state": "connected"},
+                    {"reason": "hangup_ok", "code": 65535},
+                    {"reason": "hangup_ok", "code": 65535, "idempotent": True},
+                ],
+                close_initiator="client",
+            ),
         },
         {
             "id": "valid_session_end_from_idle",
             "category": "valid",
             "desc": "session.end from Idle closes cleanly with 1000",
             "frames": [("text", '{"event":"session.end"}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1000),
         },
         {
             "id": "valid_session_end_from_connected",
@@ -654,7 +878,8 @@ def _build_corpus() -> list[dict[str, Any]]:
                 ("text", '{"event":"call.start"}'),
                 ("text", '{"event":"session.end"}'),
             ],
-            "expect": [True, False],
+            "expect_resp": [True, False],
+            "exp_both": _exp_server_close(1000, ["call.started"]),
         },
         {
             "id": "valid_session_end_from_disconnected",
@@ -665,21 +890,34 @@ def _build_corpus() -> list[dict[str, Any]]:
                 ("text", '{"event":"call.end"}'),
                 ("text", '{"event":"session.end"}'),
             ],
-            "expect": [True, True, False],
+            "expect_resp": [True, True, False],
+            "exp_both": _exp_server_close(1000, ["call.started", "call.ended"]),
         },
         {
             "id": "valid_unknown_non_authority_fields_ignored",
             "category": "valid",
             "desc": "Unknown non-authority fields on session.ping are ignored",
             "frames": [("text", '{"event":"session.ping","seq":7,"data":{"nested":true}}')],
-            "expect": [True],
+            "expect_resp": [True],
+            "exp_both": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_SEQ_KEYS],
+                expected_field_values=[{}, {"seq": 7}],
+                close_initiator="client",
+            ),
         },
         {
             "id": "valid_fragmented_text_frame",
             "category": "valid",
             "desc": "Valid JSON text message split across 2 RFC 6455 fragments is reassembled",
             "frames": [("fragmented_text", '{"event":"session.ping","seq":9}')],
-            "expect": [True],
+            "expect_resp": [True],
+            "exp_both": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_SEQ_KEYS],
+                expected_field_values=[{}, {"seq": 9}],
+                close_initiator="client",
+            ),
         },
         {
             "id": "valid_matching_identity_claims_accepted",
@@ -691,7 +929,13 @@ def _build_corpus() -> list[dict[str, Any]]:
                     '{"event":"call.start","call_id":"__CALL__","tenant_id":"__TENANT__","provider_id":"synthetic"}',
                 )
             ],
-            "expect": [True],
+            "expect_resp": [True],
+            "exp_both": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "call.started"],
+                expected_key_sets=[READY_KEYS, CALL_STARTED_MIN_KEYS],
+                expected_field_values=[{}, {"state": "connected"}],
+                close_initiator="client",
+            ),
         },
         # --- Numeric representation cases ---
         {
@@ -707,14 +951,27 @@ def _build_corpus() -> list[dict[str, Any]]:
                     f'"f":{large_50},"g":-0.0,"h":1.5e10}}}}',
                 )
             ],
-            "expect": [True],
+            "expect_resp": [True],
+            "exp_both": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "call.started"],
+                expected_key_sets=[READY_KEYS, CALL_STARTED_MIN_KEYS],
+                close_initiator="client",
+            ),
         },
         {
             "id": "num_seq_neg_zero",
             "category": "numeric",
             "desc": "seq=-0: Python int(0) accepted vs serde_json f64(-0.0) rejected 1007",
             "frames": [("text", '{"event":"session.ping","seq":-0}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_SEQ_KEYS],
+                expected_field_values=[{}, {"seq": 0}],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "num_code_neg_zero",
@@ -724,42 +981,67 @@ def _build_corpus() -> list[dict[str, Any]]:
                 ("text", '{"event":"call.start"}'),
                 ("text", '{"event":"call.end","code":-0}'),
             ],
-            "expect": [True, False],
+            "expect_resp_py": [True, True],
+            "expect_resp_rs": [True, False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "call.started", "call.ended"],
+                expected_key_sets=[READY_KEYS, CALL_STARTED_MIN_KEYS, CALL_ENDED_CODE_KEYS],
+                expected_field_values=[{}, {}, {"code": 0}],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007, ["call.started"]),
         },
         {
             "id": "num_meta_1e400_int",
             "category": "numeric",
             "desc": "10^400 integer in metadata: Python arbitrary int vs serde_json >f64::MAX 1007",
             "frames": [("text", f'{{"event":"call.start","metadata":{{"n":{huge_400}}}}}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "call.started"],
+                expected_key_sets=[READY_KEYS, CALL_STARTED_MIN_KEYS],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "num_ignored_1e400_int",
             "category": "numeric",
             "desc": "10^400 integer in ignored field: Python arbitrary int vs serde_json 1007",
             "frames": [("text", f'{{"event":"session.ping","extra":{huge_400}}}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_MIN_KEYS],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "num_seq_exp_and_float_rejected",
             "category": "numeric",
             "desc": "seq=1e2 rejected as non-int (1007)",
             "frames": [("text", '{"event":"session.ping","seq":1e2}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "num_seq_bool_rejected",
             "category": "numeric",
             "desc": "seq=true rejected (1007)",
             "frames": [("text", '{"event":"session.ping","seq":true}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "num_seq_overflow_rejected",
             "category": "numeric",
             "desc": "seq=2147483648 rejected (1007)",
             "frames": [("text", '{"event":"session.ping","seq":2147483648}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "num_code_overflow_rejected",
@@ -769,21 +1051,24 @@ def _build_corpus() -> list[dict[str, Any]]:
                 ("text", '{"event":"call.start"}'),
                 ("text", '{"event":"call.end","code":65536}'),
             ],
-            "expect": [True, False],
+            "expect_resp": [True, False],
+            "exp_both": _exp_server_close(1007, ["call.started"]),
         },
         {
             "id": "num_non_finite_1e999_rejected",
             "category": "numeric",
             "desc": "Overflowing exponent 1e999 rejected (1007)",
             "frames": [("text", '{"event":"call.start","metadata":{"x":1e999}}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "num_nan_rejected",
             "category": "numeric",
             "desc": "JSON NaN literal rejected (1007)",
             "frames": [("text", '{"event":"call.start","metadata":{"x":NaN}}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         # --- Invalid protocol cases ---
         {
@@ -791,49 +1076,56 @@ def _build_corpus() -> list[dict[str, Any]]:
             "category": "invalid",
             "desc": "Malformed JSON closes 1007",
             "frames": [("text", "{not-json")],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "inv_trailing_tokens",
             "category": "invalid",
             "desc": "Trailing tokens after valid JSON close 1007",
             "frames": [("text", '{"event":"session.ping"} trailing')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "inv_unsupported_event",
             "category": "invalid",
             "desc": "Unsupported event closes 1008",
             "frames": [("text", '{"event":"audio.chunk"}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1008),
         },
         {
             "id": "inv_missing_event",
             "category": "invalid",
             "desc": "Missing event discriminator closes 1007",
             "frames": [("text", '{"seq":1}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "inv_non_object_root",
             "category": "invalid",
             "desc": "JSON array root closes 1007",
             "frames": [("text", '["session.ping"]')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "inv_null_seq",
             "category": "invalid",
             "desc": "Explicit null optional seq closes 1007",
             "frames": [("text", '{"event":"session.ping","seq":null}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "inv_null_stream_id",
             "category": "invalid",
             "desc": "Explicit null optional stream_id closes 1007",
             "frames": [("text", '{"event":"call.start","stream_id":null}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "inv_unicode_stream_id_129_rejected",
@@ -842,14 +1134,16 @@ def _build_corpus() -> list[dict[str, Any]]:
             "frames": [
                 ("text", json.dumps({"event": "call.start", "stream_id": u129}, ensure_ascii=False))
             ],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "inv_metadata_33_entries_rejected",
             "category": "invalid",
             "desc": "33 metadata entries closes 1007",
             "frames": [("text", json.dumps({"event": "call.start", "metadata": meta_33}))],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "inv_metadata_value_257_chars_rejected",
@@ -863,21 +1157,24 @@ def _build_corpus() -> list[dict[str, Any]]:
                     ),
                 )
             ],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "inv_metadata_nested_object_rejected",
             "category": "invalid",
             "desc": "Non-scalar metadata value closes 1007",
             "frames": [("text", '{"event":"call.start","metadata":{"a":{"nested":1}}}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "inv_call_end_from_idle",
             "category": "invalid",
             "desc": "call.end from Idle closes 1008",
             "frames": [("text", '{"event":"call.end"}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1008),
         },
         {
             "id": "inv_duplicate_call_start",
@@ -887,7 +1184,8 @@ def _build_corpus() -> list[dict[str, Any]]:
                 ("text", '{"event":"call.start"}'),
                 ("text", '{"event":"call.start"}'),
             ],
-            "expect": [True, False],
+            "expect_resp": [True, False],
+            "exp_both": _exp_server_close(1008, ["call.started"]),
         },
         {
             "id": "inv_call_start_after_call_end",
@@ -898,113 +1196,179 @@ def _build_corpus() -> list[dict[str, Any]]:
                 ("text", '{"event":"call.end"}'),
                 ("text", '{"event":"call.start"}'),
             ],
-            "expect": [True, True, False],
+            "expect_resp": [True, True, False],
+            "exp_both": _exp_server_close(1008, ["call.started", "call.ended"]),
         },
         {
             "id": "inv_binary_frame",
             "category": "invalid",
             "desc": "Binary frame closes 1003",
             "frames": [("binary", b"\x00\x01\x02\x03")],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1003),
         },
         {
             "id": "inv_oversized_65537_bytes",
             "category": "invalid",
             "desc": "65537-byte text frame closes 1009",
             "frames": [("text", oversized_65537)],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1009),
         },
-        # --- Security hardening cases ---
+        # --- Security hardening cases (explicit Python AND Rust contracts) ---
         {
             "id": "sec_duplicate_root_keys",
             "category": "security",
-            "desc": "Duplicate root JSON keys rejected by Rust (1007)",
+            "desc": "Duplicate root JSON keys: Python last-key-wins vs Rust 1007 hardening",
             "frames": [("text", '{"event":"session.ping","seq":1,"seq":2}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_SEQ_KEYS],
+                expected_field_values=[{}, {"seq": 2}],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "sec_duplicate_nested_keys",
             "category": "security",
-            "desc": "Duplicate nested JSON keys in metadata rejected by Rust (1007)",
+            "desc": "Duplicate nested JSON keys in metadata: Python accepts vs Rust 1007 hardening",
             "frames": [("text", '{"event":"call.start","metadata":{"a":"1","a":"2"}}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "call.started"],
+                expected_key_sets=[READY_KEYS, CALL_STARTED_MIN_KEYS],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "sec_excessive_nesting_depth_20",
             "category": "security",
-            "desc": "JSON nesting depth 20 (>16) rejected by Rust (1007)",
+            "desc": "JSON nesting depth 20 (>16): Python accepts vs Rust 1007 hardening",
             "frames": [("text", f'{{"event":"session.ping","extra":{deep_20}}}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_MIN_KEYS],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "sec_spoof_tenant_on_call_start",
             "category": "security",
             "desc": "Cross-tenant tenant_id on call.start rejected (1007)",
             "frames": [("text", '{"event":"call.start","tenant_id":"evil-tenant"}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "sec_spoof_call_on_call_start",
             "category": "security",
             "desc": "Cross-call call_id on call.start rejected (1007)",
             "frames": [("text", '{"event":"call.start","call_id":"evil-call"}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "sec_spoof_tenant_on_session_ping",
             "category": "security",
-            "desc": "Cross-tenant tenant_id on session.ping rejected by Rust hardening (1007)",
+            "desc": "Cross-tenant tenant_id on session.ping: Python ignores vs Rust 1007 hardening",
             "frames": [("text", '{"event":"session.ping","tenant_id":"evil-tenant"}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_MIN_KEYS],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "sec_spoof_call_on_session_ping",
             "category": "security",
-            "desc": "Cross-call call_id on session.ping rejected by Rust hardening (1007)",
+            "desc": "Cross-call call_id on session.ping: Python ignores vs Rust 1007 hardening",
             "frames": [("text", '{"event":"session.ping","call_id":"evil-call"}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_MIN_KEYS],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "sec_spoof_provider_on_session_ping",
             "category": "security",
-            "desc": "Forged provider_id on session.ping rejected by Rust hardening (1007)",
+            "desc": "Forged provider_id on session.ping: Python ignores vs Rust 1007 hardening",
             "frames": [("text", '{"event":"session.ping","provider_id":"evil-provider"}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_MIN_KEYS],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "sec_spoof_conn_id_on_session_ping",
             "category": "security",
-            "desc": "Forged connection_id on session.ping rejected by Rust hardening (1007)",
+            "desc": "Forged connection_id on session.ping: Python ignores vs Rust 1007 hardening",
             "frames": [("text", '{"event":"session.ping","connection_id":"conn_syn_forged"}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_MIN_KEYS],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "sec_spoof_scopes_on_session_ping",
             "category": "security",
-            "desc": "allowed_scopes override on session.ping rejected by Rust hardening (1007)",
+            "desc": "allowed_scopes override on session.ping: Python ignores vs Rust 1007 hardening",
             "frames": [("text", '{"event":"session.ping","allowed_scopes":["admin:*"]}')],
-            "expect": [False],
+            "expect_resp_py": [True],
+            "expect_resp_rs": [False],
+            "exp_py": ExpectedEndpointOutcome(
+                expected_events=["session.ready", "session.pong"],
+                expected_key_sets=[READY_KEYS, PONG_MIN_KEYS],
+                close_initiator="client",
+            ),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "sec_spoof_tenant_on_session_end",
             "category": "security",
-            "desc": "Cross-tenant tenant_id on session.end rejected by Rust hardening (1007)",
+            "desc": "Cross-tenant tenant_id on session.end: Python closes 1000 vs Rust 1007 hardening",
             "frames": [("text", '{"event":"session.end","tenant_id":"evil-tenant"}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_py": _exp_server_close(1000),
+            "exp_rs": _exp_server_close(1007),
         },
         {
             "id": "sec_spoof_provider_on_call_start",
             "category": "security",
-            "desc": "Forged provider_id on call.start rejected by Rust hardening (1007)",
+            "desc": "Forged provider_id on call.start rejected (1007)",
             "frames": [("text", '{"event":"call.start","provider_id":"evil-provider"}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
         {
             "id": "sec_spoof_scopes_on_call_start",
             "category": "security",
-            "desc": "allowed_scopes override on call.start rejected by Rust hardening (1007)",
+            "desc": "allowed_scopes override on call.start rejected (1007)",
             "frames": [("text", '{"event":"call.start","allowed_scopes":["voice.stream"]}')],
-            "expect": [False],
+            "expect_resp": [False],
+            "exp_both": _exp_server_close(1007),
         },
     ]
 
@@ -1046,13 +1410,28 @@ async def run_differential(output_path: Path) -> dict[str, Any]:
                 allowed_scopes=["voice.stream"],
             )
 
+            exp_resp_py: list[bool] = (
+                case["expect_resp_py"] if "expect_resp_py" in case else case["expect_resp"]
+            )
+            exp_resp_rs: list[bool] = (
+                case["expect_resp_rs"] if "expect_resp_rs" in case else case["expect_resp"]
+            )
+            exp_py: ExpectedEndpointOutcome = (
+                case["exp_py"] if "exp_py" in case else case["exp_both"]
+            )
+            exp_rs: ExpectedEndpointOutcome = (
+                case["exp_rs"] if "exp_rs" in case else case["exp_both"]
+            )
+
             py_out = await _run_standard_sequence(
-                py_addr, tok_py, frames, expect_responses=case["expect"]
+                py_addr, tok_py, frames, expect_responses=exp_resp_py
             )
             rs_out = await _run_standard_sequence(
-                rs_addr, tok_rs, frames, expect_responses=case["expect"]
+                rs_addr, tok_rs, frames, expect_responses=exp_resp_rs
             )
-            cls, code_match, reason_match, notes = _classify(case_id, py_out, rs_out)
+            cls, code_match, reason_match, notes = classify_with_oracle(
+                case_id, exp_py, exp_rs, py_out, rs_out
+            )
             results.append(
                 DifferentialResult(
                     case_id=case_id,
@@ -1067,21 +1446,32 @@ async def run_differential(output_path: Path) -> dict[str, Any]:
                 )
             )
 
-        # Special Case 1: Logical call.end retains physical transport ownership & active-call exclusivity.
+        # Special Case 1 (P1-C): Logical call.end retains physical transport ownership & HTTP 403 collision.
+        exp_excl = ExpectedEndpointOutcome(
+            expected_events=["session.ready", "call.started", "call.ended"],
+            expected_key_sets=[READY_KEYS, CALL_STARTED_MIN_KEYS, CALL_ENDED_MIN_KEYS],
+            close_initiator="server",
+            expected_server_close_code=1000,
+            expected_extra={
+                "collision_rejected_http_403": True,
+                "collision_rejection_kind": "http_403",
+                "reconnect_succeeded_after_transport_close": True,
+            },
+        )
         py_excl = await _run_logical_call_end_retains_exclusivity(
             py_addr, issuer, "tenant-excl", "call-excl-1"
         )
         rs_excl = await _run_logical_call_end_retains_exclusivity(
             rs_addr, issuer, "tenant-excl", "call-excl-1"
         )
-        cls, cm, rm, notes = _classify(
-            "valid_logical_call_end_retains_exclusivity", py_excl, rs_excl
+        cls, cm, rm, notes = classify_with_oracle(
+            "valid_logical_call_end_retains_exclusivity", exp_excl, exp_excl, py_excl, rs_excl
         )
         results.append(
             DifferentialResult(
                 case_id="valid_logical_call_end_retains_exclusivity",
                 category="valid",
-                description="Logical call.end retains active-call exclusivity until transport close",
+                description="Logical call.end retains active-call exclusivity (HTTP 403) until transport close",
                 classification=cls,
                 python=asdict(py_excl),
                 rust=asdict(rs_excl),
@@ -1106,7 +1496,10 @@ async def run_differential(output_path: Path) -> dict[str, Any]:
         )
         py_utf8 = await _run_raw_invalid_utf8(py_addr, tok_py_utf8)
         rs_utf8 = await _run_raw_invalid_utf8(rs_addr, tok_rs_utf8)
-        cls, cm, rm, notes = _classify("inv_raw_invalid_utf8", py_utf8, rs_utf8)
+        exp_utf8 = _exp_server_close(1007)
+        cls, cm, rm, notes = classify_with_oracle(
+            "inv_raw_invalid_utf8", exp_utf8, exp_utf8, py_utf8, rs_utf8
+        )
         results.append(
             DifferentialResult(
                 case_id="inv_raw_invalid_utf8",
@@ -1127,12 +1520,20 @@ async def run_differential(output_path: Path) -> dict[str, Any]:
             "INTENTIONAL_HARDENING": 0,
             "DOCUMENTED_TRANSPORT_DIFFERENCE": 0,
             "UNEXPECTED_DIVERGENCE": 0,
+            "ORACLE_FAILURE": 0,
             "UNVERIFIED": 0,
         }
         for r in results:
             counts[r.classification] = counts.get(r.classification, 0) + 1
 
+        passed = (
+            counts["ORACLE_FAILURE"] == 0
+            and counts["UNEXPECTED_DIVERGENCE"] == 0
+            and counts["UNVERIFIED"] == 0
+        )
         report = {
+            "harness_revision": "gw2.2d-r1-oracle-hardened",
+            "qualification_passed": passed,
             "total_cases": len(results),
             "counts": counts,
             "results": [asdict(r) for r in results],
@@ -1141,39 +1542,36 @@ async def run_differential(output_path: Path) -> dict[str, Any]:
         output_path.write_text(json.dumps(report, indent=2), encoding="utf-8")
         return report
     finally:
-        if rs_proc.stdin and not rs_proc.stdin.closed:
+        for p in (rs_proc, py_proc):
+            if p.stdin and not p.stdin.closed:
+                try:
+                    p.stdin.write("SHUTDOWN\n")
+                    p.stdin.flush()
+                except OSError:
+                    pass
             try:
-                rs_proc.stdin.write("SHUTDOWN\n")
-                rs_proc.stdin.flush()
-            except OSError:
-                pass
-        try:
-            rs_proc.wait(timeout=5.0)
-        except subprocess.TimeoutExpired:
-            rs_proc.kill()
-        py_proc.terminate()
-        try:
-            py_proc.wait(timeout=5.0)
-        except subprocess.TimeoutExpired:
-            py_proc.kill()
+                p.wait(timeout=5.0)
+            except subprocess.TimeoutExpired:
+                p.kill()
 
 
 def main() -> int:
     report = asyncio.run(run_differential(DEFAULT_OUTPUT))
-    print(f"Total differential cases: {report['total_cases']}")
+    print(
+        f"Differential qualification_passed={report['qualification_passed']} "
+        f"(total={report['total_cases']}):"
+    )
     for k, v in report["counts"].items():
         print(f"  {k}: {v}")
-    unexpected = [r for r in report["results"] if r["classification"] == "UNEXPECTED_DIVERGENCE"]
-    if unexpected:
-        print("\nUNEXPECTED DIVERGENCES:")
-        for r in unexpected:
-            print(f"  - {r['case_id']}: {r['notes']}")
-            print(
-                f"      PY: code={r['python']['close_code']} reason={r['python']['close_reason']} msgs={r['python']['messages']}"
-            )
-            print(
-                f"      RS: code={r['rust']['close_code']} reason={r['rust']['close_reason']} msgs={r['rust']['messages']}"
-            )
+    failures = [
+        r
+        for r in report["results"]
+        if r["classification"] in ("ORACLE_FAILURE", "UNEXPECTED_DIVERGENCE", "UNVERIFIED")
+    ]
+    if failures:
+        print("\nFAILURES:")
+        for r in failures:
+            print(f"  - [{r['classification']}] {r['case_id']}: {r['notes']}")
         return 1
     return 0
 

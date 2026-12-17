@@ -1,4 +1,6 @@
 {
+  "harness_revision": "gw2.2d-r1-oracle-hardened",
+  "qualification_passed": true,
   "total_cases": 54,
   "counts": {
     "EXACT_PARITY": 28,
@@ -6,6 +8,7 @@
     "INTENTIONAL_HARDENING": 9,
     "DOCUMENTED_TRANSPORT_DIFFERENCE": 4,
     "UNEXPECTED_DIVERGENCE": 0,
+    "ORACLE_FAILURE": 0,
     "UNVERIFIED": 0
   },
   "results": [
@@ -21,7 +24,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_294ce917e06f4248",
+            "connection_id": "conn_syn_276eb2173fd64a22",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-0",
             "allowed_scopes": [
@@ -32,8 +35,9 @@
             "event": "session.pong"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -55,14 +59,15 @@
             "event": "session.pong"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_ping_seq_min_and_max",
@@ -76,7 +81,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_b68a61aea7ed4b42",
+            "connection_id": "conn_syn_718f2a6c85874ec7",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-1",
             "allowed_scopes": [
@@ -92,8 +97,9 @@
             "seq": 2147483647
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -120,14 +126,15 @@
             "seq": 2147483647
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_call_start_minimal_and_end_default",
@@ -141,7 +148,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_6f6a9682fabc4ba8",
+            "connection_id": "conn_syn_05010ff0581a4c07",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-2",
             "allowed_scopes": [
@@ -160,8 +167,9 @@
             "reason": "caller_hangup"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -191,19 +199,20 @@
             "reason": "caller_hangup"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_call_start_stream_and_metadata_32",
       "category": "valid",
-      "description": "call.start with stream_id and 32 scalar metadata entries including i64/u64/f64",
+      "description": "call.start with stream_id and 32 scalar metadata entries",
       "classification": "EXACT_PARITY",
       "python": {
         "upgraded": true,
@@ -212,7 +221,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_55747fd3dc4f45c1",
+            "connection_id": "conn_syn_634135538798494d",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-3",
             "allowed_scopes": [
@@ -226,8 +235,9 @@
             "stream_id": "st-alpha-01"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -252,14 +262,15 @@
             "stream_id": "st-alpha-01"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_unicode_char_count_boundaries",
@@ -273,7 +284,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_0443e0df0bb64ad2",
+            "connection_id": "conn_syn_f2677787578a4ddc",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-4",
             "allowed_scopes": [
@@ -294,8 +305,9 @@
             "code": 0
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -327,14 +339,15 @@
             "code": 0
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_call_end_explicit_max_code_and_duplicate_idempotent",
@@ -348,7 +361,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_e36a255c4e1840a5",
+            "connection_id": "conn_syn_a47ca7944b9643a5",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-5",
             "allowed_scopes": [
@@ -376,8 +389,9 @@
             "code": 65535
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -416,14 +430,15 @@
             "code": 65535
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_session_end_from_idle",
@@ -437,7 +452,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_49f65e03940a41d8",
+            "connection_id": "conn_syn_c1921d7be18f4d6a",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-6",
             "allowed_scopes": [
@@ -445,8 +460,9 @@
             ]
           }
         ],
-        "close_code": 1000,
-        "close_reason": "Session ended by client",
+        "close_initiator": "server",
+        "server_close_code": 1000,
+        "server_close_reason": "Session ended by client",
         "error": null,
         "extra": null
       },
@@ -465,14 +481,15 @@
             ]
           }
         ],
-        "close_code": 1000,
-        "close_reason": "Session ended by client",
+        "close_initiator": "server",
+        "server_close_code": 1000,
+        "server_close_reason": "Session ended by client",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_session_end_from_connected",
@@ -486,7 +503,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_4a7d99ae9ec04858",
+            "connection_id": "conn_syn_af90ab51ac6d4000",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-7",
             "allowed_scopes": [
@@ -499,8 +516,9 @@
             "state": "connected"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "Session ended by client",
+        "close_initiator": "server",
+        "server_close_code": 1000,
+        "server_close_reason": "Session ended by client",
         "error": null,
         "extra": null
       },
@@ -524,14 +542,15 @@
             "state": "connected"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "Session ended by client",
+        "close_initiator": "server",
+        "server_close_code": 1000,
+        "server_close_reason": "Session ended by client",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_session_end_from_disconnected",
@@ -545,7 +564,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_b37d88d7489a4e47",
+            "connection_id": "conn_syn_2aede711f7264cb5",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-8",
             "allowed_scopes": [
@@ -564,8 +583,9 @@
             "reason": "caller_hangup"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "Session ended by client",
+        "close_initiator": "server",
+        "server_close_code": 1000,
+        "server_close_reason": "Session ended by client",
         "error": null,
         "extra": null
       },
@@ -595,14 +615,15 @@
             "reason": "caller_hangup"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "Session ended by client",
+        "close_initiator": "server",
+        "server_close_code": 1000,
+        "server_close_reason": "Session ended by client",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_unknown_non_authority_fields_ignored",
@@ -616,7 +637,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_ae76e988fa0846d7",
+            "connection_id": "conn_syn_218e74dab8954ced",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-9",
             "allowed_scopes": [
@@ -628,8 +649,9 @@
             "seq": 7
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -652,14 +674,15 @@
             "seq": 7
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_fragmented_text_frame",
@@ -673,7 +696,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_33db322cff8f4d15",
+            "connection_id": "conn_syn_035d48a995dc4869",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-10",
             "allowed_scopes": [
@@ -685,8 +708,9 @@
             "seq": 9
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -709,14 +733,15 @@
             "seq": 9
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_matching_identity_claims_accepted",
@@ -730,7 +755,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_e906dc6cb0254bba",
+            "connection_id": "conn_syn_48100bd2174a4f4c",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-11",
             "allowed_scopes": [
@@ -743,8 +768,9 @@
             "state": "connected"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -768,14 +794,15 @@
             "state": "connected"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "num_meta_i64_u64_exact_and_large_50",
@@ -789,7 +816,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_0577b069153f4750",
+            "connection_id": "conn_syn_9e19dfa5fc034e99",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-12",
             "allowed_scopes": [
@@ -802,8 +829,9 @@
             "state": "connected"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -827,14 +855,15 @@
             "state": "connected"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "num_seq_neg_zero",
@@ -848,7 +877,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_45d6324ce58b4081",
+            "connection_id": "conn_syn_4a3390a01c70450f",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-13",
             "allowed_scopes": [
@@ -860,8 +889,9 @@
             "seq": 0
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -880,14 +910,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared parser/transport boundary difference (py_code=1000, rs_code=1007)"
+      "notes": "Verified documented parser boundary: Python (client, code=None) vs Rust (server, code=1007)"
     },
     {
       "case_id": "num_code_neg_zero",
@@ -901,7 +932,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_275414961cea474f",
+            "connection_id": "conn_syn_c3e10befa96f4b15",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-14",
             "allowed_scopes": [
@@ -921,8 +952,9 @@
             "code": 0
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -946,14 +978,15 @@
             "state": "connected"
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'code' must be an integer between 0 and 65535",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'code' must be an integer between 0 and 65535",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared parser/transport boundary difference (py_code=1000, rs_code=1007)"
+      "notes": "Verified documented parser boundary: Python (client, code=None) vs Rust (server, code=1007)"
     },
     {
       "case_id": "num_meta_1e400_int",
@@ -967,7 +1000,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_234ef4929c4c43ff",
+            "connection_id": "conn_syn_b1af33c2acd94fc1",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-15",
             "allowed_scopes": [
@@ -980,8 +1013,9 @@
             "state": "connected"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -1000,14 +1034,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared parser/transport boundary difference (py_code=1000, rs_code=1007)"
+      "notes": "Verified documented parser boundary: Python (client, code=None) vs Rust (server, code=1007)"
     },
     {
       "case_id": "num_ignored_1e400_int",
@@ -1021,7 +1056,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_4552944d42e441f9",
+            "connection_id": "conn_syn_98a63be3daa64623",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-16",
             "allowed_scopes": [
@@ -1032,8 +1067,9 @@
             "event": "session.pong"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -1052,14 +1088,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared parser/transport boundary difference (py_code=1000, rs_code=1007)"
+      "notes": "Verified documented parser boundary: Python (client, code=None) vs Rust (server, code=1007)"
     },
     {
       "case_id": "num_seq_exp_and_float_rejected",
@@ -1073,7 +1110,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_fed5792c2937461e",
+            "connection_id": "conn_syn_b08b01e1d19d4081",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-17",
             "allowed_scopes": [
@@ -1081,8 +1118,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
         "error": null,
         "extra": null
       },
@@ -1101,14 +1139,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "num_seq_bool_rejected",
@@ -1122,7 +1161,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_1ed44f8203474c8c",
+            "connection_id": "conn_syn_221bd494e3d0407a",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-18",
             "allowed_scopes": [
@@ -1130,8 +1169,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
         "error": null,
         "extra": null
       },
@@ -1150,14 +1190,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "num_seq_overflow_rejected",
@@ -1171,7 +1212,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_173bd597b02845ad",
+            "connection_id": "conn_syn_bf01b09ab16b45f1",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-19",
             "allowed_scopes": [
@@ -1179,8 +1220,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
         "error": null,
         "extra": null
       },
@@ -1199,14 +1241,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "num_code_overflow_rejected",
@@ -1220,7 +1263,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_e3715422a0264a72",
+            "connection_id": "conn_syn_844ff5a02cec4c8a",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-20",
             "allowed_scopes": [
@@ -1233,8 +1276,9 @@
             "state": "connected"
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'code' must be an integer between 0 and 65535",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'code' must be an integer between 0 and 65535",
         "error": null,
         "extra": null
       },
@@ -1258,14 +1302,15 @@
             "state": "connected"
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'code' must be an integer between 0 and 65535",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'code' must be an integer between 0 and 65535",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "num_non_finite_1e999_rejected",
@@ -1279,7 +1324,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_fbecceee7d0f4bb1",
+            "connection_id": "conn_syn_8fe920cf296048dd",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-21",
             "allowed_scopes": [
@@ -1287,8 +1332,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload: Non-finite numeric value '1e999' not permitted",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload: Non-finite numeric value '1e999' not permitted",
         "error": null,
         "extra": null
       },
@@ -1307,14 +1353,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Invalid JSON payload: Non-finite numeric value '1e999' not permitted\", rs='Invalid JSON payload')"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py=\"Invalid JSON payload: Non-finite numeric value '1e999' not permitted\", rs='Invalid JSON payload')"
     },
     {
       "case_id": "num_nan_rejected",
@@ -1328,7 +1375,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_2d1b377d3c254336",
+            "connection_id": "conn_syn_c1f8bb3f29144aae",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-22",
             "allowed_scopes": [
@@ -1336,8 +1383,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload: Non-standard JSON constant 'NaN' not permitted",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload: Non-standard JSON constant 'NaN' not permitted",
         "error": null,
         "extra": null
       },
@@ -1356,14 +1404,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Invalid JSON payload: Non-standard JSON constant 'NaN' not permitted\", rs='Invalid JSON payload')"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py=\"Invalid JSON payload: Non-standard JSON constant 'NaN' not permitted\", rs='Invalid JSON payload')"
     },
     {
       "case_id": "inv_malformed_json",
@@ -1377,7 +1426,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_bdf87e2a133b4e15",
+            "connection_id": "conn_syn_882b0ff6b91b4cdb",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-23",
             "allowed_scopes": [
@@ -1385,8 +1434,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)",
         "error": null,
         "extra": null
       },
@@ -1405,14 +1455,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py='Invalid JSON payload: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)', rs='Invalid JSON payload')"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py='Invalid JSON payload: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)', rs='Invalid JSON payload')"
     },
     {
       "case_id": "inv_trailing_tokens",
@@ -1426,7 +1477,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_26f3d628894b4040",
+            "connection_id": "conn_syn_9995eee2ae384e3d",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-24",
             "allowed_scopes": [
@@ -1434,8 +1485,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload: Extra data: line 1 column 26 (char 25)",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload: Extra data: line 1 column 26 (char 25)",
         "error": null,
         "extra": null
       },
@@ -1454,14 +1506,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py='Invalid JSON payload: Extra data: line 1 column 26 (char 25)', rs='Invalid JSON payload')"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py='Invalid JSON payload: Extra data: line 1 column 26 (char 25)', rs='Invalid JSON payload')"
     },
     {
       "case_id": "inv_unsupported_event",
@@ -1475,7 +1528,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_bb8ada8e2aa34316",
+            "connection_id": "conn_syn_92c6e901893a4158",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-25",
             "allowed_scopes": [
@@ -1483,8 +1536,9 @@
             ]
           }
         ],
-        "close_code": 1008,
-        "close_reason": "Unsupported event type",
+        "close_initiator": "server",
+        "server_close_code": 1008,
+        "server_close_reason": "Unsupported event type",
         "error": null,
         "extra": null
       },
@@ -1503,14 +1557,15 @@
             ]
           }
         ],
-        "close_code": 1008,
-        "close_reason": "Unsupported event type",
+        "close_initiator": "server",
+        "server_close_code": 1008,
+        "server_close_reason": "Unsupported event type",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "inv_missing_event",
@@ -1524,7 +1579,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_6401ddecaa7e4091",
+            "connection_id": "conn_syn_0225cd2bcbdd473d",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-26",
             "allowed_scopes": [
@@ -1532,8 +1587,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Frame payload missing non-empty 'event' string",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Frame payload missing non-empty 'event' string",
         "error": null,
         "extra": null
       },
@@ -1552,14 +1608,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: missing or invalid 'event' string",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: missing or invalid 'event' string",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Malformed control message: Frame payload missing non-empty 'event' string\", rs=\"Malformed control message: missing or invalid 'event' string\")"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py=\"Malformed control message: Frame payload missing non-empty 'event' string\", rs=\"Malformed control message: missing or invalid 'event' string\")"
     },
     {
       "case_id": "inv_non_object_root",
@@ -1573,7 +1630,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_3935c46c8b2a494d",
+            "connection_id": "conn_syn_0e456ce2990e4888",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-27",
             "allowed_scopes": [
@@ -1581,8 +1638,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Frame payload must be a JSON object",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Frame payload must be a JSON object",
         "error": null,
         "extra": null
       },
@@ -1601,14 +1659,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: root payload must be a JSON object",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: root payload must be a JSON object",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py='Malformed control message: Frame payload must be a JSON object', rs='Malformed control message: root payload must be a JSON object')"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py='Malformed control message: Frame payload must be a JSON object', rs='Malformed control message: root payload must be a JSON object')"
     },
     {
       "case_id": "inv_null_seq",
@@ -1622,7 +1681,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_aed474af3720454a",
+            "connection_id": "conn_syn_502145156cc647cf",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-28",
             "allowed_scopes": [
@@ -1630,8 +1689,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
         "error": null,
         "extra": null
       },
@@ -1650,14 +1710,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'seq' must be a non-negative integer <= 2147483647",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "inv_null_stream_id",
@@ -1671,7 +1732,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_58388ac7f7bd4580",
+            "connection_id": "conn_syn_99340d95158a4ae1",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-29",
             "allowed_scopes": [
@@ -1679,8 +1740,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 characters",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 characters",
         "error": null,
         "extra": null
       },
@@ -1699,14 +1761,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 chars",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 chars",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 characters\", rs=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 chars\")"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 characters\", rs=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 chars\")"
     },
     {
       "case_id": "inv_unicode_stream_id_129_rejected",
@@ -1720,7 +1783,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_e5e59e4cee8848cd",
+            "connection_id": "conn_syn_f0e5f28593594391",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-30",
             "allowed_scopes": [
@@ -1728,8 +1791,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 characters",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 characters",
         "error": null,
         "extra": null
       },
@@ -1748,14 +1812,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 chars",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'stream_id' must be a non-empty string <= 128 chars",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 characters\", rs=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 chars\")"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 characters\", rs=\"Malformed control message: 'stream_id' must be a non-empty string <= 128 chars\")"
     },
     {
       "case_id": "inv_metadata_33_entries_rejected",
@@ -1769,7 +1834,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_e1ce03384aa2435e",
+            "connection_id": "conn_syn_2cb792363e9344f2",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-31",
             "allowed_scopes": [
@@ -1777,8 +1842,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'metadata' must be a JSON object with at most 32 entries",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'metadata' must be a JSON object with at most 32 entries",
         "error": null,
         "extra": null
       },
@@ -1797,14 +1863,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: 'metadata' exceeds maximum 32 entries",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: 'metadata' exceeds maximum 32 entries",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py=\"Malformed control message: 'metadata' must be a JSON object with at most 32 entries\", rs=\"Malformed control message: 'metadata' exceeds maximum 32 entries\")"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py=\"Malformed control message: 'metadata' must be a JSON object with at most 32 entries\", rs=\"Malformed control message: 'metadata' exceeds maximum 32 entries\")"
     },
     {
       "case_id": "inv_metadata_value_257_chars_rejected",
@@ -1818,7 +1885,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_b8e3545524ad4c2d",
+            "connection_id": "conn_syn_6718f023053d4187",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-32",
             "allowed_scopes": [
@@ -1826,8 +1893,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Metadata string values must be <= 256 characters",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Metadata string values must be <= 256 characters",
         "error": null,
         "extra": null
       },
@@ -1846,14 +1914,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: metadata value must be bool, finite number, or string <= 256 chars",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: metadata value must be bool, finite number, or string <= 256 chars",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py='Malformed control message: Metadata string values must be <= 256 characters', rs='Malformed control message: metadata value must be bool, finite number, or string <= 256 chars')"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py='Malformed control message: Metadata string values must be <= 256 characters', rs='Malformed control message: metadata value must be bool, finite number, or string <= 256 chars')"
     },
     {
       "case_id": "inv_metadata_nested_object_rejected",
@@ -1867,7 +1936,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_11249fd7c19e496c",
+            "connection_id": "conn_syn_bcd9311912784efe",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-33",
             "allowed_scopes": [
@@ -1875,8 +1944,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Metadata values must be primitive scalar types (string, int, float, bool)",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Metadata values must be primitive scalar types (string, int, float, bool)",
         "error": null,
         "extra": null
       },
@@ -1895,14 +1965,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: metadata value must be bool, finite number, or string <= 256 chars",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: metadata value must be bool, finite number, or string <= 256 chars",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py='Malformed control message: Metadata values must be primitive scalar types (string, int, float, bool)', rs='Malformed control message: metadata value must be bool, finite number, or string <= 256 chars')"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py='Malformed control message: Metadata values must be primitive scalar types (string, int, float, bool)', rs='Malformed control message: metadata value must be bool, finite number, or string <= 256 chars')"
     },
     {
       "case_id": "inv_call_end_from_idle",
@@ -1916,7 +1987,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_f3939378a4214c0f",
+            "connection_id": "conn_syn_992442d8c6ea42cc",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-34",
             "allowed_scopes": [
@@ -1924,8 +1995,9 @@
             ]
           }
         ],
-        "close_code": 1008,
-        "close_reason": "Invalid telephony call transition: cannot perform 'call.end' from state 'idle'",
+        "close_initiator": "server",
+        "server_close_code": 1008,
+        "server_close_reason": "Invalid telephony call transition: cannot perform 'call.end' from state 'idle'",
         "error": null,
         "extra": null
       },
@@ -1944,14 +2016,15 @@
             ]
           }
         ],
-        "close_code": 1008,
-        "close_reason": "Invalid telephony call transition: cannot perform 'call.end' from state 'idle'",
+        "close_initiator": "server",
+        "server_close_code": 1008,
+        "server_close_reason": "Invalid telephony call transition: cannot perform 'call.end' from state 'idle'",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "inv_duplicate_call_start",
@@ -1965,7 +2038,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_56501a3da7fc4600",
+            "connection_id": "conn_syn_c5ba0e87263343a6",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-35",
             "allowed_scopes": [
@@ -1978,8 +2051,9 @@
             "state": "connected"
           }
         ],
-        "close_code": 1008,
-        "close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'connected'",
+        "close_initiator": "server",
+        "server_close_code": 1008,
+        "server_close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'connected'",
         "error": null,
         "extra": null
       },
@@ -2003,14 +2077,15 @@
             "state": "connected"
           }
         ],
-        "close_code": 1008,
-        "close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'connected'",
+        "close_initiator": "server",
+        "server_close_code": 1008,
+        "server_close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'connected'",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "inv_call_start_after_call_end",
@@ -2024,7 +2099,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_c27ff69d7859474e",
+            "connection_id": "conn_syn_21934c2893ca4d13",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-36",
             "allowed_scopes": [
@@ -2043,8 +2118,9 @@
             "reason": "caller_hangup"
           }
         ],
-        "close_code": 1008,
-        "close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'disconnected'",
+        "close_initiator": "server",
+        "server_close_code": 1008,
+        "server_close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'disconnected'",
         "error": null,
         "extra": null
       },
@@ -2074,14 +2150,15 @@
             "reason": "caller_hangup"
           }
         ],
-        "close_code": 1008,
-        "close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'disconnected'",
+        "close_initiator": "server",
+        "server_close_code": 1008,
+        "server_close_reason": "Invalid telephony call transition: cannot perform 'call.start' from state 'disconnected'",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "inv_binary_frame",
@@ -2095,7 +2172,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_b1013059d57e48af",
+            "connection_id": "conn_syn_329a0b87f7d8429d",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-37",
             "allowed_scopes": [
@@ -2103,8 +2180,9 @@
             ]
           }
         ],
-        "close_code": 1003,
-        "close_reason": "Binary frames not supported",
+        "close_initiator": "server",
+        "server_close_code": 1003,
+        "server_close_reason": "Binary frames not supported",
         "error": null,
         "extra": null
       },
@@ -2123,14 +2201,15 @@
             ]
           }
         ],
-        "close_code": 1003,
-        "close_reason": "Binary frames not supported",
+        "close_initiator": "server",
+        "server_close_code": 1003,
+        "server_close_reason": "Binary frames not supported",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "inv_oversized_65537_bytes",
@@ -2144,7 +2223,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_84a2f54688ea46bc",
+            "connection_id": "conn_syn_8e8d743b04dd4522",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-38",
             "allowed_scopes": [
@@ -2152,8 +2231,9 @@
             ]
           }
         ],
-        "close_code": 1009,
-        "close_reason": "Message size (65537 bytes) exceeds maximum limit of 65536 bytes",
+        "close_initiator": "server",
+        "server_close_code": 1009,
+        "server_close_reason": "Message size (65537 bytes) exceeds maximum limit of 65536 bytes",
         "error": null,
         "extra": null
       },
@@ -2172,19 +2252,20 @@
             ]
           }
         ],
-        "close_code": 1009,
-        "close_reason": "Message size exceeds maximum limit",
+        "close_initiator": "server",
+        "server_close_code": 1009,
+        "server_close_reason": "Message size exceeds maximum limit",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py='Message size (65537 bytes) exceeds maximum limit of 65536 bytes', rs='Message size exceeds maximum limit')"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py='Message size (65537 bytes) exceeds maximum limit of 65536 bytes', rs='Message size exceeds maximum limit')"
     },
     {
       "case_id": "sec_duplicate_root_keys",
       "category": "security",
-      "description": "Duplicate root JSON keys rejected by Rust (1007)",
+      "description": "Duplicate root JSON keys: Python last-key-wins vs Rust 1007 hardening",
       "classification": "INTENTIONAL_HARDENING",
       "python": {
         "upgraded": true,
@@ -2193,7 +2274,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_4a19cfea05834020",
+            "connection_id": "conn_syn_081943a951cc4cc3",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-39",
             "allowed_scopes": [
@@ -2205,8 +2286,9 @@
             "seq": 2
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -2225,19 +2307,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload: duplicate object key not permitted",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload: duplicate object key not permitted",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+      "notes": "Verified expected Python (client, code=None) vs Rust hardening (server, code=1007)"
     },
     {
       "case_id": "sec_duplicate_nested_keys",
       "category": "security",
-      "description": "Duplicate nested JSON keys in metadata rejected by Rust (1007)",
+      "description": "Duplicate nested JSON keys in metadata: Python accepts vs Rust 1007 hardening",
       "classification": "INTENTIONAL_HARDENING",
       "python": {
         "upgraded": true,
@@ -2246,7 +2329,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_13b3a7f0901f49f0",
+            "connection_id": "conn_syn_6d0ea04ca7ef43b6",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-40",
             "allowed_scopes": [
@@ -2259,8 +2342,9 @@
             "state": "connected"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -2279,19 +2363,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload: duplicate object key not permitted",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload: duplicate object key not permitted",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+      "notes": "Verified expected Python (client, code=None) vs Rust hardening (server, code=1007)"
     },
     {
       "case_id": "sec_excessive_nesting_depth_20",
       "category": "security",
-      "description": "JSON nesting depth 20 (>16) rejected by Rust (1007)",
+      "description": "JSON nesting depth 20 (>16): Python accepts vs Rust 1007 hardening",
       "classification": "INTENTIONAL_HARDENING",
       "python": {
         "upgraded": true,
@@ -2300,7 +2385,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_0f7e6719bfbf46ef",
+            "connection_id": "conn_syn_766f5e6c92e7491a",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-41",
             "allowed_scopes": [
@@ -2311,8 +2396,9 @@
             "event": "session.pong"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -2331,14 +2417,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid JSON payload: nesting depth exceeds maximum limit",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid JSON payload: nesting depth exceeds maximum limit",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+      "notes": "Verified expected Python (client, code=None) vs Rust hardening (server, code=1007)"
     },
     {
       "case_id": "sec_spoof_tenant_on_call_start",
@@ -2352,7 +2439,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_368644f429734df3",
+            "connection_id": "conn_syn_00c0f0fb3fe644a9",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-42",
             "allowed_scopes": [
@@ -2360,8 +2447,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
         "error": null,
         "extra": null
       },
@@ -2380,14 +2468,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "sec_spoof_call_on_call_start",
@@ -2401,7 +2490,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_7d675304f057416e",
+            "connection_id": "conn_syn_5997e6de45cb4a73",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-43",
             "allowed_scopes": [
@@ -2409,8 +2498,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied call_id cannot override verified call context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied call_id cannot override verified call context",
         "error": null,
         "extra": null
       },
@@ -2429,19 +2519,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied call_id cannot override verified call context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied call_id cannot override verified call context",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "sec_spoof_tenant_on_session_ping",
       "category": "security",
-      "description": "Cross-tenant tenant_id on session.ping rejected by Rust hardening (1007)",
+      "description": "Cross-tenant tenant_id on session.ping: Python ignores vs Rust 1007 hardening",
       "classification": "INTENTIONAL_HARDENING",
       "python": {
         "upgraded": true,
@@ -2450,7 +2541,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_5ee21712f506424d",
+            "connection_id": "conn_syn_92e39dd512114ea4",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-44",
             "allowed_scopes": [
@@ -2461,8 +2552,9 @@
             "event": "session.pong"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -2481,19 +2573,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+      "notes": "Verified expected Python (client, code=None) vs Rust hardening (server, code=1007)"
     },
     {
       "case_id": "sec_spoof_call_on_session_ping",
       "category": "security",
-      "description": "Cross-call call_id on session.ping rejected by Rust hardening (1007)",
+      "description": "Cross-call call_id on session.ping: Python ignores vs Rust 1007 hardening",
       "classification": "INTENTIONAL_HARDENING",
       "python": {
         "upgraded": true,
@@ -2502,7 +2595,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_fc9c14f968a44b0a",
+            "connection_id": "conn_syn_58ff3074c8774505",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-45",
             "allowed_scopes": [
@@ -2513,8 +2606,9 @@
             "event": "session.pong"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -2533,19 +2627,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied call_id cannot override verified call context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied call_id cannot override verified call context",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+      "notes": "Verified expected Python (client, code=None) vs Rust hardening (server, code=1007)"
     },
     {
       "case_id": "sec_spoof_provider_on_session_ping",
       "category": "security",
-      "description": "Forged provider_id on session.ping rejected by Rust hardening (1007)",
+      "description": "Forged provider_id on session.ping: Python ignores vs Rust 1007 hardening",
       "classification": "INTENTIONAL_HARDENING",
       "python": {
         "upgraded": true,
@@ -2554,7 +2649,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_48f3467572254985",
+            "connection_id": "conn_syn_a2bbb22c5161463c",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-46",
             "allowed_scopes": [
@@ -2565,8 +2660,9 @@
             "event": "session.pong"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -2585,19 +2681,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied provider_id cannot override verified provider context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied provider_id cannot override verified provider context",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+      "notes": "Verified expected Python (client, code=None) vs Rust hardening (server, code=1007)"
     },
     {
       "case_id": "sec_spoof_conn_id_on_session_ping",
       "category": "security",
-      "description": "Forged connection_id on session.ping rejected by Rust hardening (1007)",
+      "description": "Forged connection_id on session.ping: Python ignores vs Rust 1007 hardening",
       "classification": "INTENTIONAL_HARDENING",
       "python": {
         "upgraded": true,
@@ -2606,7 +2703,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_4a3e443f5f86424a",
+            "connection_id": "conn_syn_0828bf575910469f",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-47",
             "allowed_scopes": [
@@ -2617,8 +2714,9 @@
             "event": "session.pong"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -2637,19 +2735,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied connection_id cannot override verified connection context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied connection_id cannot override verified connection context",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+      "notes": "Verified expected Python (client, code=None) vs Rust hardening (server, code=1007)"
     },
     {
       "case_id": "sec_spoof_scopes_on_session_ping",
       "category": "security",
-      "description": "allowed_scopes override on session.ping rejected by Rust hardening (1007)",
+      "description": "allowed_scopes override on session.ping: Python ignores vs Rust 1007 hardening",
       "classification": "INTENTIONAL_HARDENING",
       "python": {
         "upgraded": true,
@@ -2658,7 +2757,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_7664702b574f48b0",
+            "connection_id": "conn_syn_df55d839dbb34e71",
             "tenant_id": "tenant-diff-0",
             "call_id": "call-diff-48",
             "allowed_scopes": [
@@ -2669,8 +2768,9 @@
             "event": "session.pong"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "client_done",
+        "close_initiator": "client",
+        "server_close_code": null,
+        "server_close_reason": null,
         "error": null,
         "extra": null
       },
@@ -2689,19 +2789,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied allowed_scopes cannot override verified context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied allowed_scopes cannot override verified context",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+      "notes": "Verified expected Python (client, code=None) vs Rust hardening (server, code=1007)"
     },
     {
       "case_id": "sec_spoof_tenant_on_session_end",
       "category": "security",
-      "description": "Cross-tenant tenant_id on session.end rejected by Rust hardening (1007)",
+      "description": "Cross-tenant tenant_id on session.end: Python closes 1000 vs Rust 1007 hardening",
       "classification": "INTENTIONAL_HARDENING",
       "python": {
         "upgraded": true,
@@ -2710,7 +2811,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_e5f677cfee3548da",
+            "connection_id": "conn_syn_c8225d34c9d94d79",
             "tenant_id": "tenant-diff-1",
             "call_id": "call-diff-49",
             "allowed_scopes": [
@@ -2718,8 +2819,9 @@
             ]
           }
         ],
-        "close_code": 1000,
-        "close_reason": "Session ended by client",
+        "close_initiator": "server",
+        "server_close_code": 1000,
+        "server_close_reason": "Session ended by client",
         "error": null,
         "extra": null
       },
@@ -2738,19 +2840,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied tenant_id cannot override verified tenant context",
         "error": null,
         "extra": null
       },
       "close_code_match": false,
       "close_reason_match": false,
-      "notes": "Pre-declared Rust hardening (py_code=1000, rs_code=1007)"
+      "notes": "Verified expected Python (server, code=1000) vs Rust hardening (server, code=1007)"
     },
     {
       "case_id": "sec_spoof_provider_on_call_start",
       "category": "security",
-      "description": "Forged provider_id on call.start rejected by Rust hardening (1007)",
+      "description": "Forged provider_id on call.start rejected (1007)",
       "classification": "EXACT_PARITY",
       "python": {
         "upgraded": true,
@@ -2759,7 +2862,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_6d6bae8c50b043f7",
+            "connection_id": "conn_syn_6a226eb108814655",
             "tenant_id": "tenant-diff-2",
             "call_id": "call-diff-50",
             "allowed_scopes": [
@@ -2767,8 +2870,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied provider_id cannot override verified provider context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied provider_id cannot override verified provider context",
         "error": null,
         "extra": null
       },
@@ -2787,19 +2891,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied provider_id cannot override verified provider context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied provider_id cannot override verified provider context",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "sec_spoof_scopes_on_call_start",
       "category": "security",
-      "description": "allowed_scopes override on call.start rejected by Rust hardening (1007)",
+      "description": "allowed_scopes override on call.start rejected (1007)",
       "classification": "EXACT_PARITY",
       "python": {
         "upgraded": true,
@@ -2808,7 +2913,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_03f2d4ba6e454a4e",
+            "connection_id": "conn_syn_7ac44815470743b9",
             "tenant_id": "tenant-diff-3",
             "call_id": "call-diff-51",
             "allowed_scopes": [
@@ -2816,8 +2921,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied allowed_scopes cannot override verified context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied allowed_scopes cannot override verified context",
         "error": null,
         "extra": null
       },
@@ -2836,19 +2942,20 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Malformed control message: Client-supplied allowed_scopes cannot override verified context",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Malformed control message: Client-supplied allowed_scopes cannot override verified context",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "valid_logical_call_end_retains_exclusivity",
       "category": "valid",
-      "description": "Logical call.end retains active-call exclusivity until transport close",
+      "description": "Logical call.end retains active-call exclusivity (HTTP 403) until transport close",
       "classification": "EXACT_PARITY",
       "python": {
         "upgraded": true,
@@ -2857,7 +2964,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_cb83e6e933b84e64",
+            "connection_id": "conn_syn_96d8857997a940f7",
             "tenant_id": "tenant-excl",
             "call_id": "call-excl-1",
             "allowed_scopes": [
@@ -2876,11 +2983,13 @@
             "reason": "done"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "Session ended by client",
+        "close_initiator": "server",
+        "server_close_code": 1000,
+        "server_close_reason": "Session ended by client",
         "error": null,
         "extra": {
-          "collision_rejected_after_logical_call_end": true,
+          "collision_rejected_http_403": true,
+          "collision_rejection_kind": "http_403",
           "reconnect_succeeded_after_transport_close": true
         }
       },
@@ -2910,17 +3019,19 @@
             "reason": "done"
           }
         ],
-        "close_code": 1000,
-        "close_reason": "Session ended by client",
+        "close_initiator": "server",
+        "server_close_code": 1000,
+        "server_close_reason": "Session ended by client",
         "error": null,
         "extra": {
-          "collision_rejected_after_logical_call_end": true,
+          "collision_rejected_http_403": true,
+          "collision_rejection_kind": "http_403",
           "reconnect_succeeded_after_transport_close": true
         }
       },
       "close_code_match": true,
       "close_reason_match": true,
-      "notes": "Exact wire-message, close-code, and close-reason parity"
+      "notes": "Oracle-verified exact wire-message, close-initiator, close-code, and close-reason parity"
     },
     {
       "case_id": "inv_raw_invalid_utf8",
@@ -2934,7 +3045,7 @@
           {
             "event": "session.ready",
             "protocol_version": "v1",
-            "connection_id": "conn_syn_7c90f220f266422b",
+            "connection_id": "conn_syn_f184c02f2dc04248",
             "tenant_id": "tenant-utf8",
             "call_id": "call-utf8",
             "allowed_scopes": [
@@ -2942,8 +3053,9 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "",
         "error": null,
         "extra": null
       },
@@ -2962,14 +3074,15 @@
             ]
           }
         ],
-        "close_code": 1007,
-        "close_reason": "Invalid UTF-8 payload",
+        "close_initiator": "server",
+        "server_close_code": 1007,
+        "server_close_reason": "Invalid UTF-8 payload",
         "error": null,
         "extra": null
       },
       "close_code_match": true,
       "close_reason_match": false,
-      "notes": "Exact wire-message & close-code parity; reason differs (py='', rs='Invalid UTF-8 payload')"
+      "notes": "Oracle-verified wire & close-code parity; reason differs (py='', rs='Invalid UTF-8 payload')"
     }
   ]
 }
