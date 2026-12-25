@@ -680,6 +680,7 @@ impl SyntheticWebSocketIngress {
         // `tokio::spawn`, and return HTTP `101 Switching Protocols`.
         self.spawn_committed_session(
             &mut prepared,
+            Arc::clone(coordinator),
             on_upgrade,
             handshake_permit,
             socket_tracker,
@@ -698,9 +699,11 @@ impl SyntheticWebSocketIngress {
             })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn spawn_committed_session(
         &self,
         prepared: &mut PreparedSession,
+        coordinator: Arc<InstanceDrainCoordinator>,
         on_upgrade: OnUpgrade,
         handshake_permit: OwnedSemaphorePermit,
         socket_tracker: Arc<SocketDropTracker>,
@@ -714,6 +717,7 @@ impl SyntheticWebSocketIngress {
         let (supervisor, worker_guard, teardown_permit) = prepared.commit_for_101();
         let cleanup_guard = SessionCleanupGuard::new(
             supervisor,
+            coordinator,
             verified_context,
             Arc::clone(&self.hooks),
             teardown_permit,
@@ -823,6 +827,7 @@ struct PreparedSession {
     supervisor: Option<Arc<ConnectionSupervisor>>,
     worker_guard: Option<WorkerGuard>,
     post_101_committed: Arc<AtomicBool>,
+    coordinator: Arc<InstanceDrainCoordinator>,
     verified_context: VerifiedConnectionContext,
     hooks: Arc<HookRegistry>,
     // Drop order (top-to-bottom): rollback finishes in `Drop::drop` while all permits and
@@ -868,6 +873,7 @@ impl Drop for PreparedSession {
                     &closed_outcome,
                 );
                 let _ = self.hooks.run_on_disconnect(&disconnect_event);
+                let _ = self.coordinator.retire_closed_connection(&supervisor);
             }
         }
     }
@@ -879,7 +885,7 @@ impl Drop for PreparedSession {
 /// (and transfers them into `PreparedSession` on `Ok`, or drops them after rollback on `Err`).
 fn admit_and_prepare_session(
     ingress: &SyntheticWebSocketIngress,
-    coordinator: &InstanceDrainCoordinator,
+    coordinator: &Arc<InstanceDrainCoordinator>,
     verified_context: &VerifiedConnectionContext,
     socket_tracker: &Arc<SocketDropTracker>,
     admit_counter_guard: CounterGuard,
@@ -897,7 +903,11 @@ fn admit_and_prepare_session(
     ) {
         Ok(res) => res,
         Err(err) => {
-            if !rollback_supervisor_checked(&supervisor, TerminalReason::AdmissionRejected) {
+            if !rollback_supervisor_checked(
+                coordinator,
+                &supervisor,
+                TerminalReason::AdmissionRejected,
+            ) {
                 return Err(TransportError::StartupFailed {
                     reason: "active-call collision rollback left unresolved resources",
                 });
@@ -934,7 +944,8 @@ fn admit_and_prepare_session(
 
     if let Err(core_err) = reg_res {
         let released = ingress.active_calls.release(&reservation).is_ok();
-        let rolled_back = rollback_supervisor_checked(&supervisor, TerminalReason::StartupFailed);
+        let rolled_back =
+            rollback_supervisor_checked(coordinator, &supervisor, TerminalReason::StartupFailed);
         if !released || !rolled_back {
             return Err(TransportError::StartupFailed {
                 reason: "cleanup registration rollback left unresolved resources",
@@ -946,7 +957,7 @@ fn admit_and_prepare_session(
     // Step 6: Veto-only `on_connected` hook.
     let connected_view = AuthorizedConnectionView::Call(verified_context);
     if let Err(core_err) = ingress.hooks.run_on_connected(&connected_view) {
-        if !rollback_supervisor_checked(&supervisor, TerminalReason::Cancelled) {
+        if !rollback_supervisor_checked(coordinator, &supervisor, TerminalReason::Cancelled) {
             return Err(TransportError::StartupFailed {
                 reason: "post-admission hook rollback left unresolved resources",
             });
@@ -958,7 +969,7 @@ fn admit_and_prepare_session(
     let mut guards = match coordinator.start_workers_for_call(&supervisor, 1) {
         Ok(g) => g,
         Err(core_err) => {
-            if !rollback_supervisor_checked(&supervisor, TerminalReason::Cancelled) {
+            if !rollback_supervisor_checked(coordinator, &supervisor, TerminalReason::Cancelled) {
                 return Err(TransportError::StartupFailed {
                     reason: "worker registration rollback left unresolved resources",
                 });
@@ -968,7 +979,8 @@ fn admit_and_prepare_session(
     };
 
     let Some(worker_guard) = guards.pop() else {
-        let _ = rollback_supervisor_checked(&supervisor, TerminalReason::StartupFailed);
+        let _ =
+            rollback_supervisor_checked(coordinator, &supervisor, TerminalReason::StartupFailed);
         return Err(TransportError::StartupFailed {
             reason: "coordinator returned zero worker guards",
         });
@@ -979,6 +991,7 @@ fn admit_and_prepare_session(
         worker_guard: Some(worker_guard),
         teardown_permit: Some(teardown_permit),
         post_101_committed,
+        coordinator: Arc::clone(coordinator),
         verified_context: verified_context.clone(),
         hooks: Arc::clone(&ingress.hooks),
         _auth_permit: auth_permit,
@@ -986,10 +999,17 @@ fn admit_and_prepare_session(
     })
 }
 
-/// Close a supervisor on pre-101 rollback and return `true` iff clean closure succeeded.
-fn rollback_supervisor_checked(supervisor: &ConnectionSupervisor, reason: TerminalReason) -> bool {
+/// Close a supervisor on pre-101 rollback, retire if cleanly closed, and return `true` iff clean.
+fn rollback_supervisor_checked(
+    coordinator: &InstanceDrainCoordinator,
+    supervisor: &Arc<ConnectionSupervisor>,
+    reason: TerminalReason,
+) -> bool {
     match supervisor.close(reason) {
-        Ok(outcome) => outcome.state() == ConnectionState::Closed,
+        Ok(outcome) => {
+            let _ = coordinator.retire_closed_connection(supervisor);
+            outcome.state() == ConnectionState::Closed
+        }
         Err(_) => false,
     }
 }
@@ -1020,6 +1040,7 @@ struct WsSessionArgs {
 /// `teardown_permit` until `supervisor.close` and `on_disconnect` actually finish.
 struct SessionCleanupGuard {
     supervisor: Option<Arc<ConnectionSupervisor>>,
+    coordinator: Option<Arc<InstanceDrainCoordinator>>,
     verified_context: Option<VerifiedConnectionContext>,
     hooks: Option<Arc<HookRegistry>>,
     teardown_permit: Option<OwnedSemaphorePermit>,
@@ -1030,6 +1051,7 @@ struct SessionCleanupGuard {
 impl SessionCleanupGuard {
     fn new(
         supervisor: Arc<ConnectionSupervisor>,
+        coordinator: Arc<InstanceDrainCoordinator>,
         verified_context: VerifiedConnectionContext,
         hooks: Arc<HookRegistry>,
         teardown_permit: OwnedSemaphorePermit,
@@ -1038,6 +1060,7 @@ impl SessionCleanupGuard {
     ) -> Self {
         Self {
             supervisor: Some(supervisor),
+            coordinator: Some(coordinator),
             verified_context: Some(verified_context),
             hooks: Some(hooks),
             teardown_permit: Some(teardown_permit),
@@ -1050,7 +1073,8 @@ impl SessionCleanupGuard {
         self.verified_context.as_ref()
     }
 
-    /// Disarm `Drop` and submit tracked blocking cleanup (`supervisor.close` + `on_disconnect`).
+    /// Disarm `Drop` and submit tracked blocking cleanup (`supervisor.close` + `on_disconnect`
+    /// + targeted coordinator retirement when cleanly closed).
     ///
     /// Increments `in_flight_teardown_ops` synchronously BEFORE `spawn_blocking`, so even if the
     /// caller cancels `.await` on the returned `JoinHandle`, the counter and `teardown_permit`
@@ -1060,6 +1084,7 @@ impl SessionCleanupGuard {
         reason: TerminalReason,
     ) -> Option<tokio::task::JoinHandle<()>> {
         let supervisor = self.supervisor.take()?;
+        let coordinator = self.coordinator.take()?;
         let verified_context = self.verified_context.take()?;
         let hooks = self.hooks.take()?;
         let teardown_permit = self.teardown_permit.take()?;
@@ -1079,6 +1104,7 @@ impl SessionCleanupGuard {
                     &closed_outcome,
                 );
                 let _ = hooks.run_on_disconnect(&disconnect_event);
+                let _ = coordinator.retire_closed_connection(&supervisor);
             }
         }))
     }
@@ -1711,6 +1737,7 @@ mod tests {
         tracker.mark_dropped();
         let cleanup_guard = SessionCleanupGuard::new(
             supervisor,
+            Arc::clone(&coord),
             ctx,
             Arc::clone(&ingress.hooks),
             teardown_permit,
@@ -1810,6 +1837,7 @@ mod tests {
         // Simulate session task panic while `tracker.is_dropped() == false` (socket still live!).
         let cleanup_guard = SessionCleanupGuard::new(
             supervisor,
+            Arc::clone(&coord),
             ctx.clone(),
             Arc::clone(&ingress.hooks),
             teardown_permit,

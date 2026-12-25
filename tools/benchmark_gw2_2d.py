@@ -168,7 +168,11 @@ async def send_session_end_and_verify_close(ws: Any) -> None:
 
 
 def _check_clean_internal(
-    inv: dict[str, Any] | None, expected_limits: tuple[int, int, int, int], label: str
+    inv: dict[str, Any] | None,
+    expected_limits: tuple[int, int, int, int],
+    label: str,
+    *,
+    check_managed_zero: bool = True,
 ) -> list[str]:
     if inv is None:
         return [f"{label}: missing internal inventory"]
@@ -183,6 +187,8 @@ def _check_clean_internal(
     ):
         if inv.get(k) != 0:
             errs.append(f"{label}: {k}={inv.get(k)} != 0")
+    if check_managed_zero and "managed_supervisors" in inv and inv.get("managed_supervisors") != 0:
+        errs.append(f"{label}: managed_supervisors={inv.get('managed_supervisors')} != 0")
     if inv.get("available_http_permits") != max_http:
         errs.append(
             f"{label}: available_http_permits={inv.get('available_http_permits')} != {max_http}"
@@ -207,7 +213,16 @@ def _check_clean_shutdown(
 ) -> list[str]:
     if not isinstance(shut, dict):
         return [f"{label}: missing shutdown metrics"]
-    errs = _check_clean_internal(shut, expected_limits, label)
+    errs = _check_clean_internal(shut, expected_limits, label, check_managed_zero=False)
+    if (
+        "managed_supervisors" in shut
+        and "initial_connections" in shut
+        and shut.get("managed_supervisors") != shut.get("initial_connections")
+    ):
+        errs.append(
+            f"{label}: managed_supervisors={shut.get('managed_supervisors')} != "
+            f"initial_connections={shut.get('initial_connections')}"
+        )
     if shut.get("status") != "clean":
         errs.append(f"{label}: status={shut.get('status')!r} != 'clean'")
     if shut.get("unresolved_connections") != 0:
@@ -1190,6 +1205,10 @@ async def run_rust_stress_and_soak(
                             "active_leases": int_snap.get("active_leases"),
                             "active_calls": int_snap.get("active_calls"),
                             "active_ws_tasks": int_snap.get("active_ws_tasks"),
+                            "managed_supervisors": int_snap.get("managed_supervisors"),
+                            "lifetime_admissions": int_snap.get("lifetime_admissions"),
+                            "retired_supervisors": int_snap.get("retired_supervisors"),
+                            "unresolved_connections": int_snap.get("unresolved_connections"),
                             "in_flight_auth_ops": int_snap.get("in_flight_auth_ops"),
                             "in_flight_teardown_ops": int_snap.get("in_flight_teardown_ops"),
                             "available_http_permits": int_snap.get("available_http_permits"),
@@ -1349,7 +1368,7 @@ async def run_rust_stress_and_soak(
 
 async def main_async(args: argparse.Namespace) -> dict[str, Any]:
     env_manifest = {
-        "harness_revision": "gw2.2d-r1-oracle-hardened",
+        "harness_revision": "gw2.2d-r2-bounded-retirement",
         "os": platform.platform(),
         "python_version": sys.version.split()[0],
         "cpu_logical_cores": os.cpu_count(),
