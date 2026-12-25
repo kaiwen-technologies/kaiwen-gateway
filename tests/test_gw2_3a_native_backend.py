@@ -191,6 +191,14 @@ def test_native_loader_distinguishes_import_init_missing_symbols_and_version_mis
         get_validation_backend(
             "native", _module_loader=lambda: _full_stub(CORE_CONTRACT_VERSION="9.9")
         )
+    with pytest.raises(NativeBackendIncompatibleError):
+        get_validation_backend(
+            "native", _module_loader=lambda: _full_stub(NATIVE_ABI_TARGET="cp312-only")
+        )
+    with pytest.raises(NativeBackendLoadError):
+        get_validation_backend(
+            "native", _module_loader=lambda: _full_stub(NativeValidationError="not-a-type")
+        )
 
     # 6. Native execution failure MUST propagate directly without silent Python retry.
     def _boom_validator(_v: object) -> str:

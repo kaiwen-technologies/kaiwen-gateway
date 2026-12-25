@@ -49,9 +49,6 @@ const MAX_FFI_STRING_CHARS: usize = 4096;
 /// Hard pre-allocation entry ceiling for configuration mappings accepted across the FFI boundary.
 const MAX_FFI_MAPPING_ENTRIES: usize = 64;
 
-/// Hard pre-allocation item ceiling for scope iterables (`MAX_ALLOWED_SCOPES + 1`).
-const MAX_FFI_SCOPE_ITEMS: usize = MAX_ALLOWED_SCOPES + 1;
-
 create_exception!(
     _kaiwen_gateway_native,
     NativeValidationError,
@@ -343,9 +340,6 @@ fn validate_scopes<'py>(
                     format!("at most {MAX_ALLOWED_SCOPES} scopes are allowed"),
                 )));
             }
-            if raw_items.len() >= MAX_FFI_SCOPE_ITEMS {
-                break;
-            }
             let s = extract_bounded_str(
                 &item,
                 MAX_SCOPE_LENGTH,
@@ -371,15 +365,27 @@ fn validate_scopes<'py>(
 #[pyfunction]
 fn validate_contract_version(value: &Bound<'_, PyAny>) -> PyResult<String> {
     run_guarded(|| {
-        let s = extract_bounded_str(
-            value,
-            MAX_FFI_STRING_CHARS,
-            "InvalidModuleDescriptor",
-            None,
-            "contract_version must be a non-empty str",
-            "contract_version exceeds maximum allowed length",
-            "contract_version must contain valid UTF-8",
-        )?;
+        let Ok(py_str) = value.cast::<PyString>() else {
+            return Err(NativeValidationError::new_err((
+                "InvalidModuleDescriptor",
+                None::<&str>,
+                "contract_version must be a non-empty str".to_owned(),
+            )));
+        };
+        if py_str.len()? > MAX_FFI_STRING_CHARS {
+            return Err(NativeValidationError::new_err((
+                "UnsupportedContractVersion",
+                None::<&str>,
+                "Unsupported contract_version".to_owned(),
+            )));
+        }
+        let Ok(s) = py_str.to_str() else {
+            return Err(NativeValidationError::new_err((
+                "UnsupportedContractVersion",
+                None::<&str>,
+                "Unsupported contract_version".to_owned(),
+            )));
+        };
         core_validate_contract_version(s, None).map_err(core_error_to_py)?;
         Ok(s.to_owned())
     })
@@ -440,8 +446,26 @@ fn validate_core_config_mapping(
             )));
         }
         let items = mapping.items()?;
+        if items.len() > MAX_FFI_MAPPING_ENTRIES {
+            return Err(NativeValidationError::new_err((
+                "Configuration",
+                None::<&str>,
+                format!(
+                    "Configuration mapping exceeds maximum permitted entries ({MAX_FFI_MAPPING_ENTRIES})"
+                ),
+            )));
+        }
         let mut entries = BTreeMap::new();
         for pair in items.iter() {
+            if entries.len() >= MAX_FFI_MAPPING_ENTRIES {
+                return Err(NativeValidationError::new_err((
+                    "Configuration",
+                    None::<&str>,
+                    format!(
+                        "Configuration mapping exceeds maximum permitted entries ({MAX_FFI_MAPPING_ENTRIES})"
+                    ),
+                )));
+            }
             let key_obj = pair.get_item(0)?;
             let val_obj = pair.get_item(1)?;
             let key = extract_bounded_str(

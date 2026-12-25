@@ -20,5 +20,5 @@ extension-module = ["pyo3/extension-module"]
 test-panic-hook = []
 
 [dependencies]
-kaiwen-core = { path = "../kaiwen-core" }
+kaiwen-core = { path = "../kaiwen-core", version = "=0.1.0-alpha.0" }
 pyo3 = { version = "0.30.1", default-features = false, features = ["macros", "abi3-py311", "generate-import-lib"] }

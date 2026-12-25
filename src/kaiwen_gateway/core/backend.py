@@ -169,7 +169,13 @@ def _load_and_verify_native_module(
     binding_ver = getattr(mod, "BINDING_CONTRACT_VERSION", None)
     core_ver = getattr(mod, "CORE_CONTRACT_VERSION", None)
     crate_ver = getattr(mod, "CRATE_VERSION", None)
+    abi_target = getattr(mod, "NATIVE_ABI_TARGET", None)
+    err_cls = getattr(mod, "NativeValidationError", None)
 
+    if not (isinstance(err_cls, type) and issubclass(err_cls, BaseException)):
+        raise NativeBackendLoadError(
+            "Native validation backend exported an invalid NativeValidationError type"
+        )
     if binding_ver != EXPECTED_BINDING_CONTRACT_VERSION:
         raise NativeBackendIncompatibleError(
             f"Incompatible native binding contract version: expected "
@@ -179,6 +185,11 @@ def _load_and_verify_native_module(
         raise NativeBackendIncompatibleError(
             f"Incompatible native Core contract version: expected "
             f"{EXPECTED_CORE_CONTRACT_VERSION!r}, got {core_ver!r}"
+        )
+    if abi_target != EXPECTED_NATIVE_ABI_TARGET:
+        raise NativeBackendIncompatibleError(
+            f"Incompatible native ABI target: expected "
+            f"{EXPECTED_NATIVE_ABI_TARGET!r}, got {abi_target!r}"
         )
     if not isinstance(crate_ver, str) or not crate_ver:
         raise NativeBackendIncompatibleError("Native extension reported an invalid CRATE_VERSION")
