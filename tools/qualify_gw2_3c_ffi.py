@@ -618,15 +618,14 @@ def _rss_mb() -> tuple[float, float]:
             return round(pmc.WorkingSetSize / (1024 * 1024), 3), round(
                 pmc.PeakWorkingSetSize / (1024 * 1024), 3
             )
-    else:
-        import resource
+        return 0.0, 0.0
+    import resource
 
-        ru = resource.getrusage(resource.RUSAGE_SELF)
-        # macOS reports ru_maxrss in bytes; Linux reports KiB.
-        divisor = (1024 * 1024) if sys.platform == "darwin" else 1024
-        rss = round(ru.ru_maxrss / divisor, 3)
-        return rss, rss
-    return 0.0, 0.0
+    ru = resource.getrusage(resource.RUSAGE_SELF)
+    # macOS reports ru_maxrss in bytes; Linux reports KiB.
+    divisor = (1024 * 1024) if sys.platform == "darwin" else 1024
+    rss = round(ru.ru_maxrss / divisor, 3)
+    return rss, rss
 
 
 def run_stress(nat_be: CoreValidationBackend) -> dict[str, Any]:
