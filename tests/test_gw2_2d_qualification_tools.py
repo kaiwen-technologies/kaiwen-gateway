@@ -444,3 +444,106 @@ def test_p1b_qualification_evaluator_fails_on_errors_leaks_and_marks_short_soak_
     }
     st_shut, _ = bench.evaluate_qualification_status(bad_shut, expected_limits=(128, 64, 64, 64))
     assert st_shut == "FAILED"
+
+
+def test_p2_2_conservation_invariant_negative_controls_and_r1_compat() -> None:
+    """P2-2: Broken conservation, unavailable metrics, or retained idle supervisors fail qualification."""
+    clean_internal = {
+        "active_calls": 0,
+        "active_leases": 0,
+        "active_ws_tasks": 0,
+        "in_flight_auth_ops": 0,
+        "in_flight_teardown_ops": 0,
+        "available_http_permits": 128,
+        "available_handshake_permits": 64,
+        "available_auth_permits": 64,
+        "available_teardown_permits": 64,
+        "managed_supervisors": 0,
+    }
+    r2_shutdown_ok = {
+        **clean_internal,
+        "status": "clean",
+        "unresolved_connections": 0,
+        "http_unreconciled": 0,
+        "exit_code": 0,
+        "initial_connections": 8,
+        "managed_supervisors": 8,
+        "retired_supervisors": 61,
+        "lifetime_admissions": 69,
+    }
+    ok_report = {
+        "stress_and_soak": {
+            "shutdown": r2_shutdown_ok,
+        }
+    }
+    st_ok, notes_ok = bench.evaluate_qualification_status(
+        ok_report, expected_limits=(128, 64, 64, 64)
+    )
+    assert st_ok == "QUALIFIED", notes_ok
+
+    # 1. Conservation violation: retired + initial != lifetime -> FAILED.
+    bad_conservation = {
+        "stress_and_soak": {
+            "shutdown": {**r2_shutdown_ok, "retired_supervisors": 60},
+        }
+    }
+    st_bc, notes_bc = bench.evaluate_qualification_status(
+        bad_conservation, expected_limits=(128, 64, 64, 64)
+    )
+    assert st_bc == "FAILED"
+    assert any("conservation violation" in n for n in notes_bc)
+
+    # 2. Unavailable (None) conservation metric -> FAILED (never silently ignored).
+    unavailable_metric = {
+        "stress_and_soak": {
+            "shutdown": {**r2_shutdown_ok, "lifetime_admissions": None},
+        }
+    }
+    st_unav, notes_unav = bench.evaluate_qualification_status(
+        unavailable_metric, expected_limits=(128, 64, 64, 64)
+    )
+    assert st_unav == "FAILED"
+    assert any("unavailable/non-integer" in n for n in notes_unav)
+
+    # 3. managed_supervisors != initial_connections on shutdown -> FAILED.
+    bad_managed = {
+        "stress_and_soak": {
+            "shutdown": {**r2_shutdown_ok, "managed_supervisors": 9},
+        }
+    }
+    st_bm, _ = bench.evaluate_qualification_status(bad_managed, expected_limits=(128, 64, 64, 64))
+    assert st_bm == "FAILED"
+
+    # 4. Non-zero managed_supervisors at idle post-cleanup -> FAILED.
+    leaked_idle = {
+        "resource_bounds": {
+            "rust": {
+                "levels": [
+                    {
+                        "concurrency": 1,
+                        "post_cleanup_internal": {**clean_internal, "managed_supervisors": 1},
+                    }
+                ],
+                "shutdown": {
+                    **r2_shutdown_ok,
+                    "initial_connections": 0,
+                    "managed_supervisors": 0,
+                    "retired_supervisors": 1,
+                    "lifetime_admissions": 1,
+                },
+            }
+        }
+    }
+    st_li, _ = bench.evaluate_qualification_status(leaked_idle, expected_limits=(128, 64, 64, 64))
+    assert st_li == "FAILED"
+
+    # 5. Historical R1 shutdown dict (omitting R2 conservation keys) remains QUALIFIED.
+    r1_shutdown = {
+        k: v
+        for k, v in r2_shutdown_ok.items()
+        if k not in ("managed_supervisors", "retired_supervisors", "lifetime_admissions")
+    }
+    st_r1, notes_r1 = bench.evaluate_qualification_status(
+        {"stress_and_soak": {"shutdown": r1_shutdown}}, expected_limits=(128, 64, 64, 64)
+    )
+    assert st_r1 == "QUALIFIED", notes_r1

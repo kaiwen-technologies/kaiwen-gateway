@@ -103,7 +103,7 @@ Added `crates/kaiwen-core/tests/gw2_2d_r2_supervisor_retirement.rs` (4 determini
 | Post-soak internal drain (`total_shutdown_ms` / wall) | `133.89 ms` / `257.91 ms` | **`12.48 ms`** / **`100.40 ms`** | **`-90.7%`** drain latency (**10.7x faster**) |
 | Final 6-Inventory Shutdown | `clean` (`rc=0`, `0` unresolved) | **`clean`** (`rc=0`, `0` unresolved) | All 6 inventories exact `0` / restored |
 
-*(Honest note on residual R2 RSS plateau `~9.10 -> 11.78 MB`: supervisor retention is proven `0` post-soak via `managed_supervisors=0` and `Weak::strong_count()==0` regression tests; residual working-set growth in the first ~15–20 minutes reflects steady-state bounded `ReplayCache` entries until token TTL expiry and OS/allocator arena retention, plateauing at `+0.18 MB` over the final 7.5 minutes.)*
+*(Measured observation on residual R2 RSS trajectory `7.26 -> 11.20 -> 11.37 MB`, post-soak `11.777 MB`: supervisor retention is directly proven `0` post-soak via `managed_supervisors = 0` and `Weak::strong_count() == 0` regression tests. Because the soak did not instrument per-subsystem heap attribution, this report does **not** conclusively attribute the remaining `+2.68 MB` working-set delta between Q1 (`9.10 MB`) and post-soak (`11.78 MB`) to a single cause; bounded `ReplayCache` occupancy and OS/allocator arena retention are plausible but unverified hypotheses.)*
 
 ### B. 1,000-Cycle Stress & Resource Bounds (`gw2_2d_r2_stress.json`, `gw2_2d_r2_resources.json`)
 - **Stress (`1,000` cycles + slow-reader/writer):** `1,000 / 1,000` (`377.28 cycles/s`, `0` failed), `slow_reader_writer.passed = true`; post-cycles RSS **`7.27 MB`** (vs R1 `8.42 MB`), peak **`9.242 MB`** (vs R1 `10.23 MB`), `managed_supervisors = 0`, `lifetime_admissions = 1000`, `retired_supervisors = 1000`; shutdown `initial_connections = 0`, `lifetime_admissions = 1002`, `retired_supervisors = 1002`, `total_shutdown_ms = 0.161 ms` (vs R1 `0.78 ms`).
@@ -124,9 +124,24 @@ Added `crates/kaiwen-core/tests/gw2_2d_r2_supervisor_retirement.rs` (4 determini
 
 ---
 
-## 6. Independent Review Notes & Remaining Known Limitations
+## 6. Failed-but-Resource-Verified Retention Boundary, Closed P2 Diagnostics & Perf Outlier Check
 
-- **Non-blocking P2 diagnostic notes from independent adversarial review (deferred to preserve exact binary/harness provenance for all 5 R2 artifacts):**
-  - `P2-1` (`gw2_2d_qual_server.rs`): `ShutdownOutcome::Unresolved` omits `managed_supervisors`/`lifetime_admissions`/`retired_supervisors` fields (present on `Clean`).
-  - `P2-2` (`tools/benchmark_gw2_2d.py`): `_check_clean_shutdown` asserts `managed_supervisors == initial_connections` and could optionally also assert `retired_supervisors + initial_connections == lifetime_admissions`.
-- **Unchanged Pilot Limitations:** Single-host Windows loopback measurements (real Linux `SIGTERM` validated in Linux CI); process-local replay and active-call registries; experimental opt-in synthetic transport only (Python `v0.1.0b2` remains the authoritative production baseline); `GW2.3` FFI/packaging and `ADR-0012`/`ADR-0013` remain `Proposed` and unstarted.
+### A. Failed-but-Resource-Verified Retention (§4 Audit)
+- **Scope of Bounded `O(1)` Retirement:** Targeted retirement applies strictly to **`Closed/ConfirmedClean` + lease-released** connections (which covers 100% of normal closes, protocol rejections `1007`/`1008`/`1009`, abrupt client disconnects, idle timeouts, and pre-upgrade cancellations).
+- **Intentional Retention of `Failed/ConfirmedClean`:** Deterministic regression test `r2_repeated_failed_but_resource_verified_retains_entries_per_core_contract_while_releasing_leases` (`crates/kaiwen-core/tests/gw2_2d_r2_supervisor_retirement.rs`, `5/5` passed) verifies that repeated `CleanupOutcome::FailedButResourceVerified` outcomes (and `ws.rs` `UpgradeOutcome::TimedOut` with verified socket drop) release capacity leases immediately (`active_connections == 0`, `quarantined_connections == 0`), but remain intentionally retained in `guard.supervisors` as required by the accepted GW1.3-B2 Core contract (`is_live_unresolved`, `telemetry_snapshot().unresolved_connections`, `DrainReport.failed_outcomes`, `DrainReport.unresolved_connections`, `ShutdownOutcome::Unresolved`).
+- **Operational Implication:** Broadening retirement to `Failed/ConfirmedClean` would silently alter accepted GW1.3-B2 unresolved/drain semantics and is therefore **not** performed here. Long-lived production daemons experiencing repeated `Failed/ConfirmedClean` outcomes will retain those entries until drain/restart; changing that policy requires an explicit future maintainer decision / ADR defining a bounded historical-failure accounting model.
+
+### B. Closed P2 Diagnostics & Evidence Validity
+- **P2-1 (`gw2_2d_qual_server.rs`):** Added `managed_supervisors`, `lifetime_admissions`, and `retired_supervisors` to `ShutdownOutcome::Unresolved` and switched `METRICS` + shutdown JSON serialization to `Option` (`.ok()`), ensuring unavailable/poisoned metrics serialize as JSON `null` rather than fabricated `0` or `usize::MAX`.
+- **P2-2 (`tools/benchmark_gw2_2d.py` & `tests/test_gw2_2d_qualification_tools.py`):** Strengthened `_check_clean_shutdown` to verify `retired_supervisors + initial_connections == lifetime_admissions` (and reject `None`/non-integer values) whenever R2 conservation fields are present, while preserving historical R1 artifact compatibility. Added `test_p2_2_conservation_invariant_negative_controls_and_r1_compat` (`9/9` negative controls PASS). All **8/8** stored R1 and R2 JSON artifacts re-evaluated **`QUALIFIED` (`notes=[]`)**.
+- **Evidence Validity:** Because these final updates touched only qualification-server JSON formatting, the Python evaluator, and unit tests (zero changes to `kaiwen-core` or `kaiwen-transport/src/` runtime behavior), all five stored R2 qualification artifacts remain directly applicable and unmodified.
+
+### C. Controlled Two-Worker Connection-Latency Outlier Re-Check
+- To inspect the single `139.952 ms` max / `26.066 ms` p99 spike in rep 2 of `rust_2w` in `gw2_2d_r2_perf.json` (without overwriting the stored artifact), a controlled 3-repetition re-run was executed on the same host:
+  - `rust_2w` controlled re-check median: `p50=1.806 ms`, `p95=2.213 ms`, `p99=2.248 ms`, `max=3.823 ms` (`326.5/s`).
+  - `rust_1w` controlled re-check median: `p50=1.914 ms`, `p95=3.687 ms`, `p99=3.985 ms`, `max=5.797 ms` (`289.9/s`).
+  - `python_1w` controlled re-check median: `p50=3.216 ms`, `p95=4.178 ms`, `p99=5.308 ms`, `max=5.765 ms` (`172.6/s`).
+- The single rep-2 spike did not reproduce under controlled repetition; no default worker-count changes or retrospective thresholds were introduced.
+
+### D. Remaining Known Pilot Limitations
+- Single-host Windows loopback measurements (real Linux `SIGTERM` validated in Linux CI); process-local replay and active-call registries; experimental opt-in synthetic transport only (Python `v0.1.0b2` remains the authoritative production baseline); `GW2.3` FFI/packaging and `ADR-0012`/`ADR-0013` remain `Proposed` and unstarted.

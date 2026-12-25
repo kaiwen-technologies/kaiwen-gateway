@@ -223,6 +223,27 @@ def _check_clean_shutdown(
             f"{label}: managed_supervisors={shut.get('managed_supervisors')} != "
             f"initial_connections={shut.get('initial_connections')}"
         )
+    if "retired_supervisors" in shut or "lifetime_admissions" in shut:
+        retired = shut.get("retired_supervisors")
+        initial = shut.get("initial_connections")
+        lifetime = shut.get("lifetime_admissions")
+        if (
+            not isinstance(retired, int)
+            or isinstance(retired, bool)
+            or not isinstance(initial, int)
+            or isinstance(initial, bool)
+            or not isinstance(lifetime, int)
+            or isinstance(lifetime, bool)
+        ):
+            errs.append(
+                f"{label}: conservation metrics unavailable/non-integer "
+                f"(retired={retired!r}, initial={initial!r}, lifetime={lifetime!r})"
+            )
+        elif retired + initial != lifetime:
+            errs.append(
+                f"{label}: conservation violation retired_supervisors({retired}) + "
+                f"initial_connections({initial}) != lifetime_admissions({lifetime})"
+            )
     if shut.get("status") != "clean":
         errs.append(f"{label}: status={shut.get('status')!r} != 'clean'")
     if shut.get("unresolved_connections") != 0:

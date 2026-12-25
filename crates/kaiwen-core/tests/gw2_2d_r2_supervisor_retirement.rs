@@ -14,7 +14,9 @@ use kaiwen_core::identity::{
     ProviderId, ProviderPrincipal, ScopeSet, TenantCallBinding, TenantId, TenantPrincipalBinding,
     UntrustedConnectionClaims, VerifiedConnectionContext, VerifiedPrincipalContext,
 };
-use kaiwen_core::lifecycle::{LifecyclePolicy, TerminalReason};
+use kaiwen_core::lifecycle::{
+    ConnectionState, LifecyclePolicy, TerminalReason, TerminationConfirmation,
+};
 use kaiwen_core::supervisor::{
     CleanupOutcome, ExternalIsolationAuthorizer, ExternalIsolationBoundary,
     ExternalIsolationDecision, IsolationHandoffRequest,
@@ -390,5 +392,91 @@ fn r2_retirement_racing_with_begin_drain_preserves_exact_conservation_and_teleme
         sink.terminated_events.load(Ordering::Acquire),
         snap.admissions_accepted,
         "at-most-once and exact terminal telemetry across retirement + drain"
+    );
+}
+
+/// §4 (Failed-but-resource-verified retention): Repeated `Failed/ConfirmedClean` outcomes
+/// (`CleanupOutcome::FailedButResourceVerified`) release their capacity leases immediately,
+/// while remaining intentionally retained in `guard.supervisors` per the accepted GW1.3-B2
+/// Core contract (`is_live_unresolved`, `DrainReport.failed_outcomes`, and
+/// `DrainReport.unresolved_connections`). Clean `Closed/ConfirmedClean` connections continue
+/// to retire in `O(1)`.
+#[test]
+fn r2_repeated_failed_but_resource_verified_retains_entries_per_core_contract_while_releasing_leases(
+) {
+    const N_FAILED: usize = 25;
+    const N_CLEAN: usize = 25;
+
+    let config = CoreConfig::default();
+    let coord = InstanceDrainCoordinator::from_config(
+        &config,
+        DrainPolicy::from_seconds(0.1, 1.0).unwrap(),
+        LifecyclePolicy::default(),
+    );
+
+    for i in 0..N_FAILED {
+        let sup = coord
+            .admit_connection(
+                call_ctx(&format!("fvr-{i}"), "tenant-a", &format!("call-fvr-{i}")),
+                None,
+            )
+            .unwrap();
+        sup.register_cleanup(Box::new(|| CleanupOutcome::FailedButResourceVerified))
+            .unwrap();
+        let outcome = sup.close(TerminalReason::Normal).unwrap();
+        assert_eq!(outcome.state(), ConnectionState::Failed);
+        assert_eq!(
+            outcome.termination_confirmation(),
+            TerminationConfirmation::ConfirmedClean
+        );
+        let acc = sup.accounting().unwrap();
+        assert!(
+            !acc.lease_active,
+            "lease must be released once resource is verified"
+        );
+        assert!(
+            !coord.retire_closed_connection(&sup).unwrap(),
+            "Failed/ConfirmedClean must not be retired under accepted GW1.3-B2 Core contract"
+        );
+    }
+
+    for i in 0..N_CLEAN {
+        let sup = coord
+            .admit_connection(
+                call_ctx(
+                    &format!("clean-{i}"),
+                    "tenant-a",
+                    &format!("call-clean-{i}"),
+                ),
+                None,
+            )
+            .unwrap();
+        let outcome = sup.close(TerminalReason::Normal).unwrap();
+        assert_eq!(outcome.state(), ConnectionState::Closed);
+        assert!(coord.retire_closed_connection(&sup).unwrap());
+    }
+
+    // Physical capacity is completely free (0 active, 0 quarantined).
+    let adm = coord.admission_snapshot().unwrap();
+    assert_eq!(adm.active_connections, 0);
+
+    // Managed inventory retains only the 25 Failed/ConfirmedClean entries; all 25 Clean retired.
+    assert_eq!(coord.managed_connection_count().unwrap(), N_FAILED);
+    assert_eq!(coord.retired_connection_count().unwrap(), N_CLEAN as u64);
+    let snap = coord.telemetry_snapshot().unwrap();
+    assert_eq!(snap.admissions_accepted, (N_FAILED + N_CLEAN) as u64);
+    assert_eq!(snap.quarantined_connections, 0);
+    assert_eq!(snap.unresolved_connections, N_FAILED);
+
+    // Drain truthfully reports all 25 failed/unresolved entries and preserves exact conservation.
+    let report = coord.drain(None).unwrap();
+    assert_eq!(report.initial_connections, N_FAILED);
+    assert_eq!(report.failed_outcomes, N_FAILED);
+    assert_eq!(report.unresolved_connections, N_FAILED);
+    assert_eq!(report.active_leases_remaining, 0);
+    assert_eq!(report.quarantined_leases_remaining, 0);
+    assert_eq!(
+        coord.retired_connection_count().unwrap() + report.initial_connections as u64,
+        snap.admissions_accepted
     );
 }
