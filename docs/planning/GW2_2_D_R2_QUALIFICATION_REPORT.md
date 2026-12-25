@@ -1,8 +1,8 @@
 # KAIWEN GATEWAY — GW2.2-D R2 Qualification & Bounded Supervisor Retirement Report
 
-**Qualification Verdict:** `GATEWAY_GW2_2_D_R2_READY_FOR_FINAL_ACCEPTANCE`  
-**Verified `main` Baseline:** `522eb81222ef045ded704e001f78096010e4b5c5` (`PR #105` — `GW2.2-D R1` merged & 7/7 post-merge CI verified: Rust CI `51701999576`, Fast CI `51701999612`)  
-**Branch:** `fix/gw2-2d-bounded-supervisor-retirement` *(Draft PR — NOT merged; awaits maintainer final acceptance)*  
+**Qualification Verdict:** `GATEWAY_GW2_2_D_R2_READY_FOR_FINAL_ACCEPTANCE` *(Merged into `main` via `PR #107` at `936473a3b537649340c92aa8d3e296012e3a2c39`, closing `GW2.2` within its experimental synthetic transport pilot scope)*  
+**Pre-Merge `main` Baseline:** `522eb81222ef045ded704e001f78096010e4b5c5` (`PR #105` — `GW2.2-D R1` merged & 7/7 post-merge CI verified: Rust CI `51701999576`, Fast CI `51701999612`)  
+**Merged PR:** `PR #107` (`fix/gw2-2d-bounded-supervisor-retirement`, final reviewed HEAD `ccc9ec730a9aa9c2b06383a77eff0799c10eebec`, squash-merged at `936473a3b537649340c92aa8d3e296012e3a2c39`)  
 **Harness Revision:** `gw2.2d-r2-bounded-retirement`  
 **Authoritative Production Baseline:** Python `kaiwen-gateway==0.1.0b2` (unmodified)  
 **Independent Adversarial Code Review:** `APPROVE` (`0` P0, `0` P1, `2` non-blocking P2 diagnostic notes)
@@ -64,7 +64,7 @@ uv run --no-sync python tools/benchmark_gw2_2d.py --mode soak --soak-seconds 180
 
 ## 3. Concurrency, Ownership & Telemetry Regression Suite
 
-Added `crates/kaiwen-core/tests/gw2_2d_r2_supervisor_retirement.rs` (4 deterministic tests, 0.02 s) and `gw22d_r2_completed_ws_sessions_do_not_accumulate_in_coordinator` in `crates/kaiwen-transport/tests/gw2_2d_qualification.rs`:
+Added `crates/kaiwen-core/tests/gw2_2d_r2_supervisor_retirement.rs` (5 deterministic tests, including the §4 repeated `Failed/ConfirmedClean` retention test) and `gw22d_r2_completed_ws_sessions_do_not_accumulate_in_coordinator` in `crates/kaiwen-transport/tests/gw2_2d_qualification.rs`:
 
 1. **`r2_retirement_weak_destruction_1000_sequential_and_telemetry_at_most_once`**: 500 Call + 500 Principal sequential lifecycles; proves `Weak::strong_count() == 0` after retirement, `managed_connection_count() == 0`, `retired_connection_count() == 1000`, `ConnectionTerminated` emitted strictly once per connection, and re-entrant `TelemetrySink::record` querying coordinator state does not deadlock (`L1` dropped before sink invocation).
 2. **`r2_stale_and_foreign_handles_cannot_retire_newer_or_other_supervisors`**: Proves stale/foreign `Arc` handles (including same `ConnectionId` after reuse and handles from another coordinator) return `Ok(false)` via `Arc::ptr_eq`.
@@ -76,7 +76,7 @@ Added `crates/kaiwen-core/tests/gw2_2d_r2_supervisor_retirement.rs` (4 determini
 
 ## 4. Post-Fix Differential Conformance & Negative Controls
 
-- **Oracle Negative Controls (`tests/test_gw2_2d_qualification_tools.py`):** **`8 / 8` PASSED**.
+- **Oracle Negative Controls (`tests/test_gw2_2d_qualification_tools.py`):** **`9 / 9` PASSED** (including `test_p2_2_conservation_invariant_negative_controls_and_r1_compat`).
 - **Cross-Implementation Differential (`gw2_2d_r2_differential_results.json`):** **`qualification_passed = true` (`54 / 54`)**:
   - `EXACT_PARITY`: **28** | `SEMANTIC_PARITY`: **13** | `INTENTIONAL_HARDENING`: **9** | `DOCUMENTED_TRANSPORT_DIFFERENCE`: **4**
   - `UNEXPECTED_DIVERGENCE`: **0** | `ORACLE_FAILURE`: **0** | `UNVERIFIED`: **0**

@@ -1,6 +1,6 @@
 # ADR-0012: Python/Rust Public Compatibility, Versioning, and FFI Migration Strategy
 
-- **Status:** Proposed (GW0 planning; maintainer acceptance pending; **not implemented**)
+- **Status:** Proposed (broader stateful/transport FFI migration remains `Proposed` and unimplemented; scoped `GW2.3` stateless Core FFI + `D02` separate optional companion packaging `kaiwen-gateway-native` authorized in [`GW2_3_NATIVE_FFI_AND_PACKAGING_DESIGN.md`](../planning/GW2_3_NATIVE_FFI_AND_PACKAGING_DESIGN.md))
 - **Date:** 2026-12-13
 - **Decision owners:** Kaiwen Gateway maintainers
 - **Related requirements:** `FR-CORE-001`, `FR-CORE-005`, `ENG-001`–`006`, `G16`, `G18`, `G23`, `docs/PUBLIC_API_AND_COMPATIBILITY.md`, `ADR-0003`, `ADR-0011`
