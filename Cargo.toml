@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/kaiwen-core",
     "crates/kaiwen-transport",
+    "crates/kaiwen-python",
 ]
 
 [workspace.package]

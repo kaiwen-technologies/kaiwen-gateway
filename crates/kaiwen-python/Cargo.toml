@@ -1,0 +1,24 @@
+[package]
+name = "kaiwen-python"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Opt-in stateless PyO3/ABI3 Python bindings for kaiwen-core (GW2.3-A)"
+
+[lib]
+name = "_kaiwen_gateway_native"
+crate-type = ["cdylib", "rlib"]
+test = false
+doctest = false
+
+[features]
+default = ["extension-module"]
+extension-module = ["pyo3/extension-module"]
+test-panic-hook = []
+
+[dependencies]
+kaiwen-core = { path = "../kaiwen-core", version = "=0.1.0-alpha.0" }
+pyo3 = { version = "0.30.1", default-features = false, features = ["macros", "abi3-py311", "generate-import-lib"] }
