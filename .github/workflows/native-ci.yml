@@ -14,10 +14,10 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  build-native-wheel:
-    name: Build Native ABI3 Wheel (${{ matrix.label }})
+  native-abi3-matrix:
+    name: Native ABI3 Build & Py3.11–3.13 Qualification (${{ matrix.label }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -35,7 +35,7 @@ jobs:
             maturin_args: ""
             use_zig: false
           - label: macos-arm64
-            os: macos-15
+            os: macos-latest
             maturin_args: ""
             use_zig: false
     steps:
@@ -58,7 +58,7 @@ jobs:
       - name: Build pure-Python base wheel
         run: uv build --wheel --out-dir wheelhouse
 
-      - name: Build native cp311-abi3 companion wheel (Linux with zig manylinux_2_28)
+      - name: Build single native cp311-abi3 companion wheel (Linux with pinned ziglang manylinux_2_28)
         if: matrix.use_zig
         working-directory: python/kaiwen-gateway-native
         run: |
@@ -67,7 +67,7 @@ jobs:
             ${{ matrix.maturin_args }} \
             --out ../../wheelhouse
 
-      - name: Build native cp311-abi3 companion wheel (Windows / macOS)
+      - name: Build single native cp311-abi3 companion wheel (Windows / macOS)
         if: ${{ !matrix.use_zig }}
         working-directory: python/kaiwen-gateway-native
         shell: bash
@@ -76,74 +76,38 @@ jobs:
             --release --locked \
             --out ../../wheelhouse
 
-      - name: List built wheelhouse artifacts
-        shell: bash
-        run: ls -la wheelhouse
-
-      - name: Upload wheelhouse artifact (single cp311-abi3 wheel reused across Python 3.11–3.13)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: wheelhouse-${{ matrix.label }}
-          path: wheelhouse/*.whl
-          if-no-files-found: error
-          retention-days: 7
-
-  test-native-abi3:
-    name: Native ABI3 Qualification (${{ matrix.label }}, Python ${{ matrix.python-version }})
-    needs: build-native-wheel
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        label: [linux-x86_64, linux-aarch64, windows-x86_64, macos-arm64]
-        python-version: ["3.11", "3.12", "3.13"]
-        include:
-          - label: linux-x86_64
-            os: ubuntu-latest
-          - label: linux-aarch64
-            os: ubuntu-24.04-arm
-          - label: windows-x86_64
-            os: windows-latest
-          - label: macos-arm64
-            os: macos-15
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-
-      - name: Set up uv and Python ${{ matrix.python-version }}
-        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
-        with:
-          version: "0.11.33"
-          python-version: ${{ matrix.python-version }}
-
-      - name: Download pre-built cp311-abi3 wheelhouse (not rebuilt per Python version)
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          name: wheelhouse-${{ matrix.label }}
-          path: wheelhouse
-
-      - name: Run clean-environment wheel inspection and offline installation matrix
+      - name: Record immutable wheel inventory and SHA-256 digests
         shell: bash
         run: |
-          uv run --no-project --python "${{ matrix.python-version }}" \
-            python tools/verify_gw2_3b_native_packaging.py \
-            --wheelhouse wheelhouse
+          ls -la wheelhouse
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum wheelhouse/*.whl
+          else
+            shasum -a 256 wheelhouse/*.whl
+          fi
 
-      - name: Run native-required GW2.3-A test suite against installed cp311-abi3 wheel
+      - name: Test the SAME cp311-abi3 wheel across CPython 3.11, 3.12, and 3.13
         shell: bash
         env:
           KAIWEN_REQUIRE_NATIVE: "1"
         run: |
-          uv venv --python "${{ matrix.python-version }}" .native-test-venv
-          if [ -f .native-test-venv/Scripts/python.exe ]; then
-            VPY=.native-test-venv/Scripts/python.exe
-          else
-            VPY=.native-test-venv/bin/python
-          fi
-          uv pip install --python "$VPY" --no-index --find-links wheelhouse \
-            kaiwen-gateway==0.1.0b2 kaiwen-gateway-native==0.1.0b2
-          uv pip install --python "$VPY" pytest==9.2.0
-          "$VPY" -m pytest tests/test_gw2_3a_native_backend.py -v
+          for PYVER in 3.11 3.12 3.13; do
+            echo "=== Qualifying single cp311-abi3 wheel on Python ${PYVER} ==="
+            uv python install "${PYVER}"
+            uv run --no-project --python "${PYVER}" \
+              python tools/verify_gw2_3b_native_packaging.py \
+              --wheelhouse wheelhouse
+            VENV_DIR=".native-test-venv-${PYVER}"
+            uv venv --python "${PYVER}" "${VENV_DIR}"
+            if [ -f "${VENV_DIR}/Scripts/python.exe" ]; then
+              VPY="${VENV_DIR}/Scripts/python.exe"
+            else
+              VPY="${VENV_DIR}/bin/python"
+            fi
+            uv pip install --python "${VPY}" --no-index --find-links wheelhouse \
+              kaiwen-gateway==0.1.0b2 kaiwen-gateway-native==0.1.0b2
+            uv pip install --python "${VPY}" pytest==9.2.0
+            "${VPY}" -c "import sys; print('Testing on:', sys.version); assert f'{sys.version_info.major}.{sys.version_info.minor}' == '${PYVER}'"
+            "${VPY}" -m pytest tests/test_gw2_3a_native_backend.py -v
+            rm -rf "${VENV_DIR}"
+          done
