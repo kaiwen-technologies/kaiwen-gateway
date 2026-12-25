@@ -406,6 +406,7 @@ struct TelemetryCounters {
 struct DrainCoordinatorState {
     drain_state: InstanceDrainState,
     supervisors: HashMap<ConnectionId, ManagedEntry>,
+    retired_supervisors_total: u64,
     report: Option<DrainReport>,
     drain_error: Option<CoreError>,
     counters: TelemetryCounters,
@@ -416,6 +417,7 @@ impl DrainCoordinatorState {
         Self {
             drain_state: InstanceDrainState::Accepting,
             supervisors: HashMap::new(),
+            retired_supervisors_total: 0,
             report: None,
             drain_error: None,
             counters: TelemetryCounters::default(),
@@ -943,6 +945,117 @@ impl InstanceDrainCoordinator {
         supervisor.start_workers(count)
     }
 
+    /// Current number of supervisors retained in coordinator inventory (live, closing,
+    /// unresolved, or not-yet-retired). Distinct from lifetime `admissions_accepted`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn managed_connection_count(&self) -> Result<usize, CoreError> {
+        let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        Ok(guard.supervisors.len())
+    }
+
+    /// Cumulative number of cleanly closed supervisors retired from coordinator inventory.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn retired_connection_count(&self) -> Result<u64, CoreError> {
+        let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        Ok(guard.retired_supervisors_total)
+    }
+
+    /// Targeted `O(1)` retirement of a specific managed call supervisor when cleanly closed.
+    ///
+    /// Retires the entry from coordinator inventory **only** when ALL of the following hold:
+    /// 1. The coordinator is still in [`InstanceDrainState::Accepting`] (never hides an entry from
+    ///    an in-flight or completed drain snapshot).
+    /// 2. The entry stored under `supervisor.connection_id()` matches the exact `Arc` instance
+    ///    (`Arc::ptr_eq`), preventing stale or foreign handles from retiring a newer supervisor.
+    /// 3. `supervisor.is_cleanly_closed_and_released()` is `true` (`Closed` + `ConfirmedClean` +
+    ///    verified lease release + zero unresolved obligations).
+    ///
+    /// Terminal telemetry is recorded at most once under `L1` and emitted to [`TelemetrySink`]
+    /// strictly **after** releasing `L1`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn retire_closed_connection(
+        &self,
+        supervisor: &Arc<ConnectionSupervisor>,
+    ) -> Result<bool, CoreError> {
+        self.retire_if_matching(supervisor.connection_id(), |managed| {
+            matches!(managed, ManagedSupervisor::Call(current) if Arc::ptr_eq(current, supervisor))
+        })
+    }
+
+    /// Targeted `O(1)` retirement of a specific managed principal supervisor when cleanly closed.
+    ///
+    /// Enforces the exact same eligibility, ownership-identity (`Arc::ptr_eq`), drain-linearization,
+    /// and lock-free telemetry emission invariants as [`Self::retire_closed_connection`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn retire_closed_principal_connection(
+        &self,
+        supervisor: &Arc<PrincipalConnectionSupervisor>,
+    ) -> Result<bool, CoreError> {
+        self.retire_if_matching(supervisor.connection_id(), |managed| {
+            matches!(managed, ManagedSupervisor::Principal(current) if Arc::ptr_eq(current, supervisor))
+        })
+    }
+
+    fn retire_if_matching<F>(
+        &self,
+        conn_id: &ConnectionId,
+        matches_instance: F,
+    ) -> Result<bool, CoreError>
+    where
+        F: FnOnce(&ManagedSupervisor) -> bool,
+    {
+        let (retired, event) = {
+            let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+            if guard.drain_state != InstanceDrainState::Accepting {
+                return Ok(false);
+            }
+            let eligible = guard.supervisors.get(conn_id).is_some_and(|entry| {
+                matches_instance(&entry.supervisor)
+                    && entry.supervisor.is_cleanly_closed_and_released()
+            });
+            if !eligible {
+                return Ok(false);
+            }
+            let mut emitted = None;
+            if let Some(mut entry) = guard.supervisors.remove(conn_id) {
+                if !entry.telemetry_recorded {
+                    if let Ok(Some(outcome)) = entry.supervisor.outcome() {
+                        record_terminal_outcome(&mut guard.counters, &outcome);
+                        entry.telemetry_recorded = true;
+                        emitted = Some(TelemetryEvent::ConnectionTerminated {
+                            state: outcome.state(),
+                            reason: outcome.reason(),
+                            confirmation: outcome.termination_confirmation(),
+                        });
+                    }
+                }
+                guard.retired_supervisors_total = guard.retired_supervisors_total.saturating_add(1);
+                (true, emitted)
+            } else {
+                (false, None)
+            }
+        };
+
+        if let Some(ev) = event {
+            self.emit_telemetry(ev);
+        }
+        Ok(retired)
+    }
+
     /// Prune cleanly `Closed` + `ConfirmedClean` + released supervisors from coordinator inventory
     /// while `Accepting` (keeps memory bounded and records terminal telemetry at most once).
     ///
@@ -983,6 +1096,9 @@ impl InstanceDrainCoordinator {
             for id in to_remove {
                 guard.supervisors.remove(&id);
             }
+            guard.retired_supervisors_total = guard
+                .retired_supervisors_total
+                .saturating_add(u64::try_from(count).unwrap_or(u64::MAX));
             (count, events)
         };
 
@@ -1015,7 +1131,9 @@ impl InstanceDrainCoordinator {
                     }
                 }
             }
-            guard.supervisors.remove(conn_id);
+            if guard.supervisors.remove(conn_id).is_some() {
+                guard.retired_supervisors_total = guard.retired_supervisors_total.saturating_add(1);
+            }
         }
         emitted
     }

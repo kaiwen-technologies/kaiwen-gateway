@@ -575,3 +575,66 @@ async fn gw22d_subprocess_qual_server_clean_shutdown_all_inventories() {
     );
     drop(ws);
 }
+
+/// WP-03 / WP-05 regression: Completed clean WebSocket sessions must be retired from
+/// `InstanceDrainCoordinator` while `Accepting` so managed inventory stays bounded to live
+/// connections and idle drain observes `initial_connections == 0` (not lifetime admissions).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn gw22d_r2_completed_ws_sessions_do_not_accumulate_in_coordinator() {
+    let limits = TransportResourceLimits {
+        max_concurrent_http_connections: 32,
+        max_pending_handshakes: 16,
+        max_concurrent_auth_operations: 16,
+        ..TransportResourceLimits::default()
+    };
+    let srv = spawn_qual_server(16, 16, limits).await;
+
+    for i in 0..20 {
+        let tok = issue_token(
+            "t-retire",
+            &format!("c-retire-{i}"),
+            &format!("jti-retire-{i}"),
+            120.0,
+            QUAL_TEST_SECRET,
+        );
+        let mut ws = connect_and_read_ready(srv.addr, &tok)
+            .await
+            .expect("connect");
+        ws.send(Message::Text(r#"{"event":"call.start"}"#.into()))
+            .await
+            .unwrap();
+        let _ = ws.next().await.unwrap().unwrap();
+        ws.send(Message::Text(r#"{"event":"call.end"}"#.into()))
+            .await
+            .unwrap();
+        let _ = ws.next().await.unwrap().unwrap();
+        ws.send(Message::Text(r#"{"event":"session.end"}"#.into()))
+            .await
+            .unwrap();
+        let _ = ws.next().await;
+    }
+
+    // Wait for all teardown ops to settle.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    while (srv.ingress.active_ws_tasks() > 0 || srv.ingress.in_flight_teardown_operations() > 0)
+        && tokio::time::Instant::now() < deadline
+    {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    srv.shutdown.trigger();
+    let outcome = tokio::time::timeout(Duration::from_secs(5), srv.join)
+        .await
+        .expect("shutdown watchdog")
+        .expect("join")
+        .expect("serve");
+    match outcome {
+        ShutdownOutcome::Clean { report, .. } => {
+            assert_eq!(
+                report.initial_connections, 0,
+                "cleanly closed WebSocket sessions must be retired before idle drain"
+            );
+        }
+        other => panic!("expected Clean shutdown, got {other:?}"),
+    }
+}

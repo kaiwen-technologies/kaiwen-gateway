@@ -207,12 +207,19 @@ async fn run_server() -> ExitCode {
             let trimmed = cmd.trim();
             if trimmed == "METRICS" {
                 let snap = stdin_coord.admission_snapshot().ok();
-                let active_leases = snap.as_ref().map_or(0, |s| s.active_connections);
-                let active_calls_len = stdin_calls.len().unwrap_or(0);
+                let active_leases = snap.as_ref().map(|s| s.active_connections);
+                let active_calls_len = stdin_calls.len().ok();
+                let telem = stdin_coord.telemetry_snapshot().ok();
+                let managed_supervisors = stdin_coord.managed_connection_count().ok();
+                let retired_supervisors = stdin_coord.retired_connection_count().ok();
                 let payload = serde_json::json!({
                     "active_leases": active_leases,
                     "active_calls": active_calls_len,
                     "active_ws_tasks": stdin_ingress.active_ws_tasks(),
+                    "managed_supervisors": managed_supervisors,
+                    "lifetime_admissions": telem.as_ref().map(|t| t.admissions_accepted),
+                    "retired_supervisors": retired_supervisors,
+                    "unresolved_connections": telem.as_ref().map(|t| t.unresolved_connections),
                     "in_flight_auth_ops": stdin_ingress.in_flight_auth_operations(),
                     "in_flight_teardown_ops": stdin_ingress.in_flight_teardown_operations(),
                     "available_http_permits": stdin_ingress.available_http_connection_permits(),
@@ -252,10 +259,17 @@ async fn run_server() -> ExitCode {
             finished_at.duration_since(t0).as_secs_f64() * 1000.0
         });
 
-    let remaining_calls = active_calls.len().unwrap_or(usize::MAX);
+    let remaining_calls = active_calls.len().ok();
     let remaining_leases = coord
         .admission_snapshot()
-        .map_or(usize::MAX, |s| s.active_connections);
+        .ok()
+        .map(|s| s.active_connections);
+    let managed_supervisors = coord.managed_connection_count().ok();
+    let retired_supervisors = coord.retired_connection_count().ok();
+    let lifetime_admissions = coord
+        .telemetry_snapshot()
+        .ok()
+        .map(|t| t.admissions_accepted);
 
     let status_json = match &outcome {
         ShutdownOutcome::Clean {
@@ -265,6 +279,9 @@ async fn run_server() -> ExitCode {
             "status": "clean",
             "total_shutdown_ms": total_shutdown_ms,
             "initial_connections": report.initial_connections,
+            "managed_supervisors": managed_supervisors,
+            "lifetime_admissions": lifetime_admissions,
+            "retired_supervisors": retired_supervisors,
             "force_closed": report.force_closed,
             "unresolved_connections": report.unresolved_connections,
             "http_unreconciled": http_teardown.tasks_unreconciled,
@@ -285,6 +302,9 @@ async fn run_server() -> ExitCode {
             "status": "unresolved",
             "total_shutdown_ms": total_shutdown_ms,
             "initial_connections": report.initial_connections,
+            "managed_supervisors": managed_supervisors,
+            "lifetime_admissions": lifetime_admissions,
+            "retired_supervisors": retired_supervisors,
             "force_closed": report.force_closed,
             "unresolved_connections": report.unresolved_connections,
             "http_unreconciled": http_teardown.tasks_unreconciled,

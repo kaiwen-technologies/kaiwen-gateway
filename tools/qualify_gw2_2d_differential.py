@@ -1556,7 +1556,14 @@ async def run_differential(output_path: Path) -> dict[str, Any]:
 
 
 def main() -> int:
-    report = asyncio.run(run_differential(DEFAULT_OUTPUT))
+    import argparse
+
+    parser = argparse.ArgumentParser(
+        description="GW2.2-D cross-implementation differential harness"
+    )
+    parser.add_argument("--output", type=str, default=str(DEFAULT_OUTPUT))
+    args = parser.parse_args()
+    report = asyncio.run(run_differential(Path(args.output)))
     print(
         f"Differential qualification_passed={report['qualification_passed']} "
         f"(total={report['total_cases']}):"
