@@ -1,9 +1,9 @@
 # KAIWEN GATEWAY — GW2.3 Native Python Integration, Packaging & D10 Decision Packet
 
-> **Document Status:** `PROPOSED DESIGN — NOT IMPLEMENTED`  
+> **Document Status:** `SCOPED GW2.3 DESIGN — APPROVED FOR GW2.3-A/B/C EXECUTION`  
 > **Baseline `main`:** `936473a3b537649340c92aa8d3e296012e3a2c39` (`GW2.2` experimental synthetic transport pilot closed via `PR #107`)  
 > **Authoritative Production Runtime:** Python `kaiwen-gateway==0.1.0b2` (`dependencies = []`, pure Python)  
-> **Governance Status:** [`ADR-0012`](../decisions/0012-python-rust-compatibility-and-ffi-migration.md) and [`ADR-0013`](../decisions/0013-cryptographic-policy-and-pqc-readiness.md) remain **`Proposed`**. No `PyO3`, `maturin`, FFI code, or packaging changes are authorized until explicit maintainer approval of `D02` and `D10`.
+> **Governance Status:** [`ADR-0012`](../decisions/0012-python-rust-compatibility-and-ffi-migration.md) (broader stateful/transport migration) and [`ADR-0013`](../decisions/0013-cryptographic-policy-and-pqc-readiness.md) remain **`Proposed`**. Scoped maintainer authorization covers **only** `D02` companion packaging (`kaiwen-gateway` pure Python + optional `kaiwen-gateway-native`), `D10` PyO3/Maturin category qualification (exact versions audited in WP-01), stateless `GW2.3-A/B/C` FFI, and explicit `python`/`native` backend selection (no `auto` mode).
 
 ---
 
@@ -61,21 +61,21 @@ Bind **only** existing, verified stateless functions in `crates/kaiwen-core` —
 
 | Python Public API (`kaiwen_gateway.core`) | Rust `kaiwen-core` Target | Input Types & Bounds | Return Type |
 | :--- | :--- | :--- | :--- |
-| `validate_tenant_id(value)` | `identity::TenantId::new(&str)` | `str` (<= 128 ASCII chars, `IDENTITY_ID_PATTERN`) | `str` (normalized/validated) |
-| `validate_connection_id(value)` | `identity::ConnectionId::new(&str)` | `str` (<= 128 ASCII chars, `IDENTITY_ID_PATTERN`) | `str` |
-| `validate_call_id(value)` | `identity::CallId::new(&str)` | `str` (<= 128 ASCII chars, `IDENTITY_ID_PATTERN`) | `str` |
-| `validate_principal_id(value)` | `identity::PrincipalId::new(&str)` | `str` (<= 128 ASCII chars, `IDENTITY_ID_PATTERN`) | `str` |
-| `validate_provider_id(value)` | `identity::ProviderId::new(&str)` | `str` (<= 128 ASCII chars, `IDENTITY_ID_PATTERN`) | `str` |
-| `validate_provider_call_ref(value)` | `identity::ProviderCallRef::new(&str)` | `str` (<= 256 ASCII chars, `PROVIDER_CALL_REF_PATTERN`) | `str` |
-| `validate_scope(value)` | `identity::PermissionScope::new(&str)` | `str` (<= 128 ASCII chars, `SCOPE_NAME_PATTERN`) | `str` |
-| `validate_scopes(values)` | `identity::ScopeSet::from_iter(...)` | `Sequence[str]` (<= `MAX_ALLOWED_SCOPES`, bounded len) | `tuple[str, ...]` (sorted, deduplicated) |
-| `validate_module_id(value)` | `registry::ModuleId::new(&str)` | `str` (`MODULE_ID_PATTERN`) | `str` |
-| `validate_contract_version(version)` | `kaiwen_core::is_supported_contract_version(&str)` | `str` | `str` |
-| `validate_core_config(raw)` | `config::CoreConfig::from_mapping(...)` | `Mapping[str, Any]` (strict known keys, bounded size) | Normalized dict / `CoreConfig` fields |
+| `validate_tenant_id(value)` | `identity::TenantId::new` | `str \| TenantId` (`1..=64` ASCII, `IDENTITY_ID_PATTERN`) | `str` |
+| `validate_connection_id(value)` | `identity::ConnectionId::new` | `str \| ConnectionId` (`1..=64` ASCII, `IDENTITY_ID_PATTERN`) | `str` |
+| `validate_call_id(value)` | `identity::CallId::new` | `str \| CallId` (`1..=64` ASCII, `IDENTITY_ID_PATTERN`) | `str` |
+| `validate_principal_id(value)` | `identity::PrincipalId::new` | `str \| PrincipalId` (`1..=64` ASCII, `IDENTITY_ID_PATTERN`) | `str` |
+| `validate_provider_id(value)` | `identity::ProviderId::new` | `str \| ProviderId` (`1..=64` ASCII, `IDENTITY_ID_PATTERN`) | `str` |
+| `validate_provider_call_ref(value)` | `identity::ProviderCallRef::new` | `str \| None` (`1..=128` ASCII, `PROVIDER_CALL_REF_PATTERN`) | `str \| None` |
+| `validate_scope(value, *, field_name=...)` | `identity::PermissionScope::new` | `str \| PermissionScope` (`1..=64` ASCII, `SCOPE_NAME_PATTERN`) | `str` |
+| `validate_scopes(values, *, field_name=...)` | `identity::ScopeSet::from_strs` | `Iterable[str \| PermissionScope]` (`<= 64` raw items, rejects `str`/`bytes`/`Mapping`) | `frozenset[str]` |
+| `validate_module_id(value)` | `registry::ModuleId::new` | `str` (`1..=64` lowercase ASCII, `MODULE_ID_PATTERN`) | `str` |
+| `validate_contract_version(version, *, module_id=None)` | `registry::validate_contract_version` | `str` (`{"1.0"}`; empty/whitespace -> `InvalidModuleDescriptorError`) | `str` |
+| `validate_core_config(config)` / `CoreConfig.from_mapping(data)` | `config::validate_core_config` / `config::CoreConfig::from_mapping` | `CoreConfig` or `Mapping[str, object]` (known keys, `1..=10_000`, no `bool` as `int`) | `CoreConfig` |
 
 ### FFI Safety & Behavioral Contracts
 - **Ownership Model:** Strictly copy-in / copy-out immutable primitives (`&str` -> validated `String` / `Vec<String>` / structured fields). Zero long-lived Rust heap objects or borrowed Python object references retained across calls.
-- **Input Bounds (Pre-Allocation):** Reject non-`str` / `bool` (Python `isinstance(True, int)` trap!) and oversized inputs before cloning into Rust heap allocations (e.g., hard cap `MAX_FFI_STRING_BYTES = 4096`, `MAX_FFI_MAPPING_ENTRIES = 64`, `MAX_FFI_SCOPE_ITEMS = 128`).
+- **Input Bounds (Pre-Allocation):** Inspect Python object type (`PyBool` rejected before `int` extraction!) and byte/sequence length BEFORE cloning into Rust heap allocations (`MAX_FFI_STRING_BYTES = 4096`, `MAX_FFI_MAPPING_ENTRIES = 64`, `MAX_ALLOWED_SCOPES = 64` with `islice(..., 65)`). Handle lone surrogates cleanly without leaking `UnicodeEncodeError`.
 - **Exact Error Mapping:** Map `CoreError` variants deterministically to existing Python exception classes in `kaiwen_gateway.core.exceptions` (`CoreConfigurationError`, `InvalidIdentityError`, `InvalidScopeError`, `InvalidModuleIdError`, `UnsupportedContractVersionError`), preserving secret-safe messages (no raw unknown keys or caller-controlled secrets leaked).
 - **Panic Containment:** Every `#[pyfunction]` wraps Rust execution in `std::panic::catch_unwind(AssertUnwindSafe(...))` and translates any unexpected panic into `RuntimeError("kaiwen native backend internal panic")` — **never unwind across FFI**.
 - **GIL Policy:** Sub-microsecond stateless string/config validations run **with the GIL held** (releasing/reacquiring the GIL for nanosecond validations adds net overhead and risks dangling `&str` borrows); any future compute-heavy or blocking FFI call MUST extract owned Rust inputs first and release the GIL via `py.allow_threads(...)`.
@@ -85,18 +85,19 @@ Bind **only** existing, verified stateless functions in `crates/kaiwen-core` —
 
 ## 4. Native Backend Selection Contract (§12)
 
-### Selection Modes (Explicit, Deterministic)
+### Selection Modes (Explicit, Deterministic — No `auto` Mode in GW2.3)
 1. **`python` (Default):** Pure-Python implementation. Always available; zero native imports attempted.
-2. **`native` (Explicit Opt-In):** Requires `_kaiwen_gateway_native` to be installed, ABI-compatible, and initialized. Fails closed with a typed exception if unavailable or incompatible — **never silently falls back to Python**.
-3. **`auto` (Optional Opt-In Only if Explicitly Configured):** Uses native backend when installed and contract-compatible; falls back to Python **only** when the native package is not installed (`ModuleNotFoundError`). Incompatible versions or initialization failures still fail closed (never silently hide broken installations).
+2. **`native` (Explicit Opt-In):** Requires `_kaiwen_gateway_native` to be installed, ABI-compatible, and initialized. Fails closed with a typed exception if unavailable, incompatible, or broken — **never silently falls back to Python**.
+
+*(Note: Automatic backend selection (`auto`) is explicitly excluded from GW2.3.)*
 
 ### Strict 4-Way Failure Taxonomy
-| Failure Category | Behavior in `python` | Behavior in `native` | Behavior in `auto` |
-| :--- | :--- | :--- | :--- |
-| **1. Native module unavailable (`ModuleNotFoundError`)** | N/A | Raise `NativeBackendUnavailableError` (fail closed) | Select `python` backend; record `reason="not_installed"` in diagnostic info |
-| **2. Native module incompatible (ABI / `CORE_CONTRACT_VERSION` mismatch)** | N/A | Raise `NativeBackendIncompatibleError` (fail closed) | Raise `NativeBackendIncompatibleError` (fail closed — never silently mask version skew) |
-| **3. Native module initialization failure (`ImportError` / loader error)** | N/A | Raise `NativeBackendLoadError` (fail closed) | Raise `NativeBackendLoadError` (fail closed) |
-| **4. Native execution failure (validation error or internal panic)** | N/A | Propagate exact Python `CoreError` subclass (or `RuntimeError` on panic) | Propagate exact exception — **NEVER retry in Python** |
+| Failure Category | Behavior in `python` | Behavior in `native` |
+| :--- | :--- | :--- |
+| **1. Native module unavailable (`ModuleNotFoundError`)** | N/A | Raise `NativeBackendUnavailableError` (fail closed) |
+| **2. Native module incompatible (ABI / `CORE_CONTRACT_VERSION` mismatch)** | N/A | Raise `NativeBackendIncompatibleError` (fail closed) |
+| **3. Native module initialization / missing symbol failure (`ImportError` / loader error)** | N/A | Raise `NativeBackendLoadError` (fail closed) |
+| **4. Native execution failure (validation error or internal panic)** | N/A | Propagate exact Python `CoreError` subclass (or `RuntimeError` on panic) — **NEVER retry in Python** |
 
 ### Non-Negotiable Safety Rules
 - **No silent cross-backend retry:** A failed or partially executed call MUST NEVER be silently retried on the other backend.
@@ -132,7 +133,7 @@ Bind **only** existing, verified stateless functions in `crates/kaiwen-core` —
 Reuse frozen [`tests/fixtures/gw0_golden_v1.json`](../../tests/fixtures/gw0_golden_v1.json) and extend with FFI-specific edge cases. Every case validates **both** Python and Native independently against an explicit expected outcome before comparing them — **matching failures MUST NEVER count as parity**:
 1. **Valid inputs:** All GW0 positive config, identity, scope, module-ID, and contract-version vectors.
 2. **Invalid inputs:** All GW0 negative vectors (bad patterns, unknown config keys, out-of-range limits, `tenant > global`, invalid modes).
-3. **Boundary values:** Exact max lengths (`64`, `128`, `256`), `MAX_CONFIGURED_CONNECTIONS` (`10,000`), `MAX_ALLOWED_SCOPES`, empty collections.
+3. **Boundary values:** Exact max lengths (`64` for IDs/scopes/instance/module, `128` for `provider_call_ref`), `MAX_CONFIGURED_CONNECTIONS` (`10,000`), `MAX_ALLOWED_SCOPES` (`64`), empty collections.
 4. **Unicode & encoding:** Non-ASCII lookalikes, NUL bytes (`\x00`), surrogate/invalid UTF-8 edge cases, trailing newlines (`\n`).
 5. **Oversized inputs:** `>4096` byte strings, `>64` config keys, `>128` scopes (verify fast rejection without large Rust allocations).
 6. **Exact exception mapping:** Verify exact Python exception class (`CoreConfigurationError`, `InvalidIdentityError`, etc.) and secret-safe message invariants.
@@ -152,11 +153,11 @@ Reuse frozen [`tests/fixtures/gw0_golden_v1.json`](../../tests/fixtures/gw0_gold
 
 > **Status:** Proposal only — **NO dependencies added to `Cargo.toml` or `pyproject.toml`.**
 
-### Proposed Native Binding Stack
-| Component | Role | Proposed Version (Pin at Implementation) | License | Build vs. Runtime |
+### Proposed Native Binding Stack (Exact Versions Audited in WP-01, Not Pre-Approved)
+| Component | Role | Upstream Candidate Audited (`2026-12-25`) | License | Build vs. Runtime |
 | :--- | :--- | :--- | :--- | :--- |
-| **`pyo3`** | Rust-to-Python FFI bindings | `0.24.x` *(latest audited 0.24 release at GW2.3-A start; verify exact crates.io version & advisories before pinning)* | `MIT OR Apache-2.0` | Runtime dep of **`crates/kaiwen-python` ONLY** (`features = ["extension-module", "abi3-py311"]`, `default-features = false` where feasible) |
-| **`maturin`** | PEP 517 native wheel builder | `1.8.x` *(pinned in companion `pyproject.toml` `[build-system]` and CI)* | `MIT OR Apache-2.0` | **Build-time ONLY** (zero runtime footprint) |
+| **`pyo3`** | Rust-to-Python FFI bindings | `0.30.1` *(latest stable on crates.io, `yanked = false`, MSRV `1.85`; subject to full WP-01 lockfile, `cargo-audit`, and `cargo-deny` qualification)* | `MIT OR Apache-2.0` | Runtime dep of **`crates/kaiwen-python` ONLY** (`default-features = false, features = ["macros", "abi3-py311"]`; optional `extension-module` enabled only for wheel builds) |
+| **`maturin`** | PEP 517 native wheel builder | `1.17.0` *(latest stable on PyPI, supports `extension-layout = "top-level"`)* | `MIT OR Apache-2.0` | **Build-time ONLY** (zero runtime footprint) |
 
 ### Transitive Dependency & Compatibility Profile
 - **Expected `pyo3` transitive graph:** `pyo3-ffi`, `pyo3-macros`, `pyo3-macros-backend`, `pyo3-build-config`, `target-lexicon`, `proc-macro2`, `quote`, `syn`, `libc`, `memoffset`/`unindent`/`indoc`/`portable-atomic`/`once_cell` (minimal feature set). All expected under `MIT` / `Apache-2.0` / `Unicode-3.0`, compatible with existing `deny.toml` allowlist. Exact locked transitive audit (`cargo tree`, `cargo-audit`, `cargo-deny`) is mandatory in the GW2.3-A Draft PR before merge.
@@ -174,10 +175,10 @@ Reuse frozen [`tests/fixtures/gw0_golden_v1.json`](../../tests/fixtures/gw0_gold
 
 ---
 
-## 8. Explicit Maintainer Decisions Required Before GW2.3 Implementation
+## 8. Scoped GW2.3 Decisions Recorded & Remaining Future Decisions
 
-1. **`ADR-0012` / `D02` (Packaging & Coexistence):** Approve **Option A** (pure-Python `kaiwen-gateway` + optional `kaiwen-gateway-native` companion via `kaiwen-gateway[native]`) and accept `ADR-0012` (or specify modifications).
-2. **`D10` (Native Binding Dependencies & `unsafe` Boundary):** Approve adding `crates/kaiwen-python` with `pyo3` (`abi3-py311`) + `maturin` (build-time only), scoped `#![deny(unsafe_code)]` (zero hand-written `unsafe`) in `crates/kaiwen-python` while preserving `#![forbid(unsafe_code)]` in `kaiwen-core` and `kaiwen-transport`.
-3. **Backend Selection Policy:** Confirm `python` default, fail-closed `native` opt-in, and whether optional `auto` mode should be exposed in GW2.3-A or deferred.
-4. **Authorization Scope:** Authorize **GW2.3-A only** (stateless `kaiwen-core` validation bindings) before `GW2.3-B` (multi-OS wheel CI) and `GW2.3-C` (differential & FFI overhead qualification).
-5. **Deferred Long-Lived Daemon Policy (from GW2.2-D R2 §4):** Confirm whether `Failed/ConfirmedClean` supervisors should remain intentionally retained in `InstanceDrainCoordinator` (current accepted GW1.3-B2 contract) or be revisited in a future GW3/GW8 ADR.
+1. **`D02` (Packaging — Scoped Approval):** Separate optional native companion distribution (`kaiwen-gateway` pure Python + optional `kaiwen-gateway-native`, module `_kaiwen_gateway_native`, crate `crates/kaiwen-python`). Broader `ADR-0012` remains `Proposed`.
+2. **`D10` (Dependency Categories — Scoped Approval):** `pyo3` and `maturin` categories authorized within `crates/kaiwen-python` and companion build tooling; exact versions subject to WP-01 lockfile/advisory/license qualification. `#![forbid(unsafe_code)]` preserved in `kaiwen-core` and `kaiwen-transport`; zero hand-written `unsafe` in `crates/kaiwen-python`.
+3. **Backend Selection (Scoped Approval):** `python` (default) and `native` (explicit fail-closed opt-in) only; **`auto` mode is excluded from GW2.3**.
+4. **ABI Target:** CPython stable ABI (`abi3-py311`) with Python 3.11 minimum, validated via single-wheel multi-version tests.
+5. **Deferred Future Decisions (Not Authorized in GW2.3):** Stateful FFI migration (`GW2.4+`), `ADR-0013` cryptographic/TLS policy, package publication/release, and `Failed/ConfirmedClean` Core failure-accounting policy (`GW3`/`GW8`).
