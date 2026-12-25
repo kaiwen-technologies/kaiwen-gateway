@@ -11,8 +11,8 @@
 
 Executed against the real installed `kaiwen-gateway==0.1.0b2` (`py3-none-any`) + `kaiwen-gateway-native==0.1.0b2` (`cp311-abi3-win_amd64`, `136,669` B) wheels inside an isolated offline virtualenv (`Python 3.12.13`, Windows 11 x86_64, 12 logical cores).
 
-- **Independent Oracle Validation (`67 / 67` cases, `passed = true`):**
-  - `EXACT_PARITY`: **52**
+- **Independent Oracle Validation (`71 / 71` cases, including all 4 frozen GW0 negative identity vectors, `passed = true`):**
+  - `EXACT_PARITY`: **56**
   - `SEMANTIC_PARITY`: **13**
   - `DOCUMENTED_INTENTIONAL_DIFFERENCE`: **2** (`inv_config_unknown_key` and `inv_config_lying_mapping`: Rust omits raw unknown key names for secret-safety)
   - `UNEXPECTED_DIFFERENCE`: **0** | `EXECUTION_FAILURE`: **0** | `UNVERIFIED`: **0**
@@ -25,7 +25,7 @@ Executed against the real installed `kaiwen-gateway==0.1.0b2` (`py3-none-any`) +
 - **Attempted Operations:** **`160,000`** (`120,000` sequential mixed valid/invalid/boundary + `40,000` 8-thread concurrent `ThreadPoolExecutor` calls)
 - **Accounting:** `expected_successes = 92,000`, `expected_rejections = 68,000`, **`unexpected_failures = 0`**
 - **Subprocess Lifecycle (`Py_FinalizeEx`):** **`10 / 10`** clean exits (`rc = 0`)
-- **Throughput & Resource Profile:** `43,075.5 ops/s` (`3.714 s` elapsed), `threads_active = 1` post-run, `start_rss_mb = 29.082 MB` -> `end_rss_mb = 29.672 MB` -> `peak_rss_mb = 29.707 MB` (`+0.59 MB` across 160,000 FFI calls + thread pool).
+- **Throughput & Resource Profile:** `22,302.2 ops/s` (`7.174 s` elapsed), `threads_active = 1` post-run, `start_rss_mb = 29.180 MB` -> `end_rss_mb = 29.762 MB` -> `peak_rss_mb = 29.797 MB` (`+0.582 MB` across 160,000 FFI calls + thread pool).
 - *(Scope note: Stateless FFI stress qualification proves stateless binding safety only — it does NOT claim stateful Gateway lifecycle safety.)*
 
 ---
@@ -36,14 +36,14 @@ Executed against the real installed `kaiwen-gateway==0.1.0b2` (`py3-none-any`) +
 
 | Workload | Python p50 / p95 / p99 (`us`) | Native p50 / p95 / p99 (`us`) | Native/Python p50 Ratio |
 | :--- | :---: | :---: | :---: |
-| `validate_tenant_id` (small valid) | `1.4 / 1.6 / 2.8` (`572.8k/s`) | **`0.7 / 0.8 / 1.1`** (`1.25M/s`) | **`2.00x` faster** |
-| `validate_tenant_id` (64-char valid) | `5.1 / 7.6 / 18.9` (`161.4k/s`) | **`0.6 / 1.0 / 1.6`** (`1.32M/s`) | **`8.50x` faster** |
-| `validate_tenant_id` (5000-char invalid) | `1.4 / 3.4 / 7.0` (`446.5k/s`) | `1.7 / 4.1 / 63.4` (`285.2k/s`) | **`0.82x` (slower — exception translation overhead)** |
-| `validate_scopes` (32 valid) | `52.9 / 109.9 / 208.4` (`16.2k/s`) | **`17.5 / 19.9 / 31.1`** (`54.4k/s`) | **`3.02x` faster** |
-| `validate_scopes` (64 valid) | `163.0 / 195.7 / 290.0` (`5.8k/s`) | **`32.7 / 37.1 / 63.8`** (`29.7k/s`) | **`4.99x` faster** |
-| `core_config_from_mapping` (full 5 keys) | `5.8 / 6.3 / 9.1` (`158.2k/s`) | `6.9 / 7.4 / 9.7` (`132.1k/s`) | **`0.84x` (slower — dict->BTreeMap + `CoreConfig` re-init)** |
-| `core_config_from_mapping` (invalid bool) | `7.3 / 7.6 / 8.3` (`130.6k/s`) | **`4.7 / 5.2 / 104.6`** (`144.6k/s`) | **`1.55x` faster** |
-| `validate_core_config` (instance) | `1.6 / 1.7 / 1.8` (`536.0k/s`) | `2.0 / 2.3 / 2.6` (`426.1k/s`) | **`0.80x` (slower — 5-field FFI crossing cost)** |
+| `validate_tenant_id` (small valid) | `2.7 / 3.1 / 4.2` (`86.4k/s`) | **`1.1 / 1.2 / 1.5`** (`179.9k/s`) | **`2.455x` faster** |
+| `validate_tenant_id` (64-char valid) | `9.3 / 10.3 / 19.6` (`28.2k/s`) | **`0.9 / 1.0 / 1.2`** (`261.7k/s`) | **`10.333x` faster** |
+| `validate_tenant_id` (5000-char invalid) | `2.9 / 3.4 / 5.0` (`87.8k/s`) | `4.3 / 6.8 / 132.8` (`40.4k/s`) | **`0.674x` (slower — exception translation overhead)** |
+| `validate_scopes` (32 valid) | `89.9 / 181.1 / 5683.2` (`3.3k/s`) | **`18.9 / 21.0 / 98.8`** (`17.3k/s`) | **`4.757x` faster** |
+| `validate_scopes` (64 valid) | `179.3 / 2170.3 / 3886.9` (`2.7k/s`) | **`34.8 / 41.6 / 926.1`** (`18.3k/s`) | **`5.152x` faster** |
+| `core_config_from_mapping` (full 5 keys) | `6.4 / 7.2 / 9.9` (`108.0k/s`) | `7.6 / 8.5 / 13.0` (`93.9k/s`) | **`0.842x` (slower — dict->BTreeMap + `CoreConfig` re-init)** |
+| `core_config_from_mapping` (invalid bool) | `8.1 / 9.0 / 13.7` (`109.1k/s`) | **`5.3 / 7.9 / 124.7`** (`120.8k/s`) | **`1.528x` faster** |
+| `validate_core_config` (instance) | `1.7 / 1.9 / 2.1` (`488.4k/s`) | `2.2 / 2.5 / 2.9` (`378.6k/s`) | **`0.773x` (slower — 5-field FFI crossing cost)** |
 
 ---
 

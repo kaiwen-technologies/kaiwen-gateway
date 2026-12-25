@@ -105,9 +105,11 @@ def evaluate_endpoint(
             errs.append(
                 f"{expected_backend}: expected success but raised {obs.exc_type}({obs.exc_msg!r})"
             )
-        elif obs.value != exp.expected_value:
+        elif type(obs.value) is not type(exp.expected_value) or obs.value != exp.expected_value:
             errs.append(
-                f"{expected_backend}: expected value {exp.expected_value!r}, got {obs.value!r}"
+                f"{expected_backend}: expected value {exp.expected_value!r} "
+                f"({type(exp.expected_value).__name__}), got {obs.value!r} "
+                f"({type(obs.value).__name__})"
             )
     else:
         if obs.ok:
@@ -322,9 +324,12 @@ def build_differential_corpus() -> list[
         ]
     )
 
-    # 2. Replay frozen GW0 identity negative vectors.
-    for idx, vec in enumerate(gw0.get("invalid_identity_vectors", [])):
-        val = vec["value"]
+    # 2. Replay frozen GW0 negative identity vectors (fail closed if schema missing/empty).
+    neg_vectors = gw0["negative_vectors"]["invalid_identities"]
+    assert isinstance(neg_vectors, list) and len(neg_vectors) > 0, (
+        "GW0 fixture missing non-empty negative_vectors.invalid_identities"
+    )
+    for idx, val in enumerate(neg_vectors):
         cases.append(
             (
                 f"gw0_invalid_identity_{idx}",
@@ -581,7 +586,7 @@ def build_differential_corpus() -> list[
 
 def _rss_mb() -> tuple[float, float]:
     """Return (rss_mb, peak_rss_mb) for current process."""
-    if os.name == "nt":
+    if sys.platform == "win32":
 
         class _PMC(ctypes.Structure):
             _fields_ = [
@@ -613,6 +618,14 @@ def _rss_mb() -> tuple[float, float]:
             return round(pmc.WorkingSetSize / (1024 * 1024), 3), round(
                 pmc.PeakWorkingSetSize / (1024 * 1024), 3
             )
+    else:
+        import resource
+
+        ru = resource.getrusage(resource.RUSAGE_SELF)
+        # macOS reports ru_maxrss in bytes; Linux reports KiB.
+        divisor = (1024 * 1024) if sys.platform == "darwin" else 1024
+        rss = round(ru.ru_maxrss / divisor, 3)
+        return rss, rss
     return 0.0, 0.0
 
 
