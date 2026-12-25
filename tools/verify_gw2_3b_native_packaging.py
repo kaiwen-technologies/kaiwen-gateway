@@ -1,16 +1,18 @@
 """Clean-environment wheel inspection and installation qualification for GW2.3-B.
 
 Verifies:
-1. Base `kaiwen-gateway` wheel is pure Python (`py3-none-any`, zero runtime deps).
+1. Base `kaiwen-gateway` wheel is pure Python (`py3-none-any`) with zero
+   unconditional runtime `Requires-Dist` dependencies in `METADATA`.
 2. Companion `kaiwen-gateway-native` wheel has `cp311-abi3` tag, exports
    `_kaiwen_gateway_native`, does not shadow `kaiwen_gateway/`, does not ship
    `_test_trigger_panic`, and pins `kaiwen-gateway==0.1.0b2`.
 3. Isolated virtualenv offline wheelhouse installation scenarios:
    - Base package only (Python backend works; `native` fails with Unavailable).
-   - Base + native companion (default remains `python`; explicit `native` works
-     across all 10 validators; zero import side effects; clean subprocess exit).
+   - Base + native companion (zero threads spawned on import; default remains
+     `python`; explicit `native` works across representative validators).
    - Native uninstall followed by pure-Python usage.
-   - Version-mismatch / missing-symbol fail-closed enforcement.
+   (Full 10-validator, version-mismatch, and missing-symbol suites execute via
+   `KAIWEN_REQUIRE_NATIVE=1 pytest tests/test_gw2_3a_native_backend.py`.)
 """
 
 from __future__ import annotations
@@ -58,6 +60,19 @@ def inspect_wheels(wheelhouse: pathlib.Path) -> dict[str, Any]:
     assert base_whl.name.endswith("-py3-none-any.whl"), (
         f"Base wheel must remain pure Python py3-none-any, got {base_whl.name}"
     )
+    with zipfile.ZipFile(base_whl) as bzf:
+        base_meta_files = [n for n in bzf.namelist() if n.endswith(".dist-info/METADATA")]
+        assert len(base_meta_files) == 1, f"Expected 1 METADATA in base wheel: {base_meta_files}"
+        base_meta = bzf.read(base_meta_files[0]).decode("utf-8")
+        unconditional_deps = [
+            line
+            for line in base_meta.splitlines()
+            if line.startswith("Requires-Dist:") and "; extra ==" not in line
+        ]
+        assert not unconditional_deps, (
+            f"Base wheel must have zero unconditional runtime deps: {unconditional_deps}"
+        )
+
     assert "-cp311-abi3-" in native_whl.name, (
         f"Native wheel must carry cp311-abi3 tag, got {native_whl.name}"
     )
@@ -150,8 +165,11 @@ def run_clean_install_matrix(wheelhouse: pathlib.Path, python_exe: str) -> dict[
             ]
         )
         with_native_script = (
-            "import threading, _kaiwen_gateway_native as nat;"
+            "import threading;"
+            "before = threading.active_count();"
+            "import _kaiwen_gateway_native as nat;"
             "from kaiwen_gateway.core.backend import get_backend_info, get_validation_backend;"
+            "assert threading.active_count() == before;"
             "assert not hasattr(nat, '_test_trigger_panic');"
             "py_be = get_validation_backend();"
             "assert py_be.backend_name == 'python';"
