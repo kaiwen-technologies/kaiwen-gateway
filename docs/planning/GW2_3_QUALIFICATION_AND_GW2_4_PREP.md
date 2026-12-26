@@ -18,9 +18,9 @@ All local qualification runs executed against the immutable installed wheels in 
   - `linux-x86_64`: `kaiwen_gateway_native-0.1.0b2-cp311-abi3-manylinux_2_28_x86_64.whl` (`249,954` B, SHA-256 `857c418320a040a5da6d7bc03e26c9c79d4374bdf5af077a93944fab43ae5c64`)
   - `linux-aarch64`: `kaiwen_gateway_native-0.1.0b2-cp311-abi3-manylinux_2_28_aarch64.whl` (`240,206` B, SHA-256 `e89b476953a4d7b25cf76042206c8606244f502ba84d90a2a2ec3f90ec3a9c52`)
   - `windows-x86_64`: `kaiwen_gateway_native-0.1.0b2-cp311-abi3-win_amd64.whl` (`136,375` B, SHA-256 `e3bc5ca549246af2ca667ae8031f82545b890bad8bc49d92db5735fd119b26a7`)
-- **R1-A OS Resource Accounting:** `tools/qualify_gw2_3c_ffi.py` captures real OS-level metrics (`ResourceSnapshot`: `status="measured"|"unavailable"`, `current_rss_mb`, `peak_rss_mb`, `os_threads`, `python_threads`, `handles_or_fds`, `cpu_seconds`) via Windows `K32GetProcessMemoryInfo` / `CreateToolhelp32Snapshot` / `GetProcessHandleCount` / `GetProcessTimes` and Linux `/proc/self/status` + `/proc/self/fd`. Measurement failures never fabricate `0.0`; they emit `status="unavailable"` and fail qualification.
-- **R1-B Qualification Status Evaluator:** `evaluate_qualification_result()` computes explicit `PASS` / `FAIL` / `PARTIAL` / `NOT_RUN` across differential, stress, soak, performance, and provenance gates. `--require-pass` enforces exit code `0` strictly for `PASS`.
-- **CI Integration:** `.github/workflows/native-ci.yml` runs `tools/qualify_gw2_3c_ffi.py --mode ci --wheelhouse dist-wheels --require-pass` across all 3 approved platforms (`linux-x86_64`, `linux-aarch64`, `windows-x86_64`) and CPython `3.11`, `3.12`, `3.13`, uploading machine-readable JSON evidence artifacts.
+- **R1-A OS Resource Accounting:** `tools/qualify_gw2_3c_ffi.py` captures real OS-level metrics (`ResourceSnapshot`: `status="measured"|"unsupported"|"failed"`, `current_rss_mb`, `peak_rss_mb`, `os_threads`, `python_threads`, `handles_or_fds`, `cpu_seconds`) via Windows `psapi.GetProcessMemoryInfo` / `CreateToolhelp32Snapshot` / `GetProcessHandleCount` / `time.process_time()` and Linux `/proc/self/status` + `/proc/self/fd`. Measurement failures never fabricate `0.0`; non-`"measured"` statuses fail closed (`"unsupported"` -> `PARTIAL`, `"failed"` or any unknown status -> `FAIL`).
+- **R1-B Qualification Status Evaluator:** `evaluate_qualification_result()` computes explicit `PASS` / `PARTIAL` / `FAIL` across differential, stress, soak (including `min_soak_seconds=1800.0`, subprocess exit count, and `time_series` resource status), performance, and provenance gates (`NOT_RUN` is reserved for unexecuted platforms such as deferred `macos-arm64`). `--require-pass` enforces exit code `0` strictly for `PASS`, while `--require-ci-pass` fails on any `FAIL` or any unexpected `PARTIAL` (such as unsupported OS resources) while truthfully emitting `PARTIAL` when the 1,800s soak is omitted in CI.
+- **CI Integration:** `.github/workflows/native-ci.yml` runs `tools/qualify_gw2_3c_ffi.py --mode ci --wheelhouse wheelhouse --require-ci-pass --output "qual-artifacts/gw2_3c_${{ matrix.label }}_py${PYVER}.json"` across all 3 approved platforms (`linux-x86_64`, `linux-aarch64`, `windows-x86_64`) and CPython `3.11`, `3.12`, `3.13`, uploading machine-readable JSON evidence artifacts.
 
 ---
 
@@ -33,7 +33,7 @@ All local qualification runs executed against the immutable installed wheels in 
   - `SEMANTIC_PARITY`: **13**
   - `DOCUMENTED_INTENTIONAL_DIFFERENCE`: **2** (`inv_config_unknown_key` and `inv_config_lying_mapping`: Rust omits raw unknown key names for secret safety)
   - `UNEXPECTED_DIFFERENCE`: **0** | `EXECUTION_FAILURE`: **0** | `UNVERIFIED`: **0**
-- **Oracle & Evaluator Negative Controls (`tests/test_gw2_3c_qualification_oracle.py`):** **`11 / 11` PASSED**, proving that matching wrong values, matching exceptions when success is expected, wrong exception class, missing native execution, silent fallback, truncation, `bool`-as-`int` coercion, incorrect normalization, partial scope output, secret leaks / non-`None` `__cause__`, `unavailable` OS resource snapshots, and truncated soak durations all fail qualification.
+- **Oracle & Evaluator Negative Controls (`tests/test_gw2_3c_qualification_oracle.py`):** **`11 / 11` PASSED**, proving that matching wrong values, matching exceptions when success is expected, wrong exception class, missing native execution, silent fallback, truncation, `bool`-as-`int` coercion, incorrect normalization, partial scope output, secret leaks / non-`None` `__cause__`, `"failed"` or unknown (`"unavailable"`) OS resource snapshots, truncated soak durations (`< 1800s`), soak subprocess exit mismatches, non-zero soak unexpected failures, and time-series resource failures all fail qualification.
 
 ---
 
@@ -56,7 +56,7 @@ All local qualification runs executed against the immutable installed wheels in 
   - Sustained Throughput: **`227,683.8 ops/s`** across 4 concurrent worker threads + periodic subprocess lifecycle checks
 - **Subprocess Lifecycle (`Py_FinalizeEx`):** **`30 / 30`** clean exits (`rc = 0`)
 - **OS-Level Resource Stability Over 180 Samples (`status = "measured"` on every sample):**
-  - **RSS:** `start = 35.297 MB` -> `sample[0] = 35.922 MB` -> `mid (900s) = 32.582 MB` -> `sample[179] = 34.121 MB` -> `end = 34.062 MB` (range `31.984–36.879 MB`, `peak_max = 37.613 MB`, net drift **`-1.235 MB`** — zero monotonic memory leak).
+  - **RSS:** `start = 35.297 MB` -> `sample[0] = 35.922 MB` -> `mid (900s, sample[89]) = 32.559 MB` -> `sample[179] = 34.121 MB` -> `end = 34.062 MB` (range `31.984–36.879 MB`, `peak_max = 37.613 MB`, net drift **`-1.235 MB`** — zero monotonic memory leak).
   - **Threads:** `os_threads`: `start = 7`, steady-state during 4-worker soak `5–11`, `end = 1`; `python_threads`: `start = 1`, steady-state `5`, `end = 1` (zero thread leak; clearly distinguishes OS thread count from Python `threading.active_count()`).
   - **OS Handles:** `start = 192`, steady-state `197–205`, `end = 193` (`+1` net — zero handle leak).
   - **CPU Time:** `start = 0.2812 s` -> `end = 1736.0625 s`.

@@ -193,8 +193,11 @@ def test_r1a_r1b_qualification_evaluator_negative_controls() -> None:
             "expected_successes": 300_000,
             "expected_rejections": 200_000,
             "unexpected_failures": 0,
+            "subprocess_attempted": 30,
+            "subprocess_clean_exits": 30,
             "start_resources": measured,
             "end_resources": measured,
+            "time_series": [{"elapsed_s": 10.0, "resources": measured}],
         },
     }
 
@@ -216,7 +219,53 @@ def test_r1a_r1b_qualification_evaluator_negative_controls() -> None:
         },
     }
     st_fr, fails_fr, _ = evaluate_qualification_result(failed_res)
-    assert st_fr == "FAIL" and any("end_resources failed" in f for f in fails_fr)
+    assert st_fr == "FAIL" and any("stress.end_resources" in f for f in fails_fr)
+
+    # Unknown / unavailable resource status -> FAIL (fail-closed, never silently passes).
+    unavail_res = {
+        **valid_payload,
+        "stress": {
+            **valid_payload["stress"],
+            "end_resources": {**measured, "status": "unavailable", "current_rss_mb": None},
+        },
+    }
+    st_ua, fails_ua, _ = evaluate_qualification_result(unavail_res)
+    assert st_ua == "FAIL" and any("non-measured resource status" in f for f in fails_ua)
+
+    # Truncated soak duration (< 1800s) -> FAIL (never PASS or PARTIAL).
+    trunc_soak = {
+        **valid_payload,
+        "soak": {**valid_payload["soak"], "actual_duration_s": 10.0},
+    }
+    st_ts, fails_ts, _ = evaluate_qualification_result(trunc_soak)
+    assert st_ts == "FAIL" and any("truncated duration" in f for f in fails_ts)
+
+    # Soak subprocess exit mismatch -> FAIL.
+    bad_soak_sub = {
+        **valid_payload,
+        "soak": {**valid_payload["soak"], "subprocess_clean_exits": 29},
+    }
+    st_bs, fails_bs, _ = evaluate_qualification_result(bad_soak_sub)
+    assert st_bs == "FAIL" and any("subprocess exit count mismatch" in f for f in fails_bs)
+
+    # Soak non-zero unexpected_failures -> FAIL.
+    bad_soak_unexp = {
+        **valid_payload,
+        "soak": {**valid_payload["soak"], "unexpected_failures": 1},
+    }
+    st_bu, fails_bu, _ = evaluate_qualification_result(bad_soak_unexp)
+    assert st_bu == "FAIL" and any("unexpected_failures" in f for f in fails_bu)
+
+    # Soak time-series sample resource failure -> FAIL.
+    bad_soak_ts = {
+        **valid_payload,
+        "soak": {
+            **valid_payload["soak"],
+            "time_series": [{"elapsed_s": 10.0, "resources": {**measured, "status": "failed"}}],
+        },
+    }
+    st_bts, fails_bts, _ = evaluate_qualification_result(bad_soak_ts)
+    assert st_bts == "FAIL" and any("time_series[0].resources" in f for f in fails_bts)
 
     # Unsupported resource measurement -> PARTIAL (never PASS).
     unsup_res = {

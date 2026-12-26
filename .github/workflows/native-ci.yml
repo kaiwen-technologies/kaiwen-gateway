@@ -105,7 +105,7 @@ jobs:
             uv pip install --python "${VPY}" pytest==9.2.0
             "${VPY}" -c "import sys; print('Testing on:', sys.version); assert f'{sys.version_info.major}.{sys.version_info.minor}' == '${PYVER}'"
             "${VPY}" -m pytest tests/test_gw2_3a_native_backend.py -v
-            "${VPY}" tools/qualify_gw2_3c_ffi.py --mode ci --wheelhouse wheelhouse --output "qual-artifacts/gw2_3c_${{ matrix.label }}_py${PYVER}.json"
+            "${VPY}" tools/qualify_gw2_3c_ffi.py --mode ci --wheelhouse wheelhouse --require-ci-pass --output "qual-artifacts/gw2_3c_${{ matrix.label }}_py${PYVER}.json"
             rm -rf "${VENV_DIR}"
           done
 

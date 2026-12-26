@@ -374,6 +374,25 @@ def classify_differential(
     return "SEMANTIC_PARITY", []
 
 
+def _check_resource_snapshot(
+    rs: Any,
+    label: str,
+    failures: list[str],
+    partial_reasons: list[str],
+) -> None:
+    """Fail-closed validation of an OS ResourceSnapshot dict."""
+    if not isinstance(rs, dict):
+        failures.append(f"{label}: missing or invalid resource snapshot")
+        return
+    status = rs.get("status")
+    if status == "measured":
+        return
+    if status == "unsupported":
+        partial_reasons.append(f"{label}: unsupported on host")
+        return
+    failures.append(f"{label}: non-measured resource status ({status!r})")
+
+
 def evaluate_qualification_result(
     payload: dict[str, Any],
     *,
@@ -438,11 +457,9 @@ def evaluate_qualification_result(
         ):
             failures.append("stress: subprocess exit count mismatch")
         for res_key in ("start_resources", "end_resources"):
-            rs = stress.get(res_key)
-            if not isinstance(rs, dict) or rs.get("status") == "failed":
-                failures.append(f"stress: {res_key} failed")
-            elif rs.get("status") == "unsupported":
-                partial_reasons.append(f"stress: {res_key} unsupported on host")
+            _check_resource_snapshot(
+                stress.get(res_key), f"stress.{res_key}", failures, partial_reasons
+            )
     elif payload.get("mode") != "soak":
         failures.append("stress: missing mandatory stress results")
 
@@ -468,14 +485,24 @@ def evaluate_qualification_result(
             failures.append(f"soak: reconciliation mismatch {ok_c}+{rej_c} != {att}")
         if unexp != 0:
             failures.append(f"soak: unexpected_failures={unexp} != 0")
+        if int(soak.get("subprocess_clean_exits", 0)) != int(soak.get("subprocess_attempted", 0)):
+            failures.append("soak: subprocess exit count mismatch")
         if dur < min_soak_seconds:
-            partial_reasons.append(f"soak: actual_duration_s={dur:.1f} < {min_soak_seconds:.1f}")
+            failures.append(f"soak: truncated duration {dur:.1f}s < {min_soak_seconds:.1f}s")
         for res_key in ("start_resources", "end_resources"):
-            rs = soak.get(res_key)
-            if not isinstance(rs, dict) or rs.get("status") == "failed":
-                failures.append(f"soak: {res_key} failed")
-            elif rs.get("status") == "unsupported":
-                partial_reasons.append(f"soak: {res_key} unsupported")
+            _check_resource_snapshot(
+                soak.get(res_key), f"soak.{res_key}", failures, partial_reasons
+            )
+        ts = soak.get("time_series")
+        if isinstance(ts, list):
+            for idx, sample in enumerate(ts):
+                if isinstance(sample, dict) and "resources" in sample:
+                    _check_resource_snapshot(
+                        sample.get("resources"),
+                        f"soak.time_series[{idx}].resources",
+                        failures,
+                        partial_reasons,
+                    )
     else:
         partial_reasons.append("soak: continuous 1800s soak not executed in this mode")
 
@@ -1369,6 +1396,7 @@ def main() -> int:
     parser.add_argument("--soak-seconds", type=float, default=1800.0)
     parser.add_argument("--sample-interval", type=float, default=10.0)
     parser.add_argument("--require-pass", action="store_true")
+    parser.add_argument("--require-ci-pass", action="store_true")
     parser.add_argument("--output", type=pathlib.Path, required=True)
     args = parser.parse_args()
 
@@ -1450,7 +1478,7 @@ def main() -> int:
     status, failures, partial_reasons = evaluate_qualification_result(
         payload,
         min_stress_ops=min_stress,
-        min_soak_seconds=args.soak_seconds if args.mode == "soak" else 1800.0,
+        min_soak_seconds=1800.0,
     )
     payload["qualification_status"] = status
     payload["qualification_failures"] = failures
@@ -1463,6 +1491,14 @@ def main() -> int:
         return 1
     if args.require_pass and status != "PASS":
         return 1
+    if args.require_ci_pass:
+        unexpected_partials = [
+            r
+            for r in partial_reasons
+            if r != "soak: continuous 1800s soak not executed in this mode"
+        ]
+        if unexpected_partials:
+            return 1
     return 0
 
 
