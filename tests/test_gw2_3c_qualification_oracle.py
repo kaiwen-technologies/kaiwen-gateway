@@ -7,10 +7,13 @@ normalization, and partial outputs NEVER classify as successful parity.
 
 from __future__ import annotations
 
+from typing import Any
+
 from tools.qualify_gw2_3c_ffi import (
     ExpectedOutcome,
     ObservedOutcome,
     classify_differential,
+    evaluate_qualification_result,
 )
 
 
@@ -137,3 +140,126 @@ def test_negative_control_secret_leak_and_non_none_cause_fail() -> None:
     cls, errs = classify_differential(exp, py_ok, nat_leak)
     assert cls == "EXECUTION_FAILURE"
     assert len(errs) == 2
+
+
+def test_r1a_r1b_qualification_evaluator_negative_controls() -> None:
+    """R1-A & R1-B: Verify FAIL/PARTIAL/PASS semantics for resources, provenance, cases, stress, soak."""
+    measured = {
+        "status": "measured",
+        "current_rss_mb": 28.5,
+        "peak_rss_mb": 29.0,
+        "os_threads": 4,
+        "python_threads": 1,
+        "handles_or_fds": 80,
+        "cpu_seconds": 1.2,
+    }
+    valid_payload: dict[str, Any] = {
+        "mode": "full",
+        "provenance": {
+            "native_available": True,
+            "imported_native_path": "/venv/lib/python3.12/site-packages/_kaiwen_gateway_native.so",
+        },
+        "differential": {
+            "total_cases": 71,
+            "gw0_negative_vectors_replayed": 4,
+            "case_ids": [f"c{i}" for i in range(71)],
+            "passed": True,
+            "counts": {
+                "EXACT_PARITY": 56,
+                "SEMANTIC_PARITY": 13,
+                "DOCUMENTED_INTENTIONAL_DIFFERENCE": 2,
+                "UNEXPECTED_DIFFERENCE": 0,
+                "EXECUTION_FAILURE": 0,
+                "UNVERIFIED": 0,
+            },
+        },
+        "stress": {
+            "attempted_operations": 160_000,
+            "expected_successes": 92_000,
+            "expected_rejections": 68_000,
+            "unexpected_failures": 0,
+            "subprocess_attempted": 10,
+            "subprocess_clean_exits": 10,
+            "start_resources": measured,
+            "end_resources": measured,
+        },
+        "performance": {
+            "unexpected_exceptions": 0,
+            "workloads": {"validate_tenant_id_small_valid": {}},
+        },
+        "soak": {
+            "actual_duration_s": 1800.1,
+            "attempted_operations": 500_000,
+            "expected_successes": 300_000,
+            "expected_rejections": 200_000,
+            "unexpected_failures": 0,
+            "start_resources": measured,
+            "end_resources": measured,
+        },
+    }
+
+    # Complete valid payload -> PASS.
+    st, fails, partials = evaluate_qualification_result(valid_payload)
+    assert st == "PASS" and not fails and not partials
+
+    # Omitted soak -> PARTIAL (never PASS).
+    no_soak = {k: v for k, v in valid_payload.items() if k != "soak"}
+    st_ns, fails_ns, partials_ns = evaluate_qualification_result(no_soak)
+    assert st_ns == "PARTIAL" and not fails_ns and partials_ns
+
+    # Failed resource measurement -> FAIL (never fabricated 0.0).
+    failed_res = {
+        **valid_payload,
+        "stress": {
+            **valid_payload["stress"],
+            "end_resources": {**measured, "status": "failed", "current_rss_mb": None},
+        },
+    }
+    st_fr, fails_fr, _ = evaluate_qualification_result(failed_res)
+    assert st_fr == "FAIL" and any("end_resources failed" in f for f in fails_fr)
+
+    # Unsupported resource measurement -> PARTIAL (never PASS).
+    unsup_res = {
+        **valid_payload,
+        "stress": {
+            **valid_payload["stress"],
+            "end_resources": {**measured, "status": "unsupported", "current_rss_mb": None},
+        },
+    }
+    st_ur, fails_ur, partials_ur = evaluate_qualification_result(unsup_res)
+    assert st_ur == "PARTIAL" and not fails_ur and partials_ur
+
+    # Repo-checkout provenance (not site-packages) -> FAIL.
+    bad_prov = {
+        **valid_payload,
+        "provenance": {
+            "native_available": True,
+            "imported_native_path": "C:/repo/target/release/_kaiwen_gateway_native.pyd",
+        },
+    }
+    st_bp, _, _ = evaluate_qualification_result(bad_prov)
+    assert st_bp == "FAIL"
+
+    # Duplicate case IDs -> FAIL.
+    dup_cases = {
+        **valid_payload,
+        "differential": {
+            **valid_payload["differential"],
+            "case_ids": ["dup", "dup"] + [f"c{i}" for i in range(69)],
+        },
+    }
+    st_dc, _, _ = evaluate_qualification_result(dup_cases)
+    assert st_dc == "FAIL"
+
+    # Missing stress operations -> FAIL.
+    low_stress = {
+        **valid_payload,
+        "stress": {
+            **valid_payload["stress"],
+            "attempted_operations": 1000,
+            "expected_successes": 500,
+            "expected_rejections": 500,
+        },
+    }
+    st_ls, _, _ = evaluate_qualification_result(low_stress)
+    assert st_ls == "FAIL"
