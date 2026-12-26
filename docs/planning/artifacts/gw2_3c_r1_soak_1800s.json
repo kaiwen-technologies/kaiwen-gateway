@@ -1,0 +1,3119 @@
+{
+  "harness_revision": "gw2.3c-r1-integrity",
+  "mode": "soak",
+  "provenance": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python_version": "3.12.13",
+    "cpu_logical_cores": 12,
+    "native_available": true,
+    "native_package_version": "0.1.0b2",
+    "native_crate_version": "0.1.0-alpha.0",
+    "binding_contract_version": "1.0",
+    "core_contract_version": "1.0",
+    "imported_base_path": "C:\\Users\\kaiwe\\.gemini\\antigravity\\brain\\4518fc59-043e-487a-8697-6510459d7df6\\scratch\\venv_gw23c\\Lib\\site-packages\\kaiwen_gateway\\__init__.py",
+    "imported_native_path": "C:\\Users\\kaiwe\\.gemini\\antigravity\\brain\\4518fc59-043e-487a-8697-6510459d7df6\\scratch\\venv_gw23c\\Lib\\site-packages\\_kaiwen_gateway_native.pyd",
+    "base_wheel": "kaiwen_gateway-0.1.0b2-py3-none-any.whl",
+    "base_wheel_sha256": "e0b7552d612e83128e750c7c1bc96e152c1ac928a5202a5f4a66be0640a27dcd",
+    "native_wheel": "kaiwen_gateway_native-0.1.0b2-cp311-abi3-win_amd64.whl",
+    "native_wheel_sha256": "2bccf436aaf0375b19bec9f0d953845131cc016182f2e821c681591a11a4b79e"
+  },
+  "soak": {
+    "requested_duration_s": 1800.0,
+    "actual_duration_s": 1800.31,
+    "sample_interval_s": 10.0,
+    "samples_collected": 180,
+    "attempted_operations": 409901400,
+    "expected_successes": 296039900,
+    "expected_rejections": 113861500,
+    "unexpected_failures": 0,
+    "subprocess_attempted": 30,
+    "subprocess_clean_exits": 30,
+    "ops_per_s": 227683.8,
+    "start_resources": {
+      "status": "measured",
+      "current_rss_mb": 35.297,
+      "peak_rss_mb": 36.125,
+      "os_threads": 7,
+      "python_threads": 1,
+      "handles_or_fds": 192,
+      "cpu_seconds": 0.2812,
+      "error_detail": null
+    },
+    "end_resources": {
+      "status": "measured",
+      "current_rss_mb": 34.062,
+      "peak_rss_mb": 37.613,
+      "os_threads": 1,
+      "python_threads": 1,
+      "handles_or_fds": 193,
+      "cpu_seconds": 1736.0625,
+      "error_detail": null
+    },
+    "time_series": [
+      {
+        "elapsed_s": 10.0,
+        "attempted_operations": 2205900,
+        "expected_successes": 1593152,
+        "expected_rejections": 612748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 35.922,
+          "peak_rss_mb": 36.125,
+          "os_threads": 11,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 9.1406,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 20.0,
+        "attempted_operations": 4198500,
+        "expected_successes": 3032252,
+        "expected_rejections": 1166248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 35.926,
+          "peak_rss_mb": 36.672,
+          "os_threads": 11,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 17.9844,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 30.0,
+        "attempted_operations": 6426000,
+        "expected_successes": 4641000,
+        "expected_rejections": 1785000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 35.93,
+          "peak_rss_mb": 36.676,
+          "os_threads": 11,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 27.5,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 40.0,
+        "attempted_operations": 8622000,
+        "expected_successes": 6227000,
+        "expected_rejections": 2395000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 35.945,
+          "peak_rss_mb": 36.68,
+          "os_threads": 11,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 36.9375,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 50.0,
+        "attempted_operations": 10845000,
+        "expected_successes": 7832500,
+        "expected_rejections": 3012500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 35.945,
+          "peak_rss_mb": 36.691,
+          "os_threads": 11,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 46.4844,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 60.0,
+        "attempted_operations": 13112100,
+        "expected_successes": 9469852,
+        "expected_rejections": 3642248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.145,
+          "peak_rss_mb": 36.691,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 56.0,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 70.0,
+        "attempted_operations": 15263100,
+        "expected_successes": 11023352,
+        "expected_rejections": 4239748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.148,
+          "peak_rss_mb": 36.883,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 65.0,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 80.0,
+        "attempted_operations": 17375400,
+        "expected_successes": 12548900,
+        "expected_rejections": 4826500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.172,
+          "peak_rss_mb": 36.887,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 74.3594,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 90.0,
+        "attempted_operations": 19521900,
+        "expected_successes": 14099152,
+        "expected_rejections": 5422748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.188,
+          "peak_rss_mb": 36.91,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 83.8438,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 100.0,
+        "attempted_operations": 21803400,
+        "expected_successes": 15746900,
+        "expected_rejections": 6056500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.199,
+          "peak_rss_mb": 36.926,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 93.4219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 110.0,
+        "attempted_operations": 24118200,
+        "expected_successes": 17418700,
+        "expected_rejections": 6699500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.207,
+          "peak_rss_mb": 36.938,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 103.0469,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 120.0,
+        "attempted_operations": 26475300,
+        "expected_successes": 19121052,
+        "expected_rejections": 7354248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.223,
+          "peak_rss_mb": 36.938,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 205,
+          "cpu_seconds": 112.7656,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 130.0,
+        "attempted_operations": 28697400,
+        "expected_successes": 20725900,
+        "expected_rejections": 7971500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.219,
+          "peak_rss_mb": 36.949,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 201,
+          "cpu_seconds": 122.2656,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 140.0,
+        "attempted_operations": 30989700,
+        "expected_successes": 22381452,
+        "expected_rejections": 8608248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.195,
+          "peak_rss_mb": 36.949,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 131.9844,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 150.0,
+        "attempted_operations": 33336900,
+        "expected_successes": 24076652,
+        "expected_rejections": 9260248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.199,
+          "peak_rss_mb": 36.949,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 141.6719,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 160.0,
+        "attempted_operations": 35694000,
+        "expected_successes": 25779000,
+        "expected_rejections": 9915000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.203,
+          "peak_rss_mb": 36.949,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 151.4688,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 170.0,
+        "attempted_operations": 38042100,
+        "expected_successes": 27474852,
+        "expected_rejections": 10567248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.203,
+          "peak_rss_mb": 36.949,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 161.0938,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 180.0,
+        "attempted_operations": 40168800,
+        "expected_successes": 29010800,
+        "expected_rejections": 11158000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.223,
+          "peak_rss_mb": 36.949,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 170.6562,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 190.0,
+        "attempted_operations": 42459300,
+        "expected_successes": 30665052,
+        "expected_rejections": 11794248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.238,
+          "peak_rss_mb": 36.957,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 180.0938,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 200.0,
+        "attempted_operations": 44793000,
+        "expected_successes": 32350500,
+        "expected_rejections": 12442500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.246,
+          "peak_rss_mb": 36.973,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 189.9375,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 210.0,
+        "attempted_operations": 46970100,
+        "expected_successes": 33922852,
+        "expected_rejections": 13047248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.246,
+          "peak_rss_mb": 36.984,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 199.625,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 220.0,
+        "attempted_operations": 49160700,
+        "expected_successes": 35504952,
+        "expected_rejections": 13655748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.25,
+          "peak_rss_mb": 37.004,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 209.3125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 230.0,
+        "attempted_operations": 51384600,
+        "expected_successes": 37111100,
+        "expected_rejections": 14273500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.262,
+          "peak_rss_mb": 37.008,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 218.9688,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 240.0,
+        "attempted_operations": 53629200,
+        "expected_successes": 38732200,
+        "expected_rejections": 14897000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.41,
+          "peak_rss_mb": 37.02,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 228.5469,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 250.0,
+        "attempted_operations": 55760400,
+        "expected_successes": 40271400,
+        "expected_rejections": 15489000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.426,
+          "peak_rss_mb": 37.168,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 237.9219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 260.0,
+        "attempted_operations": 57925800,
+        "expected_successes": 41835300,
+        "expected_rejections": 16090500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.438,
+          "peak_rss_mb": 37.184,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 247.5312,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 270.0,
+        "attempted_operations": 60161400,
+        "expected_successes": 43449900,
+        "expected_rejections": 16711500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.441,
+          "peak_rss_mb": 37.184,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 257.25,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 280.0,
+        "attempted_operations": 62285400,
+        "expected_successes": 44983900,
+        "expected_rejections": 17301500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.441,
+          "peak_rss_mb": 37.188,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 266.9375,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 290.0,
+        "attempted_operations": 64357200,
+        "expected_successes": 46480200,
+        "expected_rejections": 17877000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.441,
+          "peak_rss_mb": 37.191,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 276.6406,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 300.0,
+        "attempted_operations": 66531600,
+        "expected_successes": 48050600,
+        "expected_rejections": 18481000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.711,
+          "peak_rss_mb": 37.191,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 286.4531,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 310.0,
+        "attempted_operations": 68675400,
+        "expected_successes": 49598900,
+        "expected_rejections": 19076500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.727,
+          "peak_rss_mb": 37.457,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 295.875,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 320.0,
+        "attempted_operations": 70897500,
+        "expected_successes": 51203752,
+        "expected_rejections": 19693748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.746,
+          "peak_rss_mb": 37.473,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 305.5312,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 330.0,
+        "attempted_operations": 73051200,
+        "expected_successes": 52759200,
+        "expected_rejections": 20292000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.75,
+          "peak_rss_mb": 37.492,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 314.9688,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 340.0,
+        "attempted_operations": 75321000,
+        "expected_successes": 54398500,
+        "expected_rejections": 20922500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.754,
+          "peak_rss_mb": 37.496,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 324.75,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 350.0,
+        "attempted_operations": 77565600,
+        "expected_successes": 56019600,
+        "expected_rejections": 21546000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.758,
+          "peak_rss_mb": 37.5,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 334.25,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 360.0,
+        "attempted_operations": 79814700,
+        "expected_successes": 57643952,
+        "expected_rejections": 22170748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.777,
+          "peak_rss_mb": 37.504,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 343.8594,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 370.0,
+        "attempted_operations": 82027800,
+        "expected_successes": 59242300,
+        "expected_rejections": 22785500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.793,
+          "peak_rss_mb": 37.516,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 353.2031,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 380.0,
+        "attempted_operations": 84138300,
+        "expected_successes": 60766552,
+        "expected_rejections": 23371748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.809,
+          "peak_rss_mb": 37.539,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 362.8125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 390.0,
+        "attempted_operations": 86412600,
+        "expected_successes": 62409100,
+        "expected_rejections": 24003500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.824,
+          "peak_rss_mb": 37.547,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 372.3594,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 400.0,
+        "attempted_operations": 88704000,
+        "expected_successes": 64064000,
+        "expected_rejections": 24640000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.824,
+          "peak_rss_mb": 37.562,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 382.0781,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 410.0,
+        "attempted_operations": 91035900,
+        "expected_successes": 65748152,
+        "expected_rejections": 25287748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.859,
+          "peak_rss_mb": 37.562,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 391.8906,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 420.0,
+        "attempted_operations": 93308400,
+        "expected_successes": 67389400,
+        "expected_rejections": 25919000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.875,
+          "peak_rss_mb": 37.598,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 401.7031,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 430.0,
+        "attempted_operations": 95490900,
+        "expected_successes": 68965652,
+        "expected_rejections": 26525248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.875,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 411.1094,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 440.0,
+        "attempted_operations": 97705800,
+        "expected_successes": 70565300,
+        "expected_rejections": 27140500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.875,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 420.8125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 450.0,
+        "attempted_operations": 99873000,
+        "expected_successes": 72130500,
+        "expected_rejections": 27742500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.875,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 430.3906,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 460.0,
+        "attempted_operations": 102126600,
+        "expected_successes": 73758100,
+        "expected_rejections": 28368500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.875,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 440.0469,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 470.0,
+        "attempted_operations": 104346000,
+        "expected_successes": 75361000,
+        "expected_rejections": 28985000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.875,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 449.4688,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 480.0,
+        "attempted_operations": 106612200,
+        "expected_successes": 76997700,
+        "expected_rejections": 29614500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.879,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 459.0312,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 490.0,
+        "attempted_operations": 108785700,
+        "expected_successes": 78567452,
+        "expected_rejections": 30218248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.879,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 468.4375,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 500.0,
+        "attempted_operations": 111052800,
+        "expected_successes": 80204800,
+        "expected_rejections": 30848000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 36.879,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 478.2344,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 510.0,
+        "attempted_operations": 113148000,
+        "expected_successes": 81718000,
+        "expected_rejections": 31430000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.984,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 487.9219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 520.0,
+        "attempted_operations": 115194600,
+        "expected_successes": 83196100,
+        "expected_rejections": 31998500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.984,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 497.4219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 530.0,
+        "attempted_operations": 117401400,
+        "expected_successes": 84789900,
+        "expected_rejections": 32611500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.992,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 507.1094,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 540.0,
+        "attempted_operations": 119699100,
+        "expected_successes": 86449352,
+        "expected_rejections": 33249748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.992,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 516.8438,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 550.0,
+        "attempted_operations": 121843800,
+        "expected_successes": 87998300,
+        "expected_rejections": 33845500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.188,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 526.1406,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 560.0,
+        "attempted_operations": 124097400,
+        "expected_successes": 89625900,
+        "expected_rejections": 34471500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.203,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 535.5312,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 570.0,
+        "attempted_operations": 126220500,
+        "expected_successes": 91159252,
+        "expected_rejections": 35061248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.203,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 545.2344,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 580.0,
+        "attempted_operations": 128450700,
+        "expected_successes": 92769952,
+        "expected_rejections": 35680748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.203,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 554.9219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 590.0,
+        "attempted_operations": 130667400,
+        "expected_successes": 94370900,
+        "expected_rejections": 36296500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.207,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 564.6562,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 600.0,
+        "attempted_operations": 132957000,
+        "expected_successes": 96024500,
+        "expected_rejections": 36932500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.266,
+          "peak_rss_mb": 37.613,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 574.3125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 610.0,
+        "attempted_operations": 135131400,
+        "expected_successes": 97594900,
+        "expected_rejections": 37536500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.227,
+          "peak_rss_mb": 37.613,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 583.6406,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 620.0,
+        "attempted_operations": 137442600,
+        "expected_successes": 99264100,
+        "expected_rejections": 38178500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.234,
+          "peak_rss_mb": 37.613,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 593.3438,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 630.0,
+        "attempted_operations": 139707000,
+        "expected_successes": 100899500,
+        "expected_rejections": 38807500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.242,
+          "peak_rss_mb": 37.613,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 603.0312,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 640.0,
+        "attempted_operations": 141937200,
+        "expected_successes": 102510200,
+        "expected_rejections": 39427000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.25,
+          "peak_rss_mb": 37.613,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 612.6719,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 650.0,
+        "attempted_operations": 144175500,
+        "expected_successes": 104126752,
+        "expected_rejections": 40048748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.258,
+          "peak_rss_mb": 37.613,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 622.5,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 660.0,
+        "attempted_operations": 146437200,
+        "expected_successes": 105760200,
+        "expected_rejections": 40677000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.266,
+          "peak_rss_mb": 37.613,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 632.25,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 670.0,
+        "attempted_operations": 148604400,
+        "expected_successes": 107325400,
+        "expected_rejections": 41279000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.242,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 641.6094,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 680.0,
+        "attempted_operations": 150876000,
+        "expected_successes": 108966000,
+        "expected_rejections": 41910000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.246,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 651.2188,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 690.0,
+        "attempted_operations": 153124200,
+        "expected_successes": 110589700,
+        "expected_rejections": 42534500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.25,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 661.0625,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 700.0,
+        "attempted_operations": 155376000,
+        "expected_successes": 112216000,
+        "expected_rejections": 43160000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.27,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 670.5312,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 710.0,
+        "attempted_operations": 157546800,
+        "expected_successes": 113783800,
+        "expected_rejections": 43763000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.273,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 680.2812,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 720.0,
+        "attempted_operations": 159817500,
+        "expected_successes": 115423752,
+        "expected_rejections": 44393748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.285,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 689.75,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 730.0,
+        "attempted_operations": 162016200,
+        "expected_successes": 117011700,
+        "expected_rejections": 45004500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.285,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 699.25,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 740.0,
+        "attempted_operations": 164272500,
+        "expected_successes": 118641252,
+        "expected_rejections": 45631248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.285,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 708.9219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 750.0,
+        "attempted_operations": 166607100,
+        "expected_successes": 120327352,
+        "expected_rejections": 46279748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.293,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 718.6719,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 760.0,
+        "attempted_operations": 168900300,
+        "expected_successes": 121983552,
+        "expected_rejections": 46916748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.309,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 728.4062,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 770.0,
+        "attempted_operations": 171174600,
+        "expected_successes": 123626100,
+        "expected_rejections": 47548500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.316,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 738.125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 780.0,
+        "attempted_operations": 173386800,
+        "expected_successes": 125223800,
+        "expected_rejections": 48163000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.324,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 747.8438,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 790.0,
+        "attempted_operations": 175571100,
+        "expected_successes": 126801352,
+        "expected_rejections": 48769748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.336,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 757.25,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 800.0,
+        "attempted_operations": 177872400,
+        "expected_successes": 128463400,
+        "expected_rejections": 49409000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.34,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 767.0,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 810.0,
+        "attempted_operations": 180177300,
+        "expected_successes": 130128052,
+        "expected_rejections": 50049248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.348,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 776.625,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 820.0,
+        "attempted_operations": 182493000,
+        "expected_successes": 131800500,
+        "expected_rejections": 50692500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.363,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 786.3125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 830.0,
+        "attempted_operations": 184855500,
+        "expected_successes": 133506752,
+        "expected_rejections": 51348748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.363,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 796.125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 840.0,
+        "attempted_operations": 187187400,
+        "expected_successes": 135190900,
+        "expected_rejections": 51996500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.383,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 805.8906,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 850.0,
+        "attempted_operations": 189425700,
+        "expected_successes": 136807452,
+        "expected_rejections": 52618248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.387,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 815.3281,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 860.0,
+        "attempted_operations": 191718900,
+        "expected_successes": 138463652,
+        "expected_rejections": 53255248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.387,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 825.1562,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 870.0,
+        "attempted_operations": 194034600,
+        "expected_successes": 140136100,
+        "expected_rejections": 53898500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.395,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 834.9375,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 880.0,
+        "attempted_operations": 196377300,
+        "expected_successes": 141828052,
+        "expected_rejections": 54549248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.41,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 844.6562,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 890.0,
+        "attempted_operations": 198694800,
+        "expected_successes": 143501800,
+        "expected_rejections": 55193000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.422,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 854.4062,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 900.0,
+        "attempted_operations": 200976300,
+        "expected_successes": 145149552,
+        "expected_rejections": 55826748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.559,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 864.0469,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 910.0,
+        "attempted_operations": 203239800,
+        "expected_successes": 146784300,
+        "expected_rejections": 56455500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.582,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 873.5312,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 920.0,
+        "attempted_operations": 205614000,
+        "expected_successes": 148499000,
+        "expected_rejections": 57115000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.594,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 883.2812,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 930.0,
+        "attempted_operations": 207933300,
+        "expected_successes": 150174052,
+        "expected_rejections": 57759248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.598,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 892.8125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 940.0,
+        "attempted_operations": 210255300,
+        "expected_successes": 151851052,
+        "expected_rejections": 58404248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.617,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 902.4531,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 950.0,
+        "attempted_operations": 212520600,
+        "expected_successes": 153487100,
+        "expected_rejections": 59033500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.617,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 912.0312,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 960.0,
+        "attempted_operations": 214932600,
+        "expected_successes": 155229100,
+        "expected_rejections": 59703500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.734,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 921.8906,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 970.0,
+        "attempted_operations": 217195200,
+        "expected_successes": 156863200,
+        "expected_rejections": 60332000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.734,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 931.2656,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 980.0,
+        "attempted_operations": 219500100,
+        "expected_successes": 158527852,
+        "expected_rejections": 60972248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.766,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 941.0312,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 990.0,
+        "attempted_operations": 221792400,
+        "expected_successes": 160183400,
+        "expected_rejections": 61609000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.77,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 950.8281,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1000.0,
+        "attempted_operations": 224099100,
+        "expected_successes": 161849352,
+        "expected_rejections": 62249748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.77,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 960.2812,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1010.0,
+        "attempted_operations": 226423800,
+        "expected_successes": 163528300,
+        "expected_rejections": 62895500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.781,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 969.8281,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1020.0,
+        "attempted_operations": 228710700,
+        "expected_successes": 165179952,
+        "expected_rejections": 63530748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.82,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 979.6719,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1030.0,
+        "attempted_operations": 230949900,
+        "expected_successes": 166797152,
+        "expected_rejections": 64152748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.82,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 989.0625,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1040.0,
+        "attempted_operations": 233262000,
+        "expected_successes": 168467000,
+        "expected_rejections": 64795000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.836,
+          "peak_rss_mb": 37.613,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 998.75,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1050.0,
+        "attempted_operations": 235559700,
+        "expected_successes": 170126452,
+        "expected_rejections": 65433248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.852,
+          "peak_rss_mb": 37.613,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1008.4688,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1060.0,
+        "attempted_operations": 237861000,
+        "expected_successes": 171788500,
+        "expected_rejections": 66072500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.855,
+          "peak_rss_mb": 37.613,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1018.3125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1070.0,
+        "attempted_operations": 240170400,
+        "expected_successes": 173456400,
+        "expected_rejections": 66714000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.867,
+          "peak_rss_mb": 37.613,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1028.2031,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1080.0,
+        "attempted_operations": 242517600,
+        "expected_successes": 175151600,
+        "expected_rejections": 67366000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.883,
+          "peak_rss_mb": 37.613,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1037.9219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1090.0,
+        "attempted_operations": 244728900,
+        "expected_successes": 176748652,
+        "expected_rejections": 67980248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.898,
+          "peak_rss_mb": 37.613,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1047.25,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1100.0,
+        "attempted_operations": 247112100,
+        "expected_successes": 178469852,
+        "expected_rejections": 68642248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.902,
+          "peak_rss_mb": 37.613,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1056.9844,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1110.0,
+        "attempted_operations": 249489900,
+        "expected_successes": 180187152,
+        "expected_rejections": 69302748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.91,
+          "peak_rss_mb": 37.613,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1066.7344,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1120.0,
+        "attempted_operations": 251805600,
+        "expected_successes": 181859600,
+        "expected_rejections": 69946000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.91,
+          "peak_rss_mb": 37.613,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1076.5,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1130.0,
+        "attempted_operations": 254088900,
+        "expected_successes": 183508652,
+        "expected_rejections": 70580248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.91,
+          "peak_rss_mb": 37.613,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1086.2188,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1140.0,
+        "attempted_operations": 256405500,
+        "expected_successes": 185181752,
+        "expected_rejections": 71223748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.895,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1095.9844,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1150.0,
+        "attempted_operations": 258687000,
+        "expected_successes": 186829500,
+        "expected_rejections": 71857500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.898,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1105.5156,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1160.0,
+        "attempted_operations": 261032400,
+        "expected_successes": 188523400,
+        "expected_rejections": 72509000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 32.898,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1115.1875,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1170.0,
+        "attempted_operations": 263383200,
+        "expected_successes": 190221200,
+        "expected_rejections": 73162000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.02,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1124.7031,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1180.0,
+        "attempted_operations": 265680000,
+        "expected_successes": 191880000,
+        "expected_rejections": 73800000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.027,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1134.3906,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1190.0,
+        "attempted_operations": 267966000,
+        "expected_successes": 193531000,
+        "expected_rejections": 74435000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.035,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1144.1562,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1200.0,
+        "attempted_operations": 270372600,
+        "expected_successes": 195269100,
+        "expected_rejections": 75103500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.055,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1153.9219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1210.0,
+        "attempted_operations": 272643300,
+        "expected_successes": 196909052,
+        "expected_rejections": 75734248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.074,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1163.4375,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1220.0,
+        "attempted_operations": 274896900,
+        "expected_successes": 198536652,
+        "expected_rejections": 76360248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.074,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1173.2656,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1230.0,
+        "attempted_operations": 277214400,
+        "expected_successes": 200210400,
+        "expected_rejections": 77004000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.074,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1183.1094,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1240.0,
+        "attempted_operations": 279599400,
+        "expected_successes": 201932900,
+        "expected_rejections": 77666500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.082,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1192.8281,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1250.0,
+        "attempted_operations": 282006900,
+        "expected_successes": 203671652,
+        "expected_rejections": 78335248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.086,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1202.6562,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1260.0,
+        "attempted_operations": 284327100,
+        "expected_successes": 205347352,
+        "expected_rejections": 78979748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.102,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1212.4688,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1270.0,
+        "attempted_operations": 286631100,
+        "expected_successes": 207011352,
+        "expected_rejections": 79619748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.121,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1221.9219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1280.0,
+        "attempted_operations": 288944100,
+        "expected_successes": 208681852,
+        "expected_rejections": 80262248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.121,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1231.6875,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1290.0,
+        "attempted_operations": 291245400,
+        "expected_successes": 210343900,
+        "expected_rejections": 80901500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.129,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1241.4219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1300.0,
+        "attempted_operations": 293575500,
+        "expected_successes": 212026752,
+        "expected_rejections": 81548748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.137,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1251.2031,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1310.0,
+        "attempted_operations": 295892100,
+        "expected_successes": 213699852,
+        "expected_rejections": 82192248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.145,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1261.0,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1320.0,
+        "attempted_operations": 298219500,
+        "expected_successes": 215380752,
+        "expected_rejections": 82838748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.152,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1270.7969,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1330.0,
+        "attempted_operations": 300463200,
+        "expected_successes": 217001200,
+        "expected_rejections": 83462000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.164,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1280.3594,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1340.0,
+        "attempted_operations": 302809500,
+        "expected_successes": 218695752,
+        "expected_rejections": 84113748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.172,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1290.0625,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1350.0,
+        "attempted_operations": 305176500,
+        "expected_successes": 220405252,
+        "expected_rejections": 84771248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.18,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1299.9219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1360.0,
+        "attempted_operations": 307545300,
+        "expected_successes": 222116052,
+        "expected_rejections": 85429248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.188,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1309.7031,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1370.0,
+        "attempted_operations": 309972600,
+        "expected_successes": 223869100,
+        "expected_rejections": 86103500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.199,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1319.4219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1380.0,
+        "attempted_operations": 312429600,
+        "expected_successes": 225643600,
+        "expected_rejections": 86786000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.207,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1329.2656,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1390.0,
+        "attempted_operations": 314757900,
+        "expected_successes": 227325152,
+        "expected_rejections": 87432748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.215,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1338.625,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1400.0,
+        "attempted_operations": 317080800,
+        "expected_successes": 229002800,
+        "expected_rejections": 88078000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.219,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1348.5,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1410.0,
+        "attempted_operations": 319435200,
+        "expected_successes": 230703200,
+        "expected_rejections": 88732000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.227,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1358.2656,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1420.0,
+        "attempted_operations": 321723000,
+        "expected_successes": 232355500,
+        "expected_rejections": 89367500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.238,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1368.0781,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1430.0,
+        "attempted_operations": 324012600,
+        "expected_successes": 234009100,
+        "expected_rejections": 90003500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.246,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1377.8438,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1440.0,
+        "attempted_operations": 326355300,
+        "expected_successes": 235701052,
+        "expected_rejections": 90654248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.262,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1387.6875,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1450.0,
+        "attempted_operations": 328571100,
+        "expected_successes": 237301352,
+        "expected_rejections": 91269748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.277,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1397.1406,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1460.0,
+        "attempted_operations": 330821100,
+        "expected_successes": 238926352,
+        "expected_rejections": 91894748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.281,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1406.625,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1470.0,
+        "attempted_operations": 333178200,
+        "expected_successes": 240628700,
+        "expected_rejections": 92549500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.285,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1416.1875,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1480.0,
+        "attempted_operations": 335622600,
+        "expected_successes": 242394100,
+        "expected_rejections": 93228500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.285,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1425.875,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1490.0,
+        "attempted_operations": 337953600,
+        "expected_successes": 244077600,
+        "expected_rejections": 93876000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.301,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1435.7188,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1500.0,
+        "attempted_operations": 340245000,
+        "expected_successes": 245732500,
+        "expected_rejections": 94512500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.305,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1445.5,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1510.0,
+        "attempted_operations": 342515700,
+        "expected_successes": 247372452,
+        "expected_rejections": 95143248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.309,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1455.1094,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1520.0,
+        "attempted_operations": 344846700,
+        "expected_successes": 249055952,
+        "expected_rejections": 95790748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.309,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1464.8125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1530.0,
+        "attempted_operations": 347217300,
+        "expected_successes": 250768052,
+        "expected_rejections": 96449248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.32,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1474.5,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1540.0,
+        "attempted_operations": 349553700,
+        "expected_successes": 252455452,
+        "expected_rejections": 97098248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.332,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1484.2969,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1550.0,
+        "attempted_operations": 351887400,
+        "expected_successes": 254140900,
+        "expected_rejections": 97746500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.336,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1493.9531,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1560.0,
+        "attempted_operations": 354193200,
+        "expected_successes": 255806200,
+        "expected_rejections": 98387000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.336,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1503.4375,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1570.0,
+        "attempted_operations": 356499900,
+        "expected_successes": 257472152,
+        "expected_rejections": 99027748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.523,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1512.6875,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1580.0,
+        "attempted_operations": 358811100,
+        "expected_successes": 259141352,
+        "expected_rejections": 99669748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.527,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1522.4219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1590.0,
+        "attempted_operations": 361152000,
+        "expected_successes": 260832000,
+        "expected_rejections": 100320000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.793,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1532.0469,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1600.0,
+        "attempted_operations": 363488400,
+        "expected_successes": 262519400,
+        "expected_rejections": 100969000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.793,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1541.8281,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1610.0,
+        "attempted_operations": 365878800,
+        "expected_successes": 264245800,
+        "expected_rejections": 101633000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.828,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1551.625,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1620.0,
+        "attempted_operations": 368223300,
+        "expected_successes": 265939052,
+        "expected_rejections": 102284248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.969,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1561.4531,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1630.0,
+        "attempted_operations": 370507500,
+        "expected_successes": 267588752,
+        "expected_rejections": 102918748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 33.98,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1570.8906,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1640.0,
+        "attempted_operations": 372842100,
+        "expected_successes": 269274852,
+        "expected_rejections": 103567248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.0,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1580.5781,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1650.0,
+        "attempted_operations": 375142500,
+        "expected_successes": 270936252,
+        "expected_rejections": 104206248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.031,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1590.4062,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1660.0,
+        "attempted_operations": 377443800,
+        "expected_successes": 272598300,
+        "expected_rejections": 104845500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.059,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1600.125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1670.0,
+        "attempted_operations": 379728900,
+        "expected_successes": 274248652,
+        "expected_rejections": 105480248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.07,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1609.9219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1680.0,
+        "attempted_operations": 382075200,
+        "expected_successes": 275943200,
+        "expected_rejections": 106132000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.074,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1619.7188,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1690.0,
+        "attempted_operations": 384297300,
+        "expected_successes": 277548052,
+        "expected_rejections": 106749248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.074,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1629.0781,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1700.0,
+        "attempted_operations": 386603100,
+        "expected_successes": 279213352,
+        "expected_rejections": 107389748,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.082,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1638.4219,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1710.0,
+        "attempted_operations": 388980900,
+        "expected_successes": 280930652,
+        "expected_rejections": 108050248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.082,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1648.2031,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1720.0,
+        "attempted_operations": 391330800,
+        "expected_successes": 282627800,
+        "expected_rejections": 108703000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.086,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1658.0156,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1730.0,
+        "attempted_operations": 393639300,
+        "expected_successes": 284295052,
+        "expected_rejections": 109344248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.105,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1667.8281,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1740.0,
+        "attempted_operations": 395964000,
+        "expected_successes": 285974000,
+        "expected_rejections": 109990000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.105,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1677.5938,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1750.0,
+        "attempted_operations": 398266200,
+        "expected_successes": 287636700,
+        "expected_rejections": 110629500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.105,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1686.9688,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1760.0,
+        "attempted_operations": 400586400,
+        "expected_successes": 289312400,
+        "expected_rejections": 111274000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.109,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1696.8125,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1770.0,
+        "attempted_operations": 402920100,
+        "expected_successes": 290997852,
+        "expected_rejections": 111922248,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.113,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1706.5625,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1780.0,
+        "attempted_operations": 405250200,
+        "expected_successes": 292680700,
+        "expected_rejections": 112569500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.113,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1716.4375,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1790.0,
+        "attempted_operations": 407581200,
+        "expected_successes": 294364200,
+        "expected_rejections": 113217000,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.117,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1726.25,
+          "error_detail": null
+        }
+      },
+      {
+        "elapsed_s": 1800.0,
+        "attempted_operations": 409901400,
+        "expected_successes": 296039900,
+        "expected_rejections": 113861500,
+        "unexpected_failures": 0,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 34.121,
+          "peak_rss_mb": 37.613,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 1736.0312,
+          "error_detail": null
+        }
+      }
+    ]
+  },
+  "qualification_status": "PASS",
+  "qualification_failures": [],
+  "qualification_partial_reasons": []
+}

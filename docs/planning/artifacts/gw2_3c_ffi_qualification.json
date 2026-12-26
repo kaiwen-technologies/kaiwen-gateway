@@ -1,0 +1,175 @@
+{
+  "environment": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "python_version": "3.12.13",
+    "cpu_logical_cores": 12,
+    "native_package_version": "0.1.0b2",
+    "native_crate_version": "0.1.0-alpha.0",
+    "binding_contract_version": "1.0",
+    "core_contract_version": "1.0"
+  },
+  "differential": {
+    "total_cases": 71,
+    "passed": true,
+    "counts": {
+      "EXACT_PARITY": 56,
+      "SEMANTIC_PARITY": 13,
+      "DOCUMENTED_INTENTIONAL_DIFFERENCE": 2,
+      "UNEXPECTED_DIFFERENCE": 0,
+      "EXECUTION_FAILURE": 0,
+      "UNVERIFIED": 0
+    },
+    "failures": []
+  },
+  "stress": {
+    "attempted_operations": 160000,
+    "expected_successes": 92000,
+    "expected_rejections": 68000,
+    "unexpected_failures": 0,
+    "subprocess_clean_exits": "10/10",
+    "elapsed_s": 7.174,
+    "ops_per_s": 22302.2,
+    "threads_active": 1,
+    "start_rss_mb": 29.18,
+    "end_rss_mb": 29.762,
+    "peak_rss_mb": 29.797
+  },
+  "performance": {
+    "validate_tenant_id_small_valid": {
+      "python": {
+        "p50_us": 2.7,
+        "p95_us": 3.1,
+        "p99_us": 4.2,
+        "max_us": 6523.7,
+        "ops_per_s": 86415.9
+      },
+      "native": {
+        "p50_us": 1.1,
+        "p95_us": 1.2,
+        "p99_us": 1.5,
+        "max_us": 8448.6,
+        "ops_per_s": 179861.0
+      },
+      "native_vs_python_p50_ratio": 2.455
+    },
+    "validate_tenant_id_64_valid": {
+      "python": {
+        "p50_us": 9.3,
+        "p95_us": 10.3,
+        "p99_us": 19.6,
+        "max_us": 10111.9,
+        "ops_per_s": 28167.2
+      },
+      "native": {
+        "p50_us": 0.9,
+        "p95_us": 1.0,
+        "p99_us": 1.2,
+        "max_us": 5632.6,
+        "ops_per_s": 261691.0
+      },
+      "native_vs_python_p50_ratio": 10.333
+    },
+    "validate_tenant_id_invalid_oversized": {
+      "python": {
+        "p50_us": 2.9,
+        "p95_us": 3.4,
+        "p99_us": 5.0,
+        "max_us": 7534.8,
+        "ops_per_s": 87759.3
+      },
+      "native": {
+        "p50_us": 4.3,
+        "p95_us": 6.8,
+        "p99_us": 132.8,
+        "max_us": 7695.8,
+        "ops_per_s": 40436.1
+      },
+      "native_vs_python_p50_ratio": 0.674
+    },
+    "validate_scopes_32_valid": {
+      "python": {
+        "p50_us": 89.9,
+        "p95_us": 181.1,
+        "p99_us": 5683.2,
+        "max_us": 10969.6,
+        "ops_per_s": 3266.0
+      },
+      "native": {
+        "p50_us": 18.9,
+        "p95_us": 21.0,
+        "p99_us": 98.8,
+        "max_us": 8307.7,
+        "ops_per_s": 17318.3
+      },
+      "native_vs_python_p50_ratio": 4.757
+    },
+    "validate_scopes_64_valid": {
+      "python": {
+        "p50_us": 179.3,
+        "p95_us": 2170.3,
+        "p99_us": 3886.9,
+        "max_us": 14465.4,
+        "ops_per_s": 2697.5
+      },
+      "native": {
+        "p50_us": 34.8,
+        "p95_us": 41.6,
+        "p99_us": 926.1,
+        "max_us": 2164.7,
+        "ops_per_s": 18301.0
+      },
+      "native_vs_python_p50_ratio": 5.152
+    },
+    "core_config_from_mapping_full_valid": {
+      "python": {
+        "p50_us": 6.4,
+        "p95_us": 7.2,
+        "p99_us": 9.9,
+        "max_us": 1704.5,
+        "ops_per_s": 108004.8
+      },
+      "native": {
+        "p50_us": 7.6,
+        "p95_us": 8.5,
+        "p99_us": 13.0,
+        "max_us": 2590.6,
+        "ops_per_s": 93907.7
+      },
+      "native_vs_python_p50_ratio": 0.842
+    },
+    "core_config_from_mapping_invalid_bool": {
+      "python": {
+        "p50_us": 8.1,
+        "p95_us": 9.0,
+        "p99_us": 13.7,
+        "max_us": 1852.8,
+        "ops_per_s": 109118.5
+      },
+      "native": {
+        "p50_us": 5.3,
+        "p95_us": 7.9,
+        "p99_us": 124.7,
+        "max_us": 6017.4,
+        "ops_per_s": 120811.6
+      },
+      "native_vs_python_p50_ratio": 1.528
+    },
+    "validate_core_config_instance": {
+      "python": {
+        "p50_us": 1.7,
+        "p95_us": 1.9,
+        "p99_us": 2.1,
+        "max_us": 259.5,
+        "ops_per_s": 488400.5
+      },
+      "native": {
+        "p50_us": 2.2,
+        "p95_us": 2.5,
+        "p99_us": 2.9,
+        "max_us": 79.4,
+        "ops_per_s": 378630.1
+      },
+      "native_vs_python_p50_ratio": 0.773
+    }
+  }
+}
