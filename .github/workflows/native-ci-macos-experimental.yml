@@ -1,0 +1,57 @@
+name: Experimental Native ABI3 CI — macOS arm64 (Manual Only, Deferred)
+
+# macOS arm64 is explicitly deferred for GW2.3 closure due to unavailable GitHub-hosted
+# macOS runner capacity. This workflow is strictly manual (`workflow_dispatch`) so a
+# deferred platform never silently appears as a passed PR check or blocks supported targets.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-abi3-macos-arm64:
+    name: Experimental Native ABI3 Build & Py3.11–3.13 (macos-arm64, Deferred)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Set up uv and Python 3.12 (build host)
+        uses: astral-sh/setup-uv@11f9893b081a58869d3b5fccaea48c9e9e46f990 # v8.3.2
+        with:
+          version: "0.11.33"
+          python-version: "3.12"
+
+      - name: Build pure-Python base wheel
+        run: uv build --wheel --out-dir wheelhouse
+
+      - name: Build single native cp311-abi3 companion wheel (macOS arm64)
+        working-directory: python/kaiwen-gateway-native
+        run: |
+          uvx maturin==1.17.0 build \
+            --release --locked \
+            --out ../../wheelhouse
+
+      - name: Test the SAME cp311-abi3 wheel across CPython 3.11, 3.12, and 3.13
+        env:
+          KAIWEN_REQUIRE_NATIVE: "1"
+        run: |
+          for PYVER in 3.11 3.12 3.13; do
+            uv python install "${PYVER}"
+            uv run --no-project --python "${PYVER}" \
+              python tools/verify_gw2_3b_native_packaging.py \
+              --wheelhouse wheelhouse
+            VENV_DIR=".native-test-venv-${PYVER}"
+            uv venv --python "${PYVER}" "${VENV_DIR}"
+            VPY="${VENV_DIR}/bin/python"
+            uv pip install --python "${VPY}" --no-index --find-links wheelhouse \
+              kaiwen-gateway==0.1.0b2 kaiwen-gateway-native==0.1.0b2
+            uv pip install --python "${VPY}" pytest==9.2.0
+            "${VPY}" -m pytest tests/test_gw2_3a_native_backend.py -v
+            rm -rf "${VENV_DIR}"
+          done
