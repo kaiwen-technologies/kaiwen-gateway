@@ -1,0 +1,40 @@
+[build-system]
+requires = ["maturin==1.17.0"]
+build-backend = "maturin"
+
+[project]
+name = "kaiwen-gateway-native"
+version = "0.1.0b2"
+description = "Optional opt-in Rust/PyO3 ABI3 native companion extension for kaiwen-gateway (GW2.3)."
+requires-python = ">=3.11"
+license = "MIT"
+authors = [
+    { name = "Kaiwen" },
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Rust",
+]
+dependencies = [
+    "kaiwen-gateway==0.1.0b2",
+]
+
+[project.urls]
+Homepage = "https://github.com/kaiwen-technologies/kaiwen-gateway"
+Repository = "https://github.com/kaiwen-technologies/kaiwen-gateway.git"
+
+[tool.maturin]
+manifest-path = "../../crates/kaiwen-python/Cargo.toml"
+module-name = "_kaiwen_gateway_native"
+bindings = "pyo3"
+extension-layout = "top-level"
+features = ["extension-module"]
+locked = true
