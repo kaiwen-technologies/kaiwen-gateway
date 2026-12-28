@@ -17,10 +17,11 @@ use kaiwen_core::draining::{DrainPolicy, FfiPilotDrainCoordinator, InstanceDrain
 use kaiwen_core::lifecycle::LifecyclePolicy;
 use kaiwen_core::registry::{ModuleDescriptor, ModuleRegistry};
 use kaiwen_core::supervisor::{
-    CleanupOutcome, MAX_CLEANUP_RESOURCES_PER_CONNECTION, MAX_SUPERVISED_WORKERS_PER_CONNECTION,
+    CleanupOutcome, FfiPilotWorkerToken, MAX_CLEANUP_RESOURCES_PER_CONNECTION,
+    MAX_SUPERVISED_WORKERS_PER_CONNECTION,
 };
 use pyo3::prelude::*;
-use pyo3::types::{PyBool, PyInt, PySequence};
+use pyo3::types::{PyBool, PyByteArray, PyBytes, PyInt, PySequence, PyString};
 
 use crate::admission::{
     extract_canonical_connection_id, extract_canonical_tenant_id, extract_positive_usize_arg,
@@ -77,6 +78,17 @@ fn parse_cleanup_outcomes_list(
     let Some(obj) = outcomes else {
         return Ok(Vec::new());
     };
+    if obj.is_instance_of::<PyString>()
+        || obj.is_instance_of::<PyBytes>()
+        || obj.is_instance_of::<PyByteArray>()
+    {
+        return Err(NativeValidationError::new_err((
+            "Configuration",
+            Some("cleanup_outcomes"),
+            "cleanup_outcomes must be a sequence of CleanupOutcome values, not str/bytes"
+                .to_owned(),
+        )));
+    }
     let seq = obj.cast::<PySequence>().map_err(|_| {
         NativeValidationError::new_err((
             "Configuration",
@@ -269,12 +281,16 @@ impl _NativeGatewayRuntime {
                     .coordinator
                     .admit_call(cid, &tid, sup_policy)
                     .map_err(drain_error_to_py)?;
-                let mut workers = Vec::with_capacity(w_cnt);
+                let mut raw_tokens: Vec<FfiPilotWorkerToken> = Vec::with_capacity(w_cnt);
                 for _ in 0..w_cnt {
                     match sup.register_worker() {
-                        Ok(tok) => workers.push(_NativeWorkerHandle::from_token(tok)),
+                        Ok(tok) => raw_tokens.push(tok),
                         Err(err) => {
-                            // Fail-closed rollback if drain raced between admit and worker start.
+                            // P0 rollback: complete all never-handed-out tokens BEFORE close()
+                            // so close() never blocks for cleanup_timeout or quarantines capacity.
+                            for tok in &raw_tokens {
+                                let _ = tok.complete_cancelled();
+                            }
                             let _ =
                                 sup.close(kaiwen_core::lifecycle::TerminalReason::StartupFailed);
                             let _ = self.coordinator.retire_reconciled_connection(&sup);
@@ -282,10 +298,28 @@ impl _NativeGatewayRuntime {
                         }
                     }
                 }
-                for _ in 0..c_cnt {
-                    sup.register_cleanup_obligation()
-                        .map_err(supervisor_error_to_py)?;
+                for registered_cleanups in 0..c_cnt {
+                    if let Err(err) = sup.register_cleanup_obligation() {
+                        // P1 rollback: discharge all never-started tokens & obligations cleanly.
+                        for tok in &raw_tokens {
+                            let _ = tok.complete_cancelled();
+                        }
+                        if registered_cleanups > 0 {
+                            let _ = sup
+                                .begin_close(kaiwen_core::lifecycle::TerminalReason::StartupFailed);
+                            for _ in 0..registered_cleanups {
+                                let _ = sup.record_cleanup_result(CleanupOutcome::ConfirmedClean);
+                            }
+                        }
+                        let _ = sup.close(kaiwen_core::lifecycle::TerminalReason::StartupFailed);
+                        let _ = self.coordinator.retire_reconciled_connection(&sup);
+                        return Err(supervisor_error_to_py(err));
+                    }
                 }
+                let workers = raw_tokens
+                    .into_iter()
+                    .map(_NativeWorkerHandle::from_token)
+                    .collect();
                 Ok((_NativeConnectionSupervisor::from_pilot(sup), workers))
             })
         })
@@ -329,11 +363,14 @@ impl _NativeGatewayRuntime {
                     .coordinator
                     .admit_principal(cid, &tid, sup_policy)
                     .map_err(drain_error_to_py)?;
-                let mut workers = Vec::with_capacity(w_cnt);
+                let mut raw_tokens: Vec<FfiPilotWorkerToken> = Vec::with_capacity(w_cnt);
                 for _ in 0..w_cnt {
                     match sup.register_worker() {
-                        Ok(tok) => workers.push(_NativeWorkerHandle::from_token(tok)),
+                        Ok(tok) => raw_tokens.push(tok),
                         Err(err) => {
+                            for tok in &raw_tokens {
+                                let _ = tok.complete_cancelled();
+                            }
                             let _ =
                                 sup.close(kaiwen_core::lifecycle::TerminalReason::StartupFailed);
                             let _ = self
@@ -343,10 +380,29 @@ impl _NativeGatewayRuntime {
                         }
                     }
                 }
-                for _ in 0..c_cnt {
-                    sup.register_cleanup_obligation()
-                        .map_err(supervisor_error_to_py)?;
+                for registered_cleanups in 0..c_cnt {
+                    if let Err(err) = sup.register_cleanup_obligation() {
+                        for tok in &raw_tokens {
+                            let _ = tok.complete_cancelled();
+                        }
+                        if registered_cleanups > 0 {
+                            let _ = sup
+                                .begin_close(kaiwen_core::lifecycle::TerminalReason::StartupFailed);
+                            for _ in 0..registered_cleanups {
+                                let _ = sup.record_cleanup_result(CleanupOutcome::ConfirmedClean);
+                            }
+                        }
+                        let _ = sup.close(kaiwen_core::lifecycle::TerminalReason::StartupFailed);
+                        let _ = self
+                            .coordinator
+                            .retire_reconciled_principal_connection(&sup);
+                        return Err(supervisor_error_to_py(err));
+                    }
                 }
+                let workers = raw_tokens
+                    .into_iter()
+                    .map(_NativeWorkerHandle::from_token)
+                    .collect();
                 Ok((_NativePrincipalSupervisor::from_pilot(sup), workers))
             })
         })
@@ -367,6 +423,15 @@ impl _NativeGatewayRuntime {
             let pilot = supervisor.pilot();
             py.detach(|| {
                 if !parsed_cleanups.is_empty() {
+                    // P1 pre-check: reject excess outcomes BEFORE mutating supervisor to CLOSING.
+                    let acc = pilot.accounting().map_err(supervisor_error_to_py)?;
+                    if parsed_cleanups.len() > acc.outstanding_cleanups {
+                        return Err(supervisor_error_to_py(
+                            kaiwen_core::error::CoreError::ConnectionLifecycle {
+                                reason: "cleanup_outcomes count exceeds outstanding registered cleanup obligations",
+                            },
+                        ));
+                    }
                     pilot
                         .begin_close(parsed_reason)
                         .map_err(supervisor_error_to_py)?;
@@ -401,6 +466,14 @@ impl _NativeGatewayRuntime {
             let pilot = supervisor.pilot();
             py.detach(|| {
                 if !parsed_cleanups.is_empty() {
+                    let acc = pilot.accounting().map_err(supervisor_error_to_py)?;
+                    if parsed_cleanups.len() > acc.outstanding_cleanups {
+                        return Err(supervisor_error_to_py(
+                            kaiwen_core::error::CoreError::ConnectionLifecycle {
+                                reason: "cleanup_outcomes count exceeds outstanding registered cleanup obligations",
+                            },
+                        ));
+                    }
                     pilot
                         .begin_close(parsed_reason)
                         .map_err(supervisor_error_to_py)?;

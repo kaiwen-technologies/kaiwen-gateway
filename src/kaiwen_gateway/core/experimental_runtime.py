@@ -226,6 +226,11 @@ class NativeGatewayRuntime:
             raise TypeError(
                 f"context must be a VerifiedConnectionContext, got {type(context).__name__}"
             )
+        if supervisor_policy is not None and not isinstance(supervisor_policy, LifecyclePolicy):
+            raise TypeError(
+                "supervisor_policy must be a LifecyclePolicy or None, "
+                f"got {type(supervisor_policy).__name__}"
+            )
         st = None if supervisor_policy is None else supervisor_policy.startup_timeout
         ct = None if supervisor_policy is None else supervisor_policy.cleanup_timeout
         try:
@@ -258,6 +263,11 @@ class NativeGatewayRuntime:
             raise TypeError(
                 f"context must be a VerifiedPrincipalContext, got {type(context).__name__}"
             )
+        if supervisor_policy is not None and not isinstance(supervisor_policy, LifecyclePolicy):
+            raise TypeError(
+                "supervisor_policy must be a LifecyclePolicy or None, "
+                f"got {type(supervisor_policy).__name__}"
+            )
         st = None if supervisor_policy is None else supervisor_policy.startup_timeout
         ct = None if supervisor_policy is None else supervisor_policy.cleanup_timeout
         try:
@@ -278,6 +288,28 @@ class NativeGatewayRuntime:
             tuple(WorkerHandle(w) for w in native_workers),
         )
 
+    @staticmethod
+    def _validate_cleanup_outcomes(
+        cleanup_outcomes: Sequence[CleanupOutcome] | None,
+    ) -> list[str] | None:
+        if cleanup_outcomes is None:
+            return None
+        if isinstance(cleanup_outcomes, (str, bytes, bytearray)):
+            raise TypeError("cleanup_outcomes must be a sequence of CleanupOutcome, not str/bytes")
+        if len(cleanup_outcomes) > 64:
+            raise CoreConfigurationError(
+                "cleanup_outcomes length exceeds maximum of 64",
+                field_name="cleanup_outcomes",
+            )
+        validated: list[str] = []
+        for co in cleanup_outcomes:
+            if not isinstance(co, CleanupOutcome):
+                raise TypeError(
+                    f"cleanup_outcomes items must be CleanupOutcome, got {type(co).__name__}"
+                )
+            validated.append(co.value)
+        return validated
+
     def close_and_compact_call(
         self,
         supervisor: NativeConnectionSupervisor,
@@ -291,13 +323,7 @@ class NativeGatewayRuntime:
             )
         if not isinstance(reason, TerminalReason):
             raise TypeError(f"reason must be a TerminalReason, got {type(reason).__name__}")
-        raw_cleanups = (
-            None
-            if cleanup_outcomes is None
-            else [
-                co.value if isinstance(co, CleanupOutcome) else str(co) for co in cleanup_outcomes
-            ]
-        )
+        raw_cleanups = self._validate_cleanup_outcomes(cleanup_outcomes)
         try:
             raw_outcome, compacted = self._native.close_and_compact_call(
                 supervisor._native, reason.value, raw_cleanups
@@ -319,13 +345,7 @@ class NativeGatewayRuntime:
             )
         if not isinstance(reason, TerminalReason):
             raise TypeError(f"reason must be a TerminalReason, got {type(reason).__name__}")
-        raw_cleanups = (
-            None
-            if cleanup_outcomes is None
-            else [
-                co.value if isinstance(co, CleanupOutcome) else str(co) for co in cleanup_outcomes
-            ]
-        )
+        raw_cleanups = self._validate_cleanup_outcomes(cleanup_outcomes)
         try:
             raw_outcome, compacted = self._native.close_and_compact_principal(
                 supervisor._native, reason.value, raw_cleanups

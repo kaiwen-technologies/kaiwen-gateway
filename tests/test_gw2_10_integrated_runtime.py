@@ -14,12 +14,15 @@ from __future__ import annotations
 import random
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
 from kaiwen_gateway.core.contracts import ModuleDescriptor
 from kaiwen_gateway.core.draining import DrainPolicy, InstanceDrainState
 from kaiwen_gateway.core.exceptions import (
+    ConnectionLifecycleError,
     GlobalCapacityExceededError,
     InstanceDrainingError,
     TenantCapacityExceededError,
@@ -313,3 +316,93 @@ globals()["_keep"] = (rt, sup, ws)
     assert proc.returncode == 0, (
         f"Py_FinalizeEx failed: stdout={proc.stdout!r}, stderr={proc.stderr!r}"
     )
+
+
+def test_gw210_wp34_excess_cleanup_outcomes_and_concurrent_mid_start_drain_rollback() -> None:
+    # 1. Excess cleanup_outcomes MUST fail BEFORE mutating supervisor state into CLOSING.
+    rt = NativeGatewayRuntime(
+        max_concurrent_connections=8,
+        max_connections_per_tenant=8,
+        drain_policy=DrainPolicy(grace_period=0.05, force_close_timeout=0.5),
+        supervisor_policy=LifecyclePolicy(startup_timeout=1.0, cleanup_timeout=0.2),
+    )
+    sup, ws = rt.admit_and_start_call(
+        _call_ctx("excess-1", "t1"), worker_count=1, cleanup_obligations=1
+    )
+    assert ws[0].complete_ok() is True
+
+    # Reject str/bytes and non-CleanupOutcome items cleanly.
+    with pytest.raises(TypeError):
+        rt.close_and_compact_call(sup, TerminalReason.NORMAL, cleanup_outcomes="confirmed_clean")  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
+        rt.close_and_compact_call(sup, TerminalReason.NORMAL, cleanup_outcomes=["confirmed_clean"])  # type: ignore[list-item]
+
+    # Passing 2 outcomes for 1 obligation MUST fail without transitioning to CLOSING!
+    with pytest.raises(ConnectionLifecycleError):
+        rt.close_and_compact_call(
+            sup,
+            TerminalReason.NORMAL,
+            cleanup_outcomes=[CleanupOutcome.CONFIRMED_CLEAN, CleanupOutcome.CONFIRMED_CLEAN],
+        )
+    assert sup.state == ConnectionState.ACTIVE
+    assert sup.is_cancelled is False
+
+    # Now close cleanly with exact 1 outcome.
+    out, compacted = rt.close_and_compact_call(
+        sup, TerminalReason.NORMAL, cleanup_outcomes=[CleanupOutcome.CONFIRMED_CLEAN]
+    )
+    assert out.state == ConnectionState.CLOSED
+    assert compacted is True
+    rt.drain()
+
+    # 2. Concurrent admit_and_start_call(worker_count=4, cleanup_obligations=2) racing begin_drain()
+    #    MUST NEVER block for cleanup_timeout or quarantine capacity on partial-start rollback!
+    rt2 = NativeGatewayRuntime(
+        max_concurrent_connections=64,
+        max_connections_per_tenant=64,
+        drain_policy=DrainPolicy(grace_period=0.05, force_close_timeout=0.5),
+        supervisor_policy=LifecyclePolicy(startup_timeout=1.0, cleanup_timeout=2.0),
+    )
+    n_threads = 8
+    barrier = threading.Barrier(n_threads + 1)
+    admitted: list[tuple[NativeConnectionSupervisor, tuple[WorkerHandle, ...]]] = []
+    lock = threading.Lock()
+
+    def _racer(tid: int) -> None:
+        barrier.wait()
+        for j in range(6):
+            try:
+                s, workers = rt2.admit_and_start_call(
+                    _call_ctx(f"race-{tid}-{j}", "t-race"),
+                    worker_count=4,
+                    cleanup_obligations=2,
+                )
+                with lock:
+                    admitted.append((s, workers))
+            except (InstanceDrainingError, ConnectionLifecycleError):
+                break
+
+    threads = [threading.Thread(target=_racer, args=(i,)) for i in range(n_threads)]
+    for t in threads:
+        t.start()
+    barrier.wait()
+    time.sleep(0.001)
+    t0 = time.perf_counter()
+    pending = rt2.begin_drain()
+    for t in threads:
+        t.join(timeout=1.5)
+        assert not t.is_alive(), "mid-start rollback blocked on cleanup_timeout!"
+    # Complete workers and cleanups for connections that fully succeeded before drain.
+    for s, workers in admitted:
+        for w in workers:
+            w.complete_ok()
+        rt2.close_and_compact_call(
+            s,
+            TerminalReason.NORMAL,
+            cleanup_outcomes=[CleanupOutcome.CONFIRMED_CLEAN, CleanupOutcome.CONFIRMED_CLEAN],
+        )
+    report = pending.finish()
+    elapsed = time.perf_counter() - t0
+    assert elapsed < 1.5, f"drain + mid-start rollback took {elapsed:.2f}s (blocked on timeout)"
+    assert report.quarantined_leases_remaining == 0
+    assert report.active_leases_remaining == 0
