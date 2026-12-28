@@ -76,6 +76,13 @@ fn ensure_open(guard: &RegistryBridgeState) -> PyResult<()> {
     Ok(())
 }
 
+fn ensure_open_precheck(state: &Mutex<RegistryBridgeState>) -> PyResult<()> {
+    let guard = state
+        .lock()
+        .map_err(|_| NativeRegistryError::new_err(("RegistryStatePoisoned", ())))?;
+    ensure_open(&guard)
+}
+
 /// Experimental isolated descriptor-oriented native `ModuleRegistry` backed by `kaiwen-core`.
 #[pyclass(frozen, module = "_kaiwen_gateway_native")]
 pub struct _NativeModuleRegistry {
@@ -130,6 +137,7 @@ impl _NativeModuleRegistry {
         description: &Bound<'_, PyAny>,
     ) -> PyResult<(String, String, String)> {
         run_guarded(|| {
+            py.detach(|| ensure_open_precheck(&self.state))?;
             let mid = extract_bounded_str(
                 module_id,
                 MAX_MODULE_ID_CHARS,
@@ -184,6 +192,7 @@ impl _NativeModuleRegistry {
         module_id: &Bound<'_, PyAny>,
     ) -> PyResult<(String, String, String)> {
         run_guarded(|| {
+            py.detach(|| ensure_open_precheck(&self.state))?;
             let mid = extract_bounded_str(
                 module_id,
                 MAX_MODULE_ID_CHARS,
@@ -212,6 +221,7 @@ impl _NativeModuleRegistry {
         module_id: &Bound<'_, PyAny>,
     ) -> PyResult<Option<(String, String, String)>> {
         run_guarded(|| {
+            py.detach(|| ensure_open_precheck(&self.state))?;
             let mid = extract_bounded_str(
                 module_id,
                 MAX_MODULE_ID_CHARS,
@@ -236,6 +246,7 @@ impl _NativeModuleRegistry {
 
     fn contains(&self, py: Python<'_>, module_id: &Bound<'_, PyAny>) -> PyResult<bool> {
         run_guarded(|| {
+            py.detach(|| ensure_open_precheck(&self.state))?;
             let mid = extract_bounded_str(
                 module_id,
                 MAX_MODULE_ID_CHARS,
@@ -352,18 +363,18 @@ impl _NativeModuleRegistry {
     }
 
     fn __repr__(&self, py: Python<'_>) -> PyResult<String> {
-        match self.state.lock() {
-            Ok(guard) => {
-                let closed = guard.closed;
-                let count = guard.core.len();
-                drop(guard);
-                let _ = py;
-                Ok(format!(
-                    "_NativeModuleRegistry(count={count}, closed={closed})"
-                ))
-            }
-            Err(_) => Ok("_NativeModuleRegistry(poisoned=True)".to_owned()),
-        }
+        run_guarded(|| {
+            py.detach(|| match self.state.lock() {
+                Ok(guard) => {
+                    let closed = guard.closed;
+                    let count = guard.core.len();
+                    Ok(format!(
+                        "_NativeModuleRegistry(count={count}, closed={closed})"
+                    ))
+                }
+                Err(_) => Ok("_NativeModuleRegistry(poisoned=True)".to_owned()),
+            })
+        })
     }
 }
 

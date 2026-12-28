@@ -151,14 +151,22 @@ def test_descriptor_registry_contract_parity_and_isolation(backend: str) -> None
                 ModuleDescriptor(module_id="mod_sur", contract_version="1.0", description="\ud800")
             )
 
-    # Explicit close + double close + post-close operations fail closed.
+    # Explicit close + double close + post-close operations fail closed (closed takes precedence over input validation).
+    assert "closed=False" in repr(reg_a)
     reg_a.close()
     reg_a.close()
     assert reg_a.is_closed is True
+    assert "closed=True" in repr(reg_a)
     with pytest.raises(ModuleRegistryClosedError):
         reg_a.register(ModuleDescriptor(module_id="after_close", contract_version="1.0"))
     with pytest.raises(ModuleRegistryClosedError):
+        reg_a.register(ModuleDescriptor(module_id="BAD-ID-AFTER-CLOSE", contract_version="1.0"))
+    with pytest.raises(ModuleRegistryClosedError):
         reg_a.get("voice")
+    with pytest.raises(ModuleRegistryClosedError):
+        reg_a.get(123)  # type: ignore[arg-type]
+    with pytest.raises(ModuleRegistryClosedError):
+        reg_a.find("BAD-ID!")
     with pytest.raises(ModuleRegistryClosedError):
         _ = "voice" in reg_a
 

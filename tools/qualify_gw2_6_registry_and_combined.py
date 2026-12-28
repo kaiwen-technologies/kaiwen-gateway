@@ -543,6 +543,10 @@ def evaluate_combined_qualification(
     prov = payload.get("provenance", {})
     if prov.get("experimental_registry_contract_version") != EXPERIMENTAL_REGISTRY_CONTRACT_VERSION:
         failures.append("provenance: experimental_registry_contract_version mismatch")
+    if "site-packages" not in str(prov.get("imported_base_path") or "").lower():
+        failures.append(
+            "provenance: base package not loaded from site-packages (source-tree shadowing)"
+        )
     if "site-packages" not in str(prov.get("imported_native_path") or "").lower():
         failures.append("provenance: native module not loaded from site-packages")
 
