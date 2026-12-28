@@ -13,6 +13,8 @@ import importlib.metadata
 import itertools
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from enum import StrEnum
+from types import MappingProxyType
 from typing import Any, Final, Literal
 
 from kaiwen_gateway.core.config import CoreConfig, validate_core_config
@@ -468,23 +470,211 @@ def get_validation_backend(
     return CoreValidationBackend("native", mod)
 
 
+EXPERIMENTAL_RUNTIME_CONTRACT_VERSION_EXPECTED: Final[str] = "0.1-experimental"
+
+CAPABILITY_STATELESS_VALIDATORS: Final[str] = "stateless_validators"
+CAPABILITY_EXPERIMENTAL_RUNTIME: Final[str] = "experimental_runtime"
+CAPABILITY_STATEFUL_ADMISSION: Final[str] = "stateful_admission"
+CAPABILITY_STATEFUL_SUPERVISOR: Final[str] = "stateful_supervisor"
+CAPABILITY_STATEFUL_DRAINING: Final[str] = "stateful_draining"
+CAPABILITY_DESCRIPTOR_REGISTRY: Final[str] = "descriptor_registry"
+CAPABILITY_EXECUTABLE_MODULE_LIFECYCLE: Final[str] = "executable_module_lifecycle"
+CAPABILITY_ASGI_GATEWAY_APP: Final[str] = "asgi_gateway_app"
+CAPABILITY_SYNTHETIC_WS_INGRESS: Final[str] = "synthetic_ws_ingress"
+CAPABILITY_SYNTHETIC_MEDIA_INGRESS: Final[str] = "synthetic_media_ingress"
+CAPABILITY_EVENTS_INGRESS: Final[str] = "events_ingress"
+CAPABILITY_NOTIFICATIONS: Final[str] = "notifications"
+CAPABILITY_PRODUCTION_AUTH_PORTS: Final[str] = "production_auth_ports"
+CAPABILITY_AI_PROVIDER_ADAPTERS: Final[str] = "ai_provider_adapters"
+
+_EXPERIMENTAL_CAPABILITY_KEYS: Final[tuple[str, ...]] = (
+    CAPABILITY_EXPERIMENTAL_RUNTIME,
+    CAPABILITY_STATEFUL_ADMISSION,
+    CAPABILITY_STATEFUL_SUPERVISOR,
+    CAPABILITY_STATEFUL_DRAINING,
+    CAPABILITY_DESCRIPTOR_REGISTRY,
+)
+_PYTHON_ONLY_CAPABILITY_KEYS: Final[tuple[str, ...]] = (
+    CAPABILITY_EXECUTABLE_MODULE_LIFECYCLE,
+    CAPABILITY_ASGI_GATEWAY_APP,
+    CAPABILITY_SYNTHETIC_WS_INGRESS,
+    CAPABILITY_SYNTHETIC_MEDIA_INGRESS,
+    CAPABILITY_EVENTS_INGRESS,
+    CAPABILITY_NOTIFICATIONS,
+    CAPABILITY_PRODUCTION_AUTH_PORTS,
+    CAPABILITY_AI_PROVIDER_ADAPTERS,
+)
+
+
+class NativeCapabilityStatus(StrEnum):
+    """Per-capability native FFI support status (read-only diagnostic; never auto-selects)."""
+
+    SUPPORTED = "supported"
+    EXPERIMENTAL = "experimental"
+    UNSUPPORTED = "unsupported"
+    UNAVAILABLE = "unavailable"
+    INCOMPATIBLE = "incompatible"
+    LOAD_ERROR = "load_error"
+
+
+@dataclass(frozen=True, slots=True)
+class BackendCapabilities:
+    """Immutable, secret-safe capability matrix for the optional native companion (`WP-19`)."""
+
+    companion_installed: bool
+    companion_compatible: bool
+    availability_status: AvailabilityStatus
+    experimental_runtime_available: bool
+    experimental_runtime_contract_version: str | None
+    native_package_version: str | None
+    native_crate_version: str | None
+    binding_contract_version: str | None
+    core_contract_version: str
+    capabilities: Mapping[str, NativeCapabilityStatus]
+
+    def status_for(self, capability: str) -> NativeCapabilityStatus:
+        """Return status for a capability key; fail closed as UNSUPPORTED for unknown keys."""
+        return self.capabilities.get(capability, NativeCapabilityStatus.UNSUPPORTED)
+
+    def supports(self, capability: str, *, allow_experimental: bool = False) -> bool:
+        """Return True only when the capability is supported (or experimental if explicitly opted in)."""
+        status = self.status_for(capability)
+        if status is NativeCapabilityStatus.SUPPORTED:
+            return True
+        return allow_experimental and status is NativeCapabilityStatus.EXPERIMENTAL
+
+
+def probe_native_capabilities(
+    *,
+    _module_loader: Callable[[], Any] | None = None,
+) -> BackendCapabilities:
+    """Read-only probe of installed native companion capabilities (`WP-19`).
+
+    Never auto-selects a backend, never silently falls back to Python, and never mutates
+    global runtime state.
+    """
+    loader = _module_loader or _default_module_loader
+    pkg_ver = _installed_native_package_version()
+    caps: dict[str, NativeCapabilityStatus] = {
+        k: NativeCapabilityStatus.UNSUPPORTED for k in _PYTHON_ONLY_CAPABILITY_KEYS
+    }
+    try:
+        mod, binding_ver, crate_ver = _load_and_verify_native_module(loader)
+    except NativeBackendUnavailableError:
+        caps[CAPABILITY_STATELESS_VALIDATORS] = NativeCapabilityStatus.UNAVAILABLE
+        for k in _EXPERIMENTAL_CAPABILITY_KEYS:
+            caps[k] = NativeCapabilityStatus.UNAVAILABLE
+        return BackendCapabilities(
+            companion_installed=False,
+            companion_compatible=False,
+            availability_status="unavailable",
+            experimental_runtime_available=False,
+            experimental_runtime_contract_version=None,
+            native_package_version=None,
+            native_crate_version=None,
+            binding_contract_version=None,
+            core_contract_version=EXPECTED_CORE_CONTRACT_VERSION,
+            capabilities=MappingProxyType(caps),
+        )
+    except NativeBackendIncompatibleError:
+        caps[CAPABILITY_STATELESS_VALIDATORS] = NativeCapabilityStatus.INCOMPATIBLE
+        for k in _EXPERIMENTAL_CAPABILITY_KEYS:
+            caps[k] = NativeCapabilityStatus.INCOMPATIBLE
+        return BackendCapabilities(
+            companion_installed=True,
+            companion_compatible=False,
+            availability_status="incompatible",
+            experimental_runtime_available=False,
+            experimental_runtime_contract_version=None,
+            native_package_version=pkg_ver,
+            native_crate_version=None,
+            binding_contract_version=None,
+            core_contract_version=EXPECTED_CORE_CONTRACT_VERSION,
+            capabilities=MappingProxyType(caps),
+        )
+    except NativeBackendLoadError:
+        caps[CAPABILITY_STATELESS_VALIDATORS] = NativeCapabilityStatus.LOAD_ERROR
+        for k in _EXPERIMENTAL_CAPABILITY_KEYS:
+            caps[k] = NativeCapabilityStatus.LOAD_ERROR
+        return BackendCapabilities(
+            companion_installed=pkg_ver is not None,
+            companion_compatible=False,
+            availability_status="load_error",
+            experimental_runtime_available=False,
+            experimental_runtime_contract_version=None,
+            native_package_version=pkg_ver,
+            native_crate_version=None,
+            binding_contract_version=None,
+            core_contract_version=EXPECTED_CORE_CONTRACT_VERSION,
+            capabilities=MappingProxyType(caps),
+        )
+
+    caps[CAPABILITY_STATELESS_VALIDATORS] = NativeCapabilityStatus.SUPPORTED
+    exp_ver_raw = getattr(mod, "EXPERIMENTAL_RUNTIME_CONTRACT_VERSION", None)
+    exp_ver = exp_ver_raw if isinstance(exp_ver_raw, str) else None
+    has_rt = hasattr(mod, "_NativeGatewayRuntime")
+    if exp_ver == EXPERIMENTAL_RUNTIME_CONTRACT_VERSION_EXPECTED and has_rt:
+        exp_available = True
+        exp_status = NativeCapabilityStatus.EXPERIMENTAL
+    elif exp_ver is not None:
+        exp_available = False
+        exp_status = NativeCapabilityStatus.INCOMPATIBLE
+    else:
+        exp_available = False
+        exp_status = NativeCapabilityStatus.UNAVAILABLE
+
+    for k in _EXPERIMENTAL_CAPABILITY_KEYS:
+        caps[k] = exp_status
+
+    return BackendCapabilities(
+        companion_installed=True,
+        companion_compatible=True,
+        availability_status="available",
+        experimental_runtime_available=exp_available,
+        experimental_runtime_contract_version=exp_ver,
+        native_package_version=pkg_ver,
+        native_crate_version=crate_ver,
+        binding_contract_version=binding_ver,
+        core_contract_version=EXPECTED_CORE_CONTRACT_VERSION,
+        capabilities=MappingProxyType(caps),
+    )
+
+
 __all__ = [
     "AvailabilityStatus",
     "BACKEND_NATIVE",
     "BACKEND_PYTHON",
+    "BackendCapabilities",
     "BackendInfo",
     "BackendName",
+    "CAPABILITY_AI_PROVIDER_ADAPTERS",
+    "CAPABILITY_ASGI_GATEWAY_APP",
+    "CAPABILITY_DESCRIPTOR_REGISTRY",
+    "CAPABILITY_EVENTS_INGRESS",
+    "CAPABILITY_EXECUTABLE_MODULE_LIFECYCLE",
+    "CAPABILITY_EXPERIMENTAL_RUNTIME",
+    "CAPABILITY_NOTIFICATIONS",
+    "CAPABILITY_PRODUCTION_AUTH_PORTS",
+    "CAPABILITY_STATEFUL_ADMISSION",
+    "CAPABILITY_STATEFUL_DRAINING",
+    "CAPABILITY_STATEFUL_SUPERVISOR",
+    "CAPABILITY_STATELESS_VALIDATORS",
+    "CAPABILITY_SYNTHETIC_MEDIA_INGRESS",
+    "CAPABILITY_SYNTHETIC_WS_INGRESS",
     "CoreValidationBackend",
     "EXPECTED_BINDING_CONTRACT_VERSION",
     "EXPECTED_CORE_CONTRACT_VERSION",
     "EXPECTED_NATIVE_ABI_TARGET",
+    "EXPERIMENTAL_RUNTIME_CONTRACT_VERSION_EXPECTED",
     "NATIVE_MODULE_NAME",
     "NATIVE_PACKAGE_NAME",
     "NativeBackendError",
     "NativeBackendIncompatibleError",
     "NativeBackendLoadError",
     "NativeBackendUnavailableError",
+    "NativeCapabilityStatus",
     "SUPPORTED_BACKENDS",
     "get_backend_info",
     "get_validation_backend",
+    "probe_native_capabilities",
 ]
