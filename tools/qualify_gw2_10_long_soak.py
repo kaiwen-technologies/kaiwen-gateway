@@ -125,7 +125,8 @@ def sample_os_resources() -> dict[str, Any]:
         try:
             windll: Any = ctypes.windll
             kernel32 = windll.kernel32
-            psapi = windll.psapi
+            kernel32.GetCurrentProcess.restype = ctypes.wintypes.HANDLE
+            kernel32.GetCurrentProcess.argtypes = []
             h_proc = kernel32.GetCurrentProcess()
 
             class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
@@ -145,7 +146,13 @@ def sample_os_resources() -> dict[str, Any]:
 
             pmc = PROCESS_MEMORY_COUNTERS_EX()
             pmc.cb = ctypes.sizeof(PROCESS_MEMORY_COUNTERS_EX)
-            if psapi.GetProcessMemoryInfo(h_proc, ctypes.byref(pmc), pmc.cb):
+            kernel32.K32GetProcessMemoryInfo.argtypes = [
+                ctypes.wintypes.HANDLE,
+                ctypes.POINTER(PROCESS_MEMORY_COUNTERS_EX),
+                ctypes.wintypes.DWORD,
+            ]
+            kernel32.K32GetProcessMemoryInfo.restype = ctypes.wintypes.BOOL
+            if kernel32.K32GetProcessMemoryInfo(h_proc, ctypes.byref(pmc), pmc.cb):
                 sample["rss_bytes"] = {"status": "MEASURED", "value": int(pmc.WorkingSetSize)}
                 sample["peak_rss_bytes"] = {
                     "status": "MEASURED",
@@ -154,6 +161,11 @@ def sample_os_resources() -> dict[str, Any]:
                 sample["private_bytes"] = {"status": "MEASURED", "value": int(pmc.PrivateUsage)}
 
             handle_count = ctypes.wintypes.DWORD(0)
+            kernel32.GetProcessHandleCount.argtypes = [
+                ctypes.wintypes.HANDLE,
+                ctypes.POINTER(ctypes.wintypes.DWORD),
+            ]
+            kernel32.GetProcessHandleCount.restype = ctypes.wintypes.BOOL
             if kernel32.GetProcessHandleCount(h_proc, ctypes.byref(handle_count)):
                 sample["os_handles_or_fds"] = {
                     "status": "MEASURED",
@@ -175,6 +187,23 @@ def sample_os_resources() -> dict[str, Any]:
                 ]
 
             pid = os.getpid()
+            kernel32.CreateToolhelp32Snapshot.argtypes = [
+                ctypes.wintypes.DWORD,
+                ctypes.wintypes.DWORD,
+            ]
+            kernel32.CreateToolhelp32Snapshot.restype = ctypes.wintypes.HANDLE
+            kernel32.Thread32First.argtypes = [
+                ctypes.wintypes.HANDLE,
+                ctypes.POINTER(THREADENTRY32),
+            ]
+            kernel32.Thread32First.restype = ctypes.wintypes.BOOL
+            kernel32.Thread32Next.argtypes = [
+                ctypes.wintypes.HANDLE,
+                ctypes.POINTER(THREADENTRY32),
+            ]
+            kernel32.Thread32Next.restype = ctypes.wintypes.BOOL
+            kernel32.CloseHandle.argtypes = [ctypes.wintypes.HANDLE]
+            kernel32.CloseHandle.restype = ctypes.wintypes.BOOL
             snap = kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0)
             if snap != ctypes.wintypes.HANDLE(-1).value:
                 try:
