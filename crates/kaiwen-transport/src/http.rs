@@ -15,6 +15,8 @@ use kaiwen_core::draining::{InstanceDrainCoordinator, InstanceDrainState};
 use serde::Serialize;
 use tokio::sync::Notify;
 
+use crate::events_ws::EventsWebSocketIngress;
+use crate::media_ws::SyntheticMediaWebSocketIngress;
 use crate::ws::SyntheticWebSocketIngress;
 
 /// Shared process-local HTTP state backed directly by authoritative `kaiwen-core` state.
@@ -24,6 +26,8 @@ pub struct GatewayHttpState {
     config: CoreConfig,
     coordinator: Arc<InstanceDrainCoordinator>,
     synthetic_ws_ingress: Option<Arc<SyntheticWebSocketIngress>>,
+    events_ws_ingress: Option<Arc<EventsWebSocketIngress>>,
+    media_ws_ingress: Option<Arc<SyntheticMediaWebSocketIngress>>,
     started: AtomicBool,
     startup_failed: AtomicBool,
     shutting_down: AtomicBool,
@@ -43,6 +47,8 @@ impl GatewayHttpState {
             config,
             coordinator,
             synthetic_ws_ingress: None,
+            events_ws_ingress: None,
+            media_ws_ingress: None,
             started: AtomicBool::new(false),
             startup_failed: AtomicBool::new(false),
             shutting_down: AtomicBool::new(false),
@@ -73,6 +79,40 @@ impl GatewayHttpState {
     #[must_use]
     pub fn synthetic_ws_ingress(&self) -> Option<&Arc<SyntheticWebSocketIngress>> {
         self.synthetic_ws_ingress.as_ref()
+    }
+
+    /// Attach opt-in live `/ws/events/v1` WebSocket ingress controller.
+    #[must_use]
+    pub fn with_events_ws_ingress(mut self, ingress: Arc<EventsWebSocketIngress>) -> Self {
+        self.events_ws_ingress = Some(ingress);
+        self
+    }
+
+    /// Optional opt-in live `/ws/events/v1` WebSocket ingress controller.
+    #[must_use]
+    pub fn events_ws_ingress(&self) -> Option<&Arc<EventsWebSocketIngress>> {
+        self.events_ws_ingress.as_ref()
+    }
+
+    /// Attach opt-in live `/ws/synthetic-media/v1` WebSocket ingress controller.
+    #[must_use]
+    pub fn with_media_ws_ingress(mut self, ingress: Arc<SyntheticMediaWebSocketIngress>) -> Self {
+        self.media_ws_ingress = Some(ingress);
+        self
+    }
+
+    /// Optional opt-in live `/ws/synthetic-media/v1` WebSocket ingress controller.
+    #[must_use]
+    pub fn media_ws_ingress(&self) -> Option<&Arc<SyntheticMediaWebSocketIngress>> {
+        self.media_ws_ingress.as_ref()
+    }
+
+    /// Return `true` if any live WebSocket ingress route is enabled on this state.
+    #[must_use]
+    pub fn has_any_ws_ingress(&self) -> bool {
+        self.synthetic_ws_ingress.is_some()
+            || self.events_ws_ingress.is_some()
+            || self.media_ws_ingress.is_some()
     }
 
     /// Immutable Core configuration.
