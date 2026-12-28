@@ -282,6 +282,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "kaiwen-server"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "base64",
+ "futures-util",
+ "hmac",
+ "http",
+ "kaiwen-core",
+ "kaiwen-transport",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "tokio-tungstenite",
+ "zeroize",
+]
+
+[[package]]
 name = "kaiwen-transport"
 version = "0.1.0-alpha.0"
 dependencies = [
