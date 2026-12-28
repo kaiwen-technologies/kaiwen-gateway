@@ -692,6 +692,7 @@ where
     match drain_join {
         Ok(Ok(report)) => {
             if report.unresolved_connections == 0
+                && report.failed_reconciled_before_drain == 0
                 && report.active_leases_remaining == 0
                 && transport_clean
             {
@@ -979,6 +980,56 @@ mod tests {
         assert_eq!(report.force_closed, 1);
         assert_eq!(report.unresolved_connections, 0);
         assert_eq!(report.active_leases_remaining, 0);
+        assert_eq!(coord.state(), Ok(InstanceDrainState::Stopped));
+    }
+
+    #[tokio::test]
+    async fn adr0014_reconciled_historical_failure_prevents_silent_clean_shutdown() {
+        use kaiwen_core::draining::{DrainPolicy, InstanceDrainCoordinator, InstanceDrainState};
+        use kaiwen_core::lifecycle::{LifecyclePolicy, TerminalReason};
+        use kaiwen_core::supervisor::CleanupOutcome;
+
+        let config = CoreConfig::default();
+        let coord = Arc::new(InstanceDrainCoordinator::from_config(
+            &config,
+            DrainPolicy::from_seconds(0.0, 2.0).unwrap(),
+            LifecyclePolicy::default(),
+        ));
+        let sup = coord
+            .admit_connection(call_ctx("conn-adr0014-fail-clean"), None)
+            .unwrap();
+        sup.register_cleanup(|| CleanupOutcome::FailedButResourceVerified)
+            .unwrap();
+        sup.close(TerminalReason::StartupFailed).unwrap();
+
+        // Compact the physically reconciled Failed/ConfirmedClean supervisor before drain.
+        assert_eq!(coord.retire_reconciled_connection(&sup), Ok(true));
+        assert_eq!(coord.managed_connection_count(), Ok(0));
+        assert_eq!(coord.failed_reconciled_retired_count(), Ok(1));
+
+        let state = Arc::new(GatewayHttpState::new(config, Arc::clone(&coord)));
+        state.mark_started();
+        state.mark_shutting_down();
+
+        let outcome = finalize_shutdown_with_runner(
+            &state,
+            GracefulShutdown::new(),
+            UpgradeableHttpTracker::new(),
+            JoinSet::new(),
+            Duration::from_millis(50),
+            Duration::from_millis(100),
+            |pending| tokio::task::spawn_blocking(move || pending.finish()),
+        )
+        .await;
+
+        assert_eq!(outcome.exit_code(), 1);
+        let ShutdownOutcome::Unresolved { report, .. } = outcome else {
+            panic!("expected Unresolved outcome when failed_reconciled_before_drain > 0, got {outcome:?}");
+        };
+        assert_eq!(report.initial_connections, 0);
+        assert_eq!(report.unresolved_connections, 0);
+        assert_eq!(report.active_leases_remaining, 0);
+        assert_eq!(report.failed_reconciled_before_drain, 1);
         assert_eq!(coord.state(), Ok(InstanceDrainState::Stopped));
     }
 }

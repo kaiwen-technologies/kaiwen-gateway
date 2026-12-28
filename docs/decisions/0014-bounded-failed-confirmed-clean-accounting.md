@@ -1,9 +1,10 @@
 # ADR-0014: Bounded Historical Accounting for `Failed` / `ConfirmedClean` Supervisors
 
-> **Status:** `Proposed` *(NOT implemented in `GW2.x`; existing `GW1.3-B2` and `GW2.2-D R2` retention behavior remains active and unchanged until explicit maintainer acceptance)*  
+> **Status:** `Implemented (GW2.7 — Option A Compatibility-Preserving Bounded Compaction)`  
 > **Date:** 2026-12-28  
-> **Related ADRs:** [`ADR-0011`](./0011-rust-core-substrate-and-workspace.md), [`ADR-0012`](./0012-python-rust-compatibility-and-ffi-migration.md)  
-> **Source Audit:** [`docs/planning/GW2_4_DEFERRED_CORE_FAILURE_ACCOUNTING.md`](../planning/GW2_4_DEFERRED_CORE_FAILURE_ACCOUNTING.md)
+> **Related ADRs:** [`ADR-0011`](./0011-rust-core-substrate-and-workspace.md), [`ADR-0012`](./0012-python-rust-compatibility-and-ffi-migration.md) *(remains Proposed)*  
+> **Source Audit:** [`docs/planning/GW2_4_DEFERRED_CORE_FAILURE_ACCOUNTING.md`](../planning/GW2_4_DEFERRED_CORE_FAILURE_ACCOUNTING.md)  
+> **Implementation Report:** [`docs/planning/GW2_7_BOUNDED_FAILURE_ACCOUNTING_REPORT.md`](../planning/GW2_7_BOUNDED_FAILURE_ACCOUNTING_REPORT.md)
 
 ---
 

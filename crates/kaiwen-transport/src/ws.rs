@@ -873,7 +873,7 @@ impl Drop for PreparedSession {
                     &closed_outcome,
                 );
                 let _ = self.hooks.run_on_disconnect(&disconnect_event);
-                let _ = self.coordinator.retire_closed_connection(&supervisor);
+                let _ = self.coordinator.retire_reconciled_connection(&supervisor);
             }
         }
     }
@@ -1007,7 +1007,7 @@ fn rollback_supervisor_checked(
 ) -> bool {
     match supervisor.close(reason) {
         Ok(outcome) => {
-            let _ = coordinator.retire_closed_connection(supervisor);
+            let _ = coordinator.retire_reconciled_connection(supervisor);
             outcome.state() == ConnectionState::Closed
         }
         Err(_) => false,
@@ -1104,7 +1104,7 @@ impl SessionCleanupGuard {
                     &closed_outcome,
                 );
                 let _ = hooks.run_on_disconnect(&disconnect_event);
-                let _ = coordinator.retire_closed_connection(&supervisor);
+                let _ = coordinator.retire_reconciled_connection(&supervisor);
             }
         }))
     }
