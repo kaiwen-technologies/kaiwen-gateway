@@ -55,7 +55,7 @@ jobs:
           persist-credentials: false
 
       - name: Install pinned cargo-audit and cargo-deny
-        uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2
         with:
           tool: cargo-audit@0.23.0, cargo-deny@0.22.3
 
