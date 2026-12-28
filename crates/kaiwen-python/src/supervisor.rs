@@ -35,7 +35,7 @@ create_exception!(
     "Structured stateful supervisor failure carrying `(error_kind, detail)`."
 );
 
-fn supervisor_error_to_py(err: CoreError) -> PyErr {
+pub(crate) fn supervisor_error_to_py(err: CoreError) -> PyErr {
     match err {
         CoreError::Configuration {
             field_name,
@@ -59,7 +59,7 @@ fn supervisor_error_to_py(err: CoreError) -> PyErr {
     }
 }
 
-fn extract_positive_finite_seconds(
+pub(crate) fn extract_positive_finite_seconds(
     obj: &Bound<'_, PyAny>,
     field_name: &'static str,
 ) -> PyResult<f64> {
@@ -135,7 +135,7 @@ fn parse_cleanup_outcome(obj: &Bound<'_, PyAny>) -> PyResult<CleanupOutcome> {
     }
 }
 
-fn confirmation_as_str(c: TerminationConfirmation) -> &'static str {
+pub(crate) fn confirmation_as_str(c: TerminationConfirmation) -> &'static str {
     match c {
         TerminationConfirmation::NotApplicable => "not_applicable",
         TerminationConfirmation::ConfirmedClean => "confirmed_clean",
@@ -273,6 +273,16 @@ impl _NativeWorkerHandle {
 #[pyclass(frozen, module = "_kaiwen_gateway_native")]
 pub struct _NativeConnectionSupervisor {
     inner: FfiPilotConnectionSupervisor,
+}
+
+impl _NativeConnectionSupervisor {
+    pub(crate) fn from_pilot(inner: FfiPilotConnectionSupervisor) -> Self {
+        Self { inner }
+    }
+
+    pub(crate) fn pilot(&self) -> &FfiPilotConnectionSupervisor {
+        &self.inner
+    }
 }
 
 #[pymethods]
@@ -463,6 +473,16 @@ impl _NativeConnectionSupervisor {
 #[pyclass(frozen, module = "_kaiwen_gateway_native")]
 pub struct _NativePrincipalSupervisor {
     inner: FfiPilotPrincipalSupervisor,
+}
+
+impl _NativePrincipalSupervisor {
+    pub(crate) fn from_pilot(inner: FfiPilotPrincipalSupervisor) -> Self {
+        Self { inner }
+    }
+
+    pub(crate) fn pilot(&self) -> &FfiPilotPrincipalSupervisor {
+        &self.inner
+    }
 }
 
 #[pymethods]

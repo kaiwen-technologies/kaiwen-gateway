@@ -46,6 +46,10 @@ use crate::supervisor::{
     release_quarantined_connection, ConnectionSupervisor, ExternalIsolationAuthorizer,
     ExternalIsolationBoundary, LeaseReleaseState, PrincipalConnectionSupervisor, WorkerGuard,
 };
+#[cfg(feature = "experimental-ffi-drain")]
+use crate::supervisor::{
+    FfiManagedHandle, FfiPilotConnectionSupervisor, FfiPilotPrincipalSupervisor,
+};
 use crate::telemetry::{
     CoreTelemetrySnapshot, NoopTelemetrySink, ReadinessReason, ReadinessStatus, TelemetryEvent,
     TelemetrySink, TerminalOutcomeBreakdown,
@@ -298,6 +302,10 @@ impl fmt::Debug for DrainReport {
 enum ManagedSupervisor {
     Call(Arc<ConnectionSupervisor>),
     Principal(Arc<PrincipalConnectionSupervisor>),
+    #[cfg(feature = "experimental-ffi-drain")]
+    FfiCall(FfiManagedHandle),
+    #[cfg(feature = "experimental-ffi-drain")]
+    FfiPrincipal(FfiManagedHandle),
 }
 
 impl ManagedSupervisor {
@@ -305,6 +313,8 @@ impl ManagedSupervisor {
         match self {
             Self::Call(sup) => sup.connection_id(),
             Self::Principal(sup) => sup.connection_id(),
+            #[cfg(feature = "experimental-ffi-drain")]
+            Self::FfiCall(sup) | Self::FfiPrincipal(sup) => sup.connection_id(),
         }
     }
 
@@ -312,6 +322,8 @@ impl ManagedSupervisor {
         match self {
             Self::Call(sup) => sup.request_cancellation(),
             Self::Principal(sup) => sup.request_cancellation(),
+            #[cfg(feature = "experimental-ffi-drain")]
+            Self::FfiCall(sup) | Self::FfiPrincipal(sup) => sup.request_cancellation(),
         }
     }
 
@@ -319,6 +331,8 @@ impl ManagedSupervisor {
         match self {
             Self::Call(sup) => sup.close(reason),
             Self::Principal(sup) => sup.close(reason),
+            #[cfg(feature = "experimental-ffi-drain")]
+            Self::FfiCall(sup) | Self::FfiPrincipal(sup) => sup.close(reason),
         }
     }
 
@@ -329,6 +343,8 @@ impl ManagedSupervisor {
         match self {
             Self::Call(sup) => sup.wait_closed_timeout(timeout),
             Self::Principal(sup) => sup.wait_closed_timeout(timeout),
+            #[cfg(feature = "experimental-ffi-drain")]
+            Self::FfiCall(sup) | Self::FfiPrincipal(sup) => sup.wait_closed_timeout(timeout),
         }
     }
 
@@ -336,6 +352,8 @@ impl ManagedSupervisor {
         match self {
             Self::Call(sup) => sup.outcome(),
             Self::Principal(sup) => sup.outcome(),
+            #[cfg(feature = "experimental-ffi-drain")]
+            Self::FfiCall(sup) | Self::FfiPrincipal(sup) => sup.outcome(),
         }
     }
 
@@ -376,6 +394,8 @@ impl ManagedSupervisor {
         match self {
             Self::Call(sup) => sup.accounting(),
             Self::Principal(sup) => sup.accounting(),
+            #[cfg(feature = "experimental-ffi-drain")]
+            Self::FfiCall(sup) | Self::FfiPrincipal(sup) => sup.accounting(),
         }
     }
 
@@ -387,6 +407,10 @@ impl ManagedSupervisor {
         match self {
             Self::Call(sup) => sup.request_external_isolation_handoff(authorizer, boundary),
             Self::Principal(sup) => sup.request_external_isolation_handoff(authorizer, boundary),
+            #[cfg(feature = "experimental-ffi-drain")]
+            Self::FfiCall(_) | Self::FfiPrincipal(_) => Err(CoreError::IdentityAuthorization {
+                reason: "external isolation handoff is not supported for FFI pilot supervisors",
+            }),
         }
     }
 
@@ -1929,6 +1953,411 @@ impl InstanceDrainCoordinator {
             }
             Err(_) => ReadinessStatus::NotReady(ReadinessReason::AdmissionPoisoned),
         }
+    }
+
+    /// Non-blocking drain state probe for lock-safe diagnostics (`__repr__`).
+    #[cfg(feature = "experimental-ffi-drain")]
+    pub(crate) fn try_state_nonblocking(&self) -> Result<Option<InstanceDrainState>, CoreError> {
+        match self.state.try_lock() {
+            Ok(guard) => Ok(Some(guard.drain_state)),
+            Err(std::sync::TryLockError::WouldBlock) => Ok(None),
+            Err(std::sync::TryLockError::Poisoned(_)) => Err(CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            }),
+        }
+    }
+}
+
+/// Narrowly scoped two-stage pending drain handle for the isolated experimental FFI pilot (`GW2.9`).
+///
+/// Dropping an unconsumed `FfiPilotPendingDrain` transitions the coordinator fail-closed to
+/// `STOPPED` with `DrainFailed` and wakes waiters without prematurely releasing active leases.
+#[cfg(feature = "experimental-ffi-drain")]
+#[doc(hidden)]
+pub struct FfiPilotPendingDrain {
+    inner: PendingDrain,
+}
+
+#[cfg(feature = "experimental-ffi-drain")]
+impl FfiPilotPendingDrain {
+    /// Execute blocking Phase 1/2 drain to completion and return the immutable [`DrainReport`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] or [`CoreError::AdmissionStatePoisoned`] on failure.
+    pub fn finish(self) -> Result<DrainReport, CoreError> {
+        self.inner.finish()
+    }
+}
+
+#[cfg(feature = "experimental-ffi-drain")]
+impl fmt::Debug for FfiPilotPendingDrain {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiPilotPendingDrain")
+            .finish_non_exhaustive()
+    }
+}
+
+/// Narrowly scoped callback-free `InstanceDrainCoordinator` for the isolated experimental FFI
+/// pilot (`GW2.9`).
+///
+/// Preserves Gates E/F/G, `L1 -> L2 -> L3` lock hierarchy, and ADR-0014 bounded historical
+/// failure accounting without ever constructing or exposing `Verified*Context` or callbacks.
+#[cfg(feature = "experimental-ffi-drain")]
+#[doc(hidden)]
+pub struct FfiPilotDrainCoordinator {
+    inner: Arc<InstanceDrainCoordinator>,
+}
+
+#[cfg(feature = "experimental-ffi-drain")]
+impl FfiPilotDrainCoordinator {
+    /// Construct a fresh coordinator owning a clean [`AdmissionController`] (`Gate E`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::Configuration`] or [`CoreError::AdmissionStatePoisoned`].
+    pub fn with_limits(
+        max_concurrent_connections: usize,
+        max_connections_per_tenant: usize,
+        policy: DrainPolicy,
+        supervisor_policy: LifecyclePolicy,
+    ) -> Result<Self, CoreError> {
+        let controller = AdmissionController::with_limits(
+            max_concurrent_connections,
+            max_connections_per_tenant,
+        )?;
+        let inner =
+            InstanceDrainCoordinator::with_controller(controller, policy, supervisor_policy)?;
+        Ok(Self {
+            inner: Arc::new(inner),
+        })
+    }
+
+    fn admit_ffi_inner<T>(
+        &self,
+        connection_id: ConnectionId,
+        tenant_id: &TenantId,
+        supervisor_policy: Option<LifecyclePolicy>,
+        is_principal: bool,
+        build: impl FnOnce(
+            crate::admission::FfiPilotLease,
+            LifecyclePolicy,
+            Arc<AtomicBool>,
+        ) -> Result<(T, ManagedSupervisor), CoreError>,
+    ) -> Result<T, CoreError> {
+        let effective_policy = supervisor_policy.unwrap_or(self.inner.supervisor_policy);
+        let mut guard = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+        if guard.drain_state != InstanceDrainState::Accepting {
+            guard.counters.admissions_rejected_draining = guard
+                .counters
+                .admissions_rejected_draining
+                .saturating_add(1);
+            return Err(CoreError::InstanceDraining);
+        }
+        // Reuse cleanly closed slot if prior supervisor already released its lease.
+        let _ = InstanceDrainCoordinator::prune_if_cleanly_closed(&mut guard, &connection_id);
+        if guard.supervisors.contains_key(&connection_id) {
+            record_admission_error(
+                &mut guard.counters,
+                &CoreError::DuplicateConnectionAdmission,
+            );
+            return Err(CoreError::DuplicateConnectionAdmission);
+        }
+        let lease = match self
+            .inner
+            .controller
+            .acquire_for_ffi_pilot(connection_id.clone(), tenant_id)
+        {
+            Ok(lease) => lease,
+            Err(err) => {
+                record_admission_error(&mut guard.counters, &err);
+                return Err(err);
+            }
+        };
+        let (sup, managed) = build(
+            lease,
+            effective_policy,
+            Arc::clone(&self.inner.draining_flag),
+        )?;
+        let _ = is_principal;
+        guard.supervisors.insert(
+            connection_id,
+            ManagedEntry {
+                supervisor: managed,
+                telemetry_recorded: false,
+            },
+        );
+        guard.counters.admissions_accepted = guard.counters.admissions_accepted.saturating_add(1);
+        Ok(sup)
+    }
+
+    /// Atomically admit a call-scoped FFI pilot supervisor under `L1 -> L2` (`Gate G`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::InstanceDraining`], admission capacity/duplicate errors, or poison error.
+    pub fn admit_call(
+        &self,
+        connection_id: ConnectionId,
+        tenant_id: &TenantId,
+        supervisor_policy: Option<LifecyclePolicy>,
+    ) -> Result<FfiPilotConnectionSupervisor, CoreError> {
+        self.admit_ffi_inner(
+            connection_id,
+            tenant_id,
+            supervisor_policy,
+            false,
+            |lease, policy, flag| {
+                let sup = FfiPilotConnectionSupervisor::from_admitted_lease_with_drain_flag(
+                    lease, policy, flag,
+                )?;
+                let managed = ManagedSupervisor::FfiCall(sup.managed_handle());
+                Ok((sup, managed))
+            },
+        )
+    }
+
+    /// Atomically admit a principal-scoped FFI pilot supervisor under `L1 -> L2` (`Gate G`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::InstanceDraining`], admission capacity/duplicate errors, or poison error.
+    pub fn admit_principal(
+        &self,
+        connection_id: ConnectionId,
+        tenant_id: &TenantId,
+        supervisor_policy: Option<LifecyclePolicy>,
+    ) -> Result<FfiPilotPrincipalSupervisor, CoreError> {
+        self.admit_ffi_inner(
+            connection_id,
+            tenant_id,
+            supervisor_policy,
+            true,
+            |lease, policy, flag| {
+                let sup = FfiPilotPrincipalSupervisor::from_admitted_lease_with_drain_flag(
+                    lease, policy, flag,
+                )?;
+                let managed = ManagedSupervisor::FfiPrincipal(sup.managed_handle());
+                Ok((sup, managed))
+            },
+        )
+    }
+
+    /// Targeted `O(1)` retirement of a cleanly closed call supervisor (`Closed/ConfirmedClean`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn retire_closed_connection(
+        &self,
+        supervisor: &FfiPilotConnectionSupervisor,
+    ) -> Result<bool, CoreError> {
+        self.inner
+            .retire_if_matching(supervisor.connection_id(), false, |managed| {
+                matches!(managed, ManagedSupervisor::FfiCall(h) if supervisor.matches_handle(h))
+            })
+    }
+
+    /// Targeted `O(1)` retirement of a cleanly closed principal supervisor (`Closed/ConfirmedClean`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn retire_closed_principal_connection(
+        &self,
+        supervisor: &FfiPilotPrincipalSupervisor,
+    ) -> Result<bool, CoreError> {
+        self.inner
+            .retire_if_matching(supervisor.connection_id(), false, |managed| {
+                matches!(managed, ManagedSupervisor::FfiPrincipal(h) if supervisor.matches_handle(h))
+            })
+    }
+
+    /// Targeted `O(1)` ADR-0014 compaction of a reconciled call supervisor (`Closed` or `Failed`
+    /// with `ConfirmedClean` + verified lease release + zero unresolved obligations).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn retire_reconciled_connection(
+        &self,
+        supervisor: &FfiPilotConnectionSupervisor,
+    ) -> Result<bool, CoreError> {
+        self.inner
+            .retire_if_matching(supervisor.connection_id(), true, |managed| {
+                matches!(managed, ManagedSupervisor::FfiCall(h) if supervisor.matches_handle(h))
+            })
+    }
+
+    /// Targeted `O(1)` ADR-0014 compaction of a reconciled principal supervisor.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn retire_reconciled_principal_connection(
+        &self,
+        supervisor: &FfiPilotPrincipalSupervisor,
+    ) -> Result<bool, CoreError> {
+        self.inner
+            .retire_if_matching(supervisor.connection_id(), true, |managed| {
+                matches!(managed, ManagedSupervisor::FfiPrincipal(h) if supervisor.matches_handle(h))
+            })
+    }
+
+    /// Batch retirement of cleanly closed supervisors (`Closed/ConfirmedClean`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn prune_closed_connections(&self) -> Result<usize, CoreError> {
+        self.inner.prune_closed_connections()
+    }
+
+    /// Batch ADR-0014 compaction of reconciled `Closed/ConfirmedClean` and `Failed/ConfirmedClean`
+    /// supervisors while `Accepting`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn prune_reconciled_connections(&self) -> Result<usize, CoreError> {
+        self.inner.prune_reconciled_connections()
+    }
+
+    /// Synchronously transition `Accepting -> Draining` and return a two-stage [`FfiPilotPendingDrain`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned or prior drain failed.
+    pub fn begin_drain(
+        &self,
+        policy_override: Option<DrainPolicy>,
+    ) -> Result<FfiPilotPendingDrain, CoreError> {
+        let pending = Arc::clone(&self.inner).begin_drain(policy_override)?;
+        Ok(FfiPilotPendingDrain { inner: pending })
+    }
+
+    /// Execute full two-phase drain synchronously and return the immutable [`DrainReport`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] or [`CoreError::AdmissionStatePoisoned`].
+    pub fn drain(&self, policy_override: Option<DrainPolicy>) -> Result<DrainReport, CoreError> {
+        self.inner.drain(policy_override)
+    }
+
+    /// Block until `STOPPED` and return the immutable [`DrainReport`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned or drain failed.
+    pub fn wait_stopped(&self) -> Result<DrainReport, CoreError> {
+        self.inner.wait_stopped()
+    }
+
+    /// Bounded wait for `STOPPED` (`Ok(None)` if still draining when `timeout` expires).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned or drain failed.
+    pub fn wait_stopped_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<Option<DrainReport>, CoreError> {
+        self.inner.wait_stopped_timeout(timeout)
+    }
+
+    /// Current drain state.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn state(&self) -> Result<InstanceDrainState, CoreError> {
+        self.inner.state()
+    }
+
+    /// Non-blocking drain state probe for lock-safe `__repr__`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn try_state_nonblocking(&self) -> Result<Option<InstanceDrainState>, CoreError> {
+        self.inner.try_state_nonblocking()
+    }
+
+    /// Process-local readiness evaluation (`G17`).
+    #[must_use]
+    pub fn readiness(&self) -> ReadinessStatus {
+        self.inner.readiness()
+    }
+
+    /// Stored historical [`DrainReport`] once `STOPPED`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn report(&self) -> Result<Option<DrainReport>, CoreError> {
+        self.inner.report()
+    }
+
+    /// Live [`AdmissionSnapshot`] of the owned controller.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if poisoned.
+    pub fn admission_snapshot(&self) -> Result<AdmissionSnapshot, CoreError> {
+        self.inner.admission_snapshot()
+    }
+
+    /// Bounded-cardinality [`CoreTelemetrySnapshot`] (`G17` + ADR-0014).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] or [`CoreError::AdmissionStatePoisoned`].
+    pub fn telemetry_snapshot(&self) -> Result<CoreTelemetrySnapshot, CoreError> {
+        self.inner.telemetry_snapshot()
+    }
+
+    /// Count of supervisors currently retained in Tier 1 inventory.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn managed_connection_count(&self) -> Result<usize, CoreError> {
+        self.inner.managed_connection_count()
+    }
+
+    /// Cumulative cleanly closed retired count.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn retired_connection_count(&self) -> Result<u64, CoreError> {
+        self.inner.retired_connection_count()
+    }
+
+    /// Cumulative ADR-0014 Tier 2 compacted `Failed/ConfirmedClean` count.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn failed_reconciled_retired_count(&self) -> Result<u64, CoreError> {
+        self.inner.failed_reconciled_retired_count()
+    }
+
+    /// Snapshot of ADR-0014 Tier 3 secret-safe historical failure summaries (`<= 256`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn historical_failure_summaries(&self) -> Result<Vec<HistoricalFailureSummary>, CoreError> {
+        self.inner.historical_failure_summaries()
+    }
+
+    /// Count of Tier 3 historical failure summaries evicted due to the 256-entry cap.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn dropped_historical_failure_summaries(&self) -> Result<u64, CoreError> {
+        self.inner.dropped_historical_failure_summaries()
+    }
+
+    /// Live count of physically unresolved connections.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if poisoned.
+    pub fn current_unresolved_connections(&self) -> Result<usize, CoreError> {
+        self.inner.current_unresolved_connections()
+    }
+}
+
+#[cfg(feature = "experimental-ffi-drain")]
+impl fmt::Debug for FfiPilotDrainCoordinator {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiPilotDrainCoordinator")
+            .finish_non_exhaustive()
     }
 }
 

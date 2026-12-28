@@ -622,6 +622,12 @@ impl FfiPilotLease {
     pub(crate) fn verify_active_in_controller(&self) -> Result<bool, CoreError> {
         self.is_active()
     }
+
+    /// Return the canonical connection identifier bound to this pilot lease (crate-internal only).
+    #[cfg(feature = "experimental-ffi-supervisor")]
+    pub(crate) fn connection_id(&self) -> &ConnectionId {
+        &self.connection_id
+    }
 }
 
 #[cfg(feature = "experimental-ffi-admission")]

@@ -354,6 +354,12 @@ class NativeConnectionSupervisor(_BaseNativeSupervisor):
             raise _translate_native_supervisor_error(exc) from None
         super().__init__(native)
 
+    @classmethod
+    def _from_native(cls, native_supervisor: Any) -> NativeConnectionSupervisor:
+        obj = cls.__new__(cls)
+        _BaseNativeSupervisor.__init__(obj, native_supervisor)
+        return obj
+
 
 class NativePrincipalSupervisor(_BaseNativeSupervisor):
     """Isolated experimental callback-free principal-scoped ConnectionSupervisor."""
@@ -385,6 +391,12 @@ class NativePrincipalSupervisor(_BaseNativeSupervisor):
         except Exception as exc:
             raise _translate_native_supervisor_error(exc) from None
         super().__init__(native)
+
+    @classmethod
+    def _from_native(cls, native_supervisor: Any) -> NativePrincipalSupervisor:
+        obj = cls.__new__(cls)
+        _BaseNativeSupervisor.__init__(obj, native_supervisor)
+        return obj
 
 
 __all__ = [

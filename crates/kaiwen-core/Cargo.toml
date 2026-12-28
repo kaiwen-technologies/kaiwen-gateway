@@ -19,6 +19,9 @@ experimental-ffi-admission = []
 # Narrowly scoped callback-free supervisor bridge for the isolated experimental PyO3 supervisor pilot.
 # Reuses FfiPilotLease without ever constructing or exposing Verified*Context or ExternalIsolation*.
 experimental-ffi-supervisor = ["experimental-ffi-admission"]
+# Narrowly scoped callback-free drain coordinator bridge for the isolated experimental PyO3 drain pilot.
+# Preserves Gate E/F/G and ADR-0014 bounded failure accounting without Verified*Context or callbacks.
+experimental-ffi-drain = ["experimental-ffi-supervisor"]
 
 [dependencies]
 # GW1.2 preserves zero external runtime dependencies (pure std) under D10 Option 1.
