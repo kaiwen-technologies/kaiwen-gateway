@@ -216,6 +216,22 @@ impl Default for DrainPolicy {
     }
 }
 
+/// Fixed upper bound for retained secret-safe historical failure summaries (Tier 3, ADR-0014).
+pub const MAX_HISTORICAL_FAILURE_SUMMARIES: usize = 256;
+
+/// Secret-safe, bounded-cardinality summary of a compacted `Failed/ConfirmedClean` supervisor.
+///
+/// Contains zero identity labels (`connection_id`, `tenant_id`, `call_id`, `principal_id`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct HistoricalFailureSummary {
+    /// Terminal connection state (`ConnectionState::Failed`).
+    pub state: ConnectionState,
+    /// Canonical terminal reason.
+    pub reason: TerminalReason,
+    /// Verified termination confirmation (`TerminationConfirmation::ConfirmedClean`).
+    pub confirmation: TerminationConfirmation,
+}
+
 /// Immutable, secret-safe historical summary of an executed instance drain (`GW1.3-B2`).
 ///
 /// Guarantees exact conservative cohort partition:
@@ -237,6 +253,10 @@ pub struct DrainReport {
     pub failed_outcomes: usize,
     /// Cohort connections in `FAILED`, non-terminal, unverified termination, or active lease.
     pub unresolved_connections: usize,
+    /// Physically reconciled `Failed/ConfirmedClean` supervisors compacted into bounded Tier 2/3
+    /// accounting prior to `begin_drain()` (ADR-0014). Preserves Option A shutdown semantics so
+    /// historical operational failures are never silently converted into `ShutdownOutcome::Clean`.
+    pub failed_reconciled_before_drain: u64,
     /// Active leases remaining in the owned `AdmissionController` at drain completion.
     pub active_leases_remaining: usize,
     /// Quarantined leases observed in the owned `AdmissionController` at drain completion.
@@ -253,13 +273,14 @@ impl fmt::Display for DrainReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "DrainReport(final_state='{}', initial={}, graceful={}, force_closed={}, failed={}, unresolved={}, active_leases={}, quarantined={}, deadline_exceeded={})",
+            "DrainReport(final_state='{}', initial={}, graceful={}, force_closed={}, failed={}, unresolved={}, failed_reconciled_before_drain={}, active_leases={}, quarantined={}, deadline_exceeded={})",
             self.final_state.as_str(),
             self.initial_connections,
             self.graceful_completions,
             self.force_closed,
             self.failed_outcomes,
             self.unresolved_connections,
+            self.failed_reconciled_before_drain,
             self.active_leases_remaining,
             self.quarantined_leases_remaining,
             self.deadline_exceeded
@@ -329,6 +350,22 @@ impl ManagedSupervisor {
             && outcome.termination_confirmation() == TerminationConfirmation::ConfirmedClean
             && acc.lease_release_state == LeaseReleaseState::Released
             && !acc.lease_active
+    }
+
+    fn is_reconciled_failed_and_released(&self) -> bool {
+        let Ok(Some(outcome)) = self.outcome() else {
+            return false;
+        };
+        let Ok(acc) = self.accounting() else {
+            return false;
+        };
+        outcome.state() == ConnectionState::Failed
+            && outcome.termination_confirmation() == TerminationConfirmation::ConfirmedClean
+            && acc.lease_release_state == LeaseReleaseState::Released
+            && !acc.lease_active
+            && acc.outstanding_workers == 0
+            && acc.outstanding_cleanups == 0
+            && acc.unresolved_cleanups == 0
     }
 
     fn is_failed(&self) -> bool {
@@ -407,6 +444,9 @@ struct DrainCoordinatorState {
     drain_state: InstanceDrainState,
     supervisors: HashMap<ConnectionId, ManagedEntry>,
     retired_supervisors_total: u64,
+    failed_reconciled_retired_total: u64,
+    historical_failure_summaries: VecDeque<HistoricalFailureSummary>,
+    dropped_historical_failure_summaries: u64,
     report: Option<DrainReport>,
     drain_error: Option<CoreError>,
     counters: TelemetryCounters,
@@ -418,10 +458,29 @@ impl DrainCoordinatorState {
             drain_state: InstanceDrainState::Accepting,
             supervisors: HashMap::new(),
             retired_supervisors_total: 0,
+            failed_reconciled_retired_total: 0,
+            historical_failure_summaries: VecDeque::new(),
+            dropped_historical_failure_summaries: 0,
             report: None,
             drain_error: None,
             counters: TelemetryCounters::default(),
         }
+    }
+
+    fn record_reconciled_failure_compaction(&mut self, outcome: &ConnectionOutcome) {
+        self.failed_reconciled_retired_total =
+            self.failed_reconciled_retired_total.saturating_add(1);
+        if self.historical_failure_summaries.len() >= MAX_HISTORICAL_FAILURE_SUMMARIES {
+            let _ = self.historical_failure_summaries.pop_front();
+            self.dropped_historical_failure_summaries =
+                self.dropped_historical_failure_summaries.saturating_add(1);
+        }
+        self.historical_failure_summaries
+            .push_back(HistoricalFailureSummary {
+                state: outcome.state(),
+                reason: outcome.reason(),
+                confirmation: outcome.termination_confirmation(),
+            });
     }
 
     fn transition_to(&mut self, target: InstanceDrainState) -> Result<(), CoreError> {
@@ -479,7 +538,7 @@ impl Drop for DrainExecutionGuard<'_> {
 enum PendingDrainAction {
     ReturnCompleted(Result<DrainReport, CoreError>),
     WaitForInFlight,
-    Execute(DrainPolicy, Vec<ManagedSupervisor>),
+    Execute(DrainPolicy, Vec<ManagedSupervisor>, u64),
 }
 
 /// Owned, RAII handle representing a single-flight drain whose authoritative
@@ -521,7 +580,10 @@ impl PendingDrain {
 
 impl Drop for PendingDrain {
     fn drop(&mut self) {
-        if matches!(self.action.take(), Some(PendingDrainAction::Execute(_, _))) {
+        if matches!(
+            self.action.take(),
+            Some(PendingDrainAction::Execute(_, _, _))
+        ) {
             self.coordinator
                 .abort_incomplete_drain("pending drain handle dropped before finish()");
         }
@@ -987,7 +1049,7 @@ impl InstanceDrainCoordinator {
         &self,
         supervisor: &Arc<ConnectionSupervisor>,
     ) -> Result<bool, CoreError> {
-        self.retire_if_matching(supervisor.connection_id(), |managed| {
+        self.retire_if_matching(supervisor.connection_id(), false, |managed| {
             matches!(managed, ManagedSupervisor::Call(current) if Arc::ptr_eq(current, supervisor))
         })
     }
@@ -1003,14 +1065,146 @@ impl InstanceDrainCoordinator {
         &self,
         supervisor: &Arc<PrincipalConnectionSupervisor>,
     ) -> Result<bool, CoreError> {
-        self.retire_if_matching(supervisor.connection_id(), |managed| {
+        self.retire_if_matching(supervisor.connection_id(), false, |managed| {
             matches!(managed, ManagedSupervisor::Principal(current) if Arc::ptr_eq(current, supervisor))
         })
+    }
+
+    /// Targeted `O(1)` compaction of a physically reconciled call supervisor (`Closed/ConfirmedClean`
+    /// OR `Failed/ConfirmedClean` with verified lease release and zero remaining worker/cleanup
+    /// obligations) while `Accepting` (ADR-0014).
+    ///
+    /// Physically unresolved supervisors (`Failed/Unverified`, active lease, outstanding workers,
+    /// unresolved cleanups, or poisoned locks) are NEVER retired.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn retire_reconciled_connection(
+        &self,
+        supervisor: &Arc<ConnectionSupervisor>,
+    ) -> Result<bool, CoreError> {
+        self.retire_if_matching(supervisor.connection_id(), true, |managed| {
+            matches!(managed, ManagedSupervisor::Call(current) if Arc::ptr_eq(current, supervisor))
+        })
+    }
+
+    /// Targeted `O(1)` compaction of a physically reconciled principal supervisor (`Closed/ConfirmedClean`
+    /// OR `Failed/ConfirmedClean` with verified lease release) while `Accepting` (ADR-0014).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn retire_reconciled_principal_connection(
+        &self,
+        supervisor: &Arc<PrincipalConnectionSupervisor>,
+    ) -> Result<bool, CoreError> {
+        self.retire_if_matching(supervisor.connection_id(), true, |managed| {
+            matches!(managed, ManagedSupervisor::Principal(current) if Arc::ptr_eq(current, supervisor))
+        })
+    }
+
+    /// Return the monotonic count of physically reconciled `Failed/ConfirmedClean` supervisors
+    /// compacted into bounded Tier 2/3 accounting (ADR-0014).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn failed_reconciled_retired_count(&self) -> Result<u64, CoreError> {
+        let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        Ok(guard.failed_reconciled_retired_total)
+    }
+
+    /// Return a cloned snapshot of retained Tier 3 secret-safe historical failure summaries
+    /// (bounded at [`MAX_HISTORICAL_FAILURE_SUMMARIES`]).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn historical_failure_summaries(&self) -> Result<Vec<HistoricalFailureSummary>, CoreError> {
+        let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        Ok(guard.historical_failure_summaries.iter().copied().collect())
+    }
+
+    /// Return the number of Tier 3 diagnostic failure summaries evicted due to the fixed ring bound.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn dropped_historical_failure_summaries(&self) -> Result<u64, CoreError> {
+        let guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+            reason: "coordinator state lock is poisoned",
+        })?;
+        Ok(guard.dropped_historical_failure_summaries)
+    }
+
+    /// Prune all physically reconciled supervisors (`Closed/ConfirmedClean` and
+    /// `Failed/ConfirmedClean` with verified lease release) while `Accepting` (ADR-0014).
+    ///
+    /// Physically unresolved supervisors are NEVER pruned.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] if the coordinator lock is poisoned.
+    pub fn prune_reconciled_connections(&self) -> Result<usize, CoreError> {
+        let (pruned, events) = {
+            let mut guard = self.state.lock().map_err(|_| CoreError::DrainFailed {
+                reason: "coordinator state lock is poisoned",
+            })?;
+            if guard.drain_state != InstanceDrainState::Accepting {
+                return Ok(0);
+            }
+            let mut events = Vec::new();
+            let mut closed_ids = Vec::new();
+            let mut failed_reconciled: Vec<(ConnectionId, ConnectionOutcome)> = Vec::new();
+            let DrainCoordinatorState {
+                supervisors,
+                counters,
+                ..
+            } = &mut *guard;
+            for (conn_id, entry) in supervisors.iter_mut() {
+                if let Ok(Some(outcome)) = entry.supervisor.outcome() {
+                    if !entry.telemetry_recorded {
+                        record_terminal_outcome(counters, &outcome);
+                        entry.telemetry_recorded = true;
+                        events.push(TelemetryEvent::ConnectionTerminated {
+                            state: outcome.state(),
+                            reason: outcome.reason(),
+                            confirmation: outcome.termination_confirmation(),
+                        });
+                    }
+                    if entry.supervisor.is_cleanly_closed_and_released() {
+                        closed_ids.push(conn_id.clone());
+                    } else if entry.supervisor.is_reconciled_failed_and_released() {
+                        failed_reconciled.push((conn_id.clone(), outcome));
+                    }
+                }
+            }
+            let closed_count = closed_ids.len();
+            for id in closed_ids {
+                guard.supervisors.remove(&id);
+            }
+            guard.retired_supervisors_total = guard
+                .retired_supervisors_total
+                .saturating_add(u64::try_from(closed_count).unwrap_or(u64::MAX));
+
+            let failed_count = failed_reconciled.len();
+            for (id, outcome) in failed_reconciled {
+                if guard.supervisors.remove(&id).is_some() {
+                    guard.record_reconciled_failure_compaction(&outcome);
+                }
+            }
+            (closed_count.saturating_add(failed_count), events)
+        };
+
+        for ev in events {
+            self.emit_telemetry(ev);
+        }
+        Ok(pruned)
     }
 
     fn retire_if_matching<F>(
         &self,
         conn_id: &ConnectionId,
+        allow_reconciled_failed: bool,
         matches_instance: F,
     ) -> Result<bool, CoreError>
     where
@@ -1023,27 +1217,41 @@ impl InstanceDrainCoordinator {
             if guard.drain_state != InstanceDrainState::Accepting {
                 return Ok(false);
             }
-            let eligible = guard.supervisors.get(conn_id).is_some_and(|entry| {
-                matches_instance(&entry.supervisor)
-                    && entry.supervisor.is_cleanly_closed_and_released()
+            let retirement_kind = guard.supervisors.get(conn_id).and_then(|entry| {
+                if !matches_instance(&entry.supervisor) {
+                    return None;
+                }
+                let outcome = entry.supervisor.outcome().ok().flatten()?;
+                if entry.supervisor.is_cleanly_closed_and_released() {
+                    Some((true, outcome)) // cleanly closed
+                } else if allow_reconciled_failed
+                    && entry.supervisor.is_reconciled_failed_and_released()
+                {
+                    Some((false, outcome)) // reconciled failed
+                } else {
+                    None
+                }
             });
-            if !eligible {
+            let Some((is_clean_closed, outcome)) = retirement_kind else {
                 return Ok(false);
-            }
+            };
             let mut emitted = None;
             if let Some(mut entry) = guard.supervisors.remove(conn_id) {
                 if !entry.telemetry_recorded {
-                    if let Ok(Some(outcome)) = entry.supervisor.outcome() {
-                        record_terminal_outcome(&mut guard.counters, &outcome);
-                        entry.telemetry_recorded = true;
-                        emitted = Some(TelemetryEvent::ConnectionTerminated {
-                            state: outcome.state(),
-                            reason: outcome.reason(),
-                            confirmation: outcome.termination_confirmation(),
-                        });
-                    }
+                    record_terminal_outcome(&mut guard.counters, &outcome);
+                    entry.telemetry_recorded = true;
+                    emitted = Some(TelemetryEvent::ConnectionTerminated {
+                        state: outcome.state(),
+                        reason: outcome.reason(),
+                        confirmation: outcome.termination_confirmation(),
+                    });
                 }
-                guard.retired_supervisors_total = guard.retired_supervisors_total.saturating_add(1);
+                if is_clean_closed {
+                    guard.retired_supervisors_total =
+                        guard.retired_supervisors_total.saturating_add(1);
+                } else {
+                    guard.record_reconciled_failure_compaction(&outcome);
+                }
                 (true, emitted)
             } else {
                 (false, None)
@@ -1182,7 +1390,12 @@ impl InstanceDrainCoordinator {
                     .values()
                     .map(|e| e.supervisor.clone())
                     .collect();
-                Ok(PendingDrainAction::Execute(active_policy, snapshot))
+                let failed_reconciled_before_drain = guard.failed_reconciled_retired_total;
+                Ok(PendingDrainAction::Execute(
+                    active_policy,
+                    snapshot,
+                    failed_reconciled_before_drain,
+                ))
             }
         }
     }
@@ -1191,7 +1404,11 @@ impl InstanceDrainCoordinator {
         match action {
             PendingDrainAction::ReturnCompleted(res) => res,
             PendingDrainAction::WaitForInFlight => self.wait_stopped(),
-            PendingDrainAction::Execute(active_policy, initial_supervisors) => {
+            PendingDrainAction::Execute(
+                active_policy,
+                initial_supervisors,
+                failed_reconciled_before_drain,
+            ) => {
                 // RAII unwind guard ensures any unexpected non-telemetry panic inside
                 // execute_drain transitions Draining -> Stopped, records DrainFailed, and wakes
                 // all single-flight waiters.
@@ -1199,7 +1416,11 @@ impl InstanceDrainCoordinator {
                 self.emit_telemetry(TelemetryEvent::DrainStateChanged {
                     state: InstanceDrainState::Draining,
                 });
-                match self.execute_drain(active_policy, &initial_supervisors) {
+                match self.execute_drain(
+                    active_policy,
+                    &initial_supervisors,
+                    failed_reconciled_before_drain,
+                ) {
                     Ok(report) => {
                         exec_guard.disarm();
                         Ok(report)
@@ -1341,6 +1562,7 @@ impl InstanceDrainCoordinator {
         &self,
         policy: DrainPolicy,
         initial_supervisors: &[ManagedSupervisor],
+        failed_reconciled_before_drain: u64,
     ) -> Result<DrainReport, CoreError> {
         let start = Instant::now();
         let initial_count = initial_supervisors.len();
@@ -1389,6 +1611,7 @@ impl InstanceDrainCoordinator {
             force_closed,
             failed_outcomes,
             unresolved_connections,
+            failed_reconciled_before_drain,
             active_leases_remaining,
             quarantined_leases_remaining,
             deadline_exceeded,
@@ -1628,6 +1851,8 @@ impl InstanceDrainCoordinator {
                 c.quarantined_recovered_total,
                 c.managed_isolation_recovered_total,
                 c.terminal_outcomes,
+                guard.failed_reconciled_retired_total,
+                guard.dropped_historical_failure_summaries,
             );
             (
                 guard.drain_state,
@@ -1672,6 +1897,8 @@ impl InstanceDrainCoordinator {
             unverified_termination_total: counters_snapshot.10,
             quarantined_recovered_total: counters_snapshot.11,
             managed_isolation_recovered_total: counters_snapshot.12,
+            failed_reconciled_retired_total: counters_snapshot.14,
+            dropped_historical_failure_summaries: counters_snapshot.15,
             terminal_outcomes: counters_snapshot.13,
             drain_state,
         })
@@ -1724,23 +1951,28 @@ impl fmt::Debug for InstanceDrainCoordinator {
 fn record_admission_error(counters: &mut TelemetryCounters, err: &CoreError) -> TelemetryEvent {
     match err {
         CoreError::DuplicateConnectionAdmission => {
-            counters.admissions_rejected_duplicate += 1;
+            counters.admissions_rejected_duplicate =
+                counters.admissions_rejected_duplicate.saturating_add(1);
             TelemetryEvent::AdmissionRejectedDuplicate
         }
         CoreError::GlobalCapacityExceeded { .. } => {
-            counters.admissions_rejected_global_limit += 1;
+            counters.admissions_rejected_global_limit =
+                counters.admissions_rejected_global_limit.saturating_add(1);
             TelemetryEvent::AdmissionRejectedGlobalLimit
         }
         CoreError::TenantCapacityExceeded { .. } => {
-            counters.admissions_rejected_tenant_limit += 1;
+            counters.admissions_rejected_tenant_limit =
+                counters.admissions_rejected_tenant_limit.saturating_add(1);
             TelemetryEvent::AdmissionRejectedTenantLimit
         }
         CoreError::InstanceDraining => {
-            counters.admissions_rejected_draining += 1;
+            counters.admissions_rejected_draining =
+                counters.admissions_rejected_draining.saturating_add(1);
             TelemetryEvent::AdmissionRejectedDraining
         }
         _ => {
-            counters.admissions_failed_poisoned += 1;
+            counters.admissions_failed_poisoned =
+                counters.admissions_failed_poisoned.saturating_add(1);
             TelemetryEvent::AdmissionFailedPoisoned
         }
     }
@@ -1748,15 +1980,20 @@ fn record_admission_error(counters: &mut TelemetryCounters, err: &CoreError) -> 
 
 fn record_terminal_outcome(counters: &mut TelemetryCounters, outcome: &ConnectionOutcome) {
     match outcome.state() {
-        ConnectionState::Closed => counters.closed_total += 1,
-        ConnectionState::Failed => counters.failed_total += 1,
-        ConnectionState::Rejected => counters.rejected_total += 1,
+        ConnectionState::Closed => counters.closed_total = counters.closed_total.saturating_add(1),
+        ConnectionState::Failed => counters.failed_total = counters.failed_total.saturating_add(1),
+        ConnectionState::Rejected => {
+            counters.rejected_total = counters.rejected_total.saturating_add(1);
+        }
         _ => {}
     }
     match outcome.termination_confirmation() {
-        TerminationConfirmation::ConfirmedClean => counters.confirmed_clean_total += 1,
+        TerminationConfirmation::ConfirmedClean => {
+            counters.confirmed_clean_total = counters.confirmed_clean_total.saturating_add(1);
+        }
         TerminationConfirmation::UnverifiedOrUnresolved => {
-            counters.unverified_termination_total += 1;
+            counters.unverified_termination_total =
+                counters.unverified_termination_total.saturating_add(1);
         }
         TerminationConfirmation::NotApplicable => {}
     }

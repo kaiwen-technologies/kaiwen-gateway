@@ -359,6 +359,12 @@ pub struct CoreTelemetrySnapshot {
     /// Monotonic count of unresolved managed supervisors whose active leases were released via
     /// authorized external isolation handoff (distinct from quarantined-lease recovery).
     pub managed_isolation_recovered_total: u64,
+    /// Monotonic count of physically reconciled `Failed/ConfirmedClean` supervisors compacted out
+    /// of live coordinator inventory into bounded Tier 2/3 accounting (ADR-0014).
+    pub failed_reconciled_retired_total: u64,
+    /// Monotonic count of Tier 3 diagnostic failure summaries evicted once the fixed ring bound
+    /// (`MAX_HISTORICAL_FAILURE_SUMMARIES`) was exceeded.
+    pub dropped_historical_failure_summaries: u64,
     /// Bounded cumulative breakdown of terminal connection outcomes keyed by the finite
     /// `ConnectionState × TerminalReason × TerminationConfirmation` product (`63` fixed slots).
     pub terminal_outcomes: TerminalOutcomeBreakdown,
