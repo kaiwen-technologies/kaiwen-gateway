@@ -1,13 +1,15 @@
 //! Live loopback WebSocket endpoint for `/ws/synthetic-media/v1` (`WP-37`–`WP-44`).
 //!
 //! Connects [`SyntheticMediaSessionStateMachine`] to `LoopbackHttpServer` reusing:
+//! - Strict RFC 6455 `Upgrade: websocket` + `Connection: Upgrade` + `Sec-WebSocket-Key/Version` checks
 //! - `SyntheticTokenVerifier` (`Authorization: Bearer`, replay protection, `voice.stream` scope)
 //! - Authoritative `InstanceDrainCoordinator::admit_connection()` + `ConnectionSupervisor`
-//! - `ActiveCallRegistry` exclusivity on `(tenant_id, call_id)` (released strictly in cleanup)
-//! - Exact `640`-byte PCM16LE binary frames (`1003` on wrong size, `1008` before `call.start`/after `call.end`)
-//! - Strict `call.interrupt` turn fencing + stale-turn idempotency + lossless-drain `call.end`.
+//! - `ActiveCallRegistry` exclusivity on `(tenant_id, call_id)` — released ONLY after socket-drop
+//!   proof (or pre-101 rollback) so unresolved sockets can never have their call hijacked
+//! - Latched `SignalFlag` shutdown, bounded write timeouts, exact `640`-byte PCM16LE binary frames,
+//!   strict `call.interrupt` turn fencing + stale-turn idempotency, and lossless-drain `call.end`.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -33,13 +35,17 @@ use tokio_tungstenite::WebSocketStream;
 
 use crate::active_calls::ActiveCallRegistry;
 use crate::events_protocol::validate_events_query_params;
+use crate::events_ws::has_connection_upgrade_header;
 use crate::handshake::compute_sec_websocket_accept;
+use crate::http::has_websocket_upgrade_header;
 use crate::media_protocol::{
     MediaAction, SyntheticMediaSessionStateMachine, MAX_MEDIA_CONTROL_FRAME_BYTES,
     SYNTHETIC_MEDIA_WS_PATH,
 };
 use crate::tokens::{SyntheticTokenVerifier, VerifiedSyntheticToken, REQUIRED_SYNTHETIC_SCOPE};
 use crate::ws::{SignalFlag, SocketDropTracker};
+
+const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 struct RequestScopedMediaPorts<'a> {
     expected_connection_id: &'a ConnectionId,
@@ -95,7 +101,7 @@ pub struct SyntheticMediaWebSocketIngress {
     idle_timeout: Duration,
     ws_tasks_in_flight: Arc<AtomicUsize>,
     ws_tasks_notify: Arc<Notify>,
-    shutdown_notify: Arc<Notify>,
+    shutdown_flag: Arc<SignalFlag>,
     next_conn_seq: AtomicU64,
 }
 
@@ -112,7 +118,7 @@ impl SyntheticMediaWebSocketIngress {
             idle_timeout: Duration::from_secs(60),
             ws_tasks_in_flight: Arc::new(AtomicUsize::new(0)),
             ws_tasks_notify: Arc::new(Notify::new()),
-            shutdown_notify: Arc::new(Notify::new()),
+            shutdown_flag: Arc::new(SignalFlag::new()),
             next_conn_seq: AtomicU64::new(1),
         }
     }
@@ -123,20 +129,25 @@ impl SyntheticMediaWebSocketIngress {
         &self.active_calls
     }
 
-    /// Signal all active media WebSocket sessions to close cleanly for server shutdown.
+    /// Latch shutdown signal and wake all active media WebSocket sessions (never lost).
     pub fn notify_shutdown(&self) {
-        self.shutdown_notify.notify_waiters();
+        self.shutdown_flag.trigger();
     }
 
-    /// Wait until all spawned media WebSocket tasks have finished.
-    pub async fn wait_all_sessions_finished(&self) {
-        loop {
-            let notified = self.ws_tasks_notify.notified();
-            if self.ws_tasks_in_flight.load(Ordering::Acquire) == 0 {
-                return;
+    /// Wait up to `timeout` for all spawned media WebSocket tasks to finish;
+    /// returns the count of still-remaining tasks (`0` on clean exit).
+    pub async fn wait_sessions_finished_timeout(&self, timeout: Duration) -> usize {
+        let _ = tokio::time::timeout(timeout, async {
+            loop {
+                let notified = self.ws_tasks_notify.notified();
+                if self.ws_tasks_in_flight.load(Ordering::Acquire) == 0 {
+                    return;
+                }
+                notified.await;
             }
-            notified.await;
-        }
+        })
+        .await;
+        self.ws_tasks_in_flight.load(Ordering::Acquire)
     }
 
     /// Handle an HTTP upgrade request targeting `/ws/synthetic-media/v1`.
@@ -151,10 +162,14 @@ impl SyntheticMediaWebSocketIngress {
         if req.uri().path() != SYNTHETIC_MEDIA_WS_PATH {
             return plain_response(StatusCode::NOT_FOUND, "Not Found");
         }
-        if *req.method() != Method::GET || req.version() != Version::HTTP_11 {
+        if *req.method() != Method::GET
+            || req.version() != Version::HTTP_11
+            || !has_websocket_upgrade_header(req.headers())
+            || !has_connection_upgrade_header(req.headers())
+        {
             return plain_response(
                 StatusCode::BAD_REQUEST,
-                "Invalid WebSocket upgrade method/version",
+                "Invalid RFC 6455 WebSocket upgrade headers",
             );
         }
         if validate_events_query_params(req.uri().query()).is_err() {
@@ -250,26 +265,35 @@ impl SyntheticMediaWebSocketIngress {
             self.active_calls
                 .acquire(tenant_id_owned, call_id_owned, conn_id)
         else {
-            let _ = supervisor.close(TerminalReason::Normal);
+            let _ = supervisor.close(TerminalReason::AdmissionRejected);
             let _ = coordinator.retire_reconciled_connection(&supervisor);
             return plain_response(StatusCode::CONFLICT, "Call session already active");
         };
 
+        // P0-1/P0-2/P0-3: Retain rollback clone on register_cleanup Err, distinguish pre-101 vs
+        // post-101 socket ownership, and NEVER release ActiveCallReservation while socket is live.
+        let rollback_reservation = call_reservation.clone();
+        let post_101_committed = Arc::new(AtomicBool::new(false));
+        let post_101_cb = Arc::clone(&post_101_committed);
         let active_calls_ref = Arc::clone(&self.active_calls);
         let drop_trk = Arc::clone(socket_tracker);
         let abort_flag = Arc::clone(conn_abort);
         if supervisor
             .register_cleanup(move || {
-                abort_flag.trigger();
-                let _ = active_calls_ref.release(&call_reservation);
-                if drop_trk.is_dropped() {
-                    CleanupOutcome::ConfirmedClean
-                } else {
-                    CleanupOutcome::FailedResourceUnresolved
+                if post_101_cb.load(Ordering::Acquire) {
+                    abort_flag.trigger();
+                    if !drop_trk.is_dropped() {
+                        return CleanupOutcome::FailedResourceUnresolved;
+                    }
+                }
+                match active_calls_ref.release(&call_reservation) {
+                    Ok(_) => CleanupOutcome::ConfirmedClean,
+                    Err(_) => CleanupOutcome::FailedResourceUnresolved,
                 }
             })
             .is_err()
         {
+            let _ = self.active_calls.release(&rollback_reservation);
             let _ = supervisor.close(TerminalReason::StartupFailed);
             let _ = coordinator.retire_reconciled_connection(&supervisor);
             return plain_response(
@@ -295,13 +319,16 @@ impl SyntheticMediaWebSocketIngress {
             );
         };
 
+        post_101_committed.store(true, Ordering::Release);
         let accept_key = compute_sec_websocket_accept(&ws_key);
         let on_upgrade = hyper::upgrade::on(&mut req);
 
-        let shutdown_notify = Arc::clone(&self.shutdown_notify);
+        let shutdown_flag = Arc::clone(&self.shutdown_flag);
         let tasks_count = Arc::clone(&self.ws_tasks_in_flight);
         let tasks_notify = Arc::clone(&self.ws_tasks_notify);
         let coord_clone = Arc::clone(coordinator);
+        let task_tracker = Arc::clone(socket_tracker);
+        let task_abort = Arc::clone(conn_abort);
         let idle_timeout = self.idle_timeout;
 
         tasks_count.fetch_add(1, Ordering::AcqRel);
@@ -322,8 +349,13 @@ impl SyntheticMediaWebSocketIngress {
                 notify: tasks_notify,
             };
 
-            let reason = match tokio::time::timeout(Duration::from_secs(5), on_upgrade).await {
-                Ok(Ok(upgraded)) => {
+            let upgrade_res = tokio::select! {
+                () = shutdown_flag.wait() => None,
+                res = tokio::time::timeout(Duration::from_secs(5), on_upgrade) => Some(res),
+            };
+
+            let reason = match upgrade_res {
+                Some(Ok(Ok(upgraded))) => {
                     let mut ws_cfg = WebSocketConfig::default();
                     ws_cfg.max_frame_size = Some(MAX_MEDIA_CONTROL_FRAME_BYTES + 1024);
                     ws_cfg.max_message_size = Some(MAX_MEDIA_CONTROL_FRAME_BYTES + 1024);
@@ -333,18 +365,33 @@ impl SyntheticMediaWebSocketIngress {
                         Some(ws_cfg),
                     )
                     .await;
-                    run_media_session(
+                    let r = run_media_session(
                         &mut ws,
                         cid_str,
                         tid_str,
                         call_str,
                         scopes,
-                        shutdown_notify,
+                        shutdown_flag,
                         idle_timeout,
                     )
-                    .await
+                    .await;
+                    drop(ws);
+                    r
                 }
-                _ => TerminalReason::StartupFailed,
+                None => {
+                    task_abort.trigger();
+                    let _ = task_tracker
+                        .wait_dropped_timeout(Duration::from_millis(250))
+                        .await;
+                    TerminalReason::Cancelled
+                }
+                Some(_) => {
+                    task_abort.trigger();
+                    let _ = task_tracker
+                        .wait_dropped_timeout(Duration::from_millis(250))
+                        .await;
+                    TerminalReason::StartupFailed
+                }
             };
 
             let _ = worker_guard.finish(WorkerExitStatus::Normal);
@@ -373,7 +420,7 @@ async fn run_media_session<S>(
     tenant_id: String,
     call_id: String,
     allowed_scopes: Vec<String>,
-    shutdown_notify: Arc<Notify>,
+    shutdown_flag: Arc<SignalFlag>,
     idle_timeout: Duration,
 ) -> TerminalReason
 where
@@ -382,8 +429,7 @@ where
     let mut sm =
         SyntheticMediaSessionStateMachine::new(connection_id, tenant_id, call_id, allowed_scopes);
 
-    if ws
-        .send(Message::Text(sm.session_ready_frame().into()))
+    if send_text_bounded(ws, sm.session_ready_frame())
         .await
         .is_err()
     {
@@ -395,7 +441,7 @@ where
         tokio::pin!(idle);
 
         tokio::select! {
-            () = shutdown_notify.notified() => {
+            () = shutdown_flag.wait() => {
                 let _ = send_close(ws, 1000, "Server shutting down").await;
                 return TerminalReason::Cancelled;
             }
@@ -412,7 +458,7 @@ where
                         match sm.handle_binary_frame(&bin) {
                             MediaAction::AudioQueued { .. } => {
                                 if let Some(frame) = sm.pop_inbound_audio() {
-                                    if ws.send(Message::Binary(frame.payload.into())).await.is_err() {
+                                    if send_binary_bounded(ws, frame.payload).await.is_err() {
                                         return TerminalReason::Normal;
                                     }
                                 }
@@ -431,12 +477,12 @@ where
                     Message::Text(txt) => {
                         match sm.handle_text_frame(&txt, true) {
                             MediaAction::SendText(resp) => {
-                                if ws.send(Message::Text(resp.into())).await.is_err() {
+                                if send_text_bounded(ws, resp).await.is_err() {
                                     return TerminalReason::Normal;
                                 }
                             }
                             MediaAction::SendTextAndClose { text, code, reason } => {
-                                let _ = ws.send(Message::Text(text.into())).await;
+                                let _ = send_text_bounded(ws, text).await;
                                 let _ = send_close(ws, code, reason).await;
                                 return TerminalReason::Normal;
                             }
@@ -448,7 +494,7 @@ where
                         }
                     }
                     Message::Ping(payload) => {
-                        let _ = ws.send(Message::Pong(payload)).await;
+                        let _ = tokio::time::timeout(WS_WRITE_TIMEOUT, ws.send(Message::Pong(payload))).await;
                     }
                     Message::Pong(_) | Message::Frame(_) => {}
                     Message::Close(_) => {
@@ -458,6 +504,26 @@ where
             }
         }
     }
+}
+
+async fn send_text_bounded<S>(ws: &mut WebSocketStream<S>, text: String) -> Result<(), ()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(WS_WRITE_TIMEOUT, ws.send(Message::Text(text.into())))
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())
+}
+
+async fn send_binary_bounded<S>(ws: &mut WebSocketStream<S>, bytes: Vec<u8>) -> Result<(), ()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(WS_WRITE_TIMEOUT, ws.send(Message::Binary(bytes.into())))
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())
 }
 
 async fn send_close<S>(

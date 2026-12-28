@@ -1,20 +1,23 @@
 //! Live loopback WebSocket endpoint for `/ws/events/v1` (`WP-29`–`WP-36`).
 //!
 //! Connects [`EventsSessionStateMachine`] to `LoopbackHttpServer` with:
+//! - Strict RFC 6455 `Upgrade: websocket` + `Connection: Upgrade` + `Sec-WebSocket-Key/Version` checks
 //! - Forbidden query-parameter rejection (`token`, `access_token`, `authorization` -> `403`)
-//! - RFC 6455 opening-handshake validation & `Authorization: Bearer <token>` verification
+//! - `Authorization: Bearer <token>` verification + `events.subscribe` scope enforcement
 //! - Authoritative `InstanceDrainCoordinator::admit_principal_connection()` + `PrincipalConnectionSupervisor`
-//! - Tenant-isolated in-memory broadcast broker ([`InMemoryEventsBroker`])
-//! - Bounded outbound queue + rate limiting + exact frozen close codes (`1000`/`1007`/`1008`/`1009`/`1011`)
-//! - Graceful shutdown propagation and zero residual leases on drain.
+//! - Per-tenant isolated in-memory broadcast broker ([`InMemoryEventsBroker`]) so one tenant's
+//!   burst cannot lag or disconnect another tenant
+//! - Latched `SignalFlag` shutdown, `post_101_committed` rollback distinction, socket-drop proof,
+//!   bounded write timeouts, and exact frozen close codes (`1000`/`1007`/`1008`/`1009`/`1011`).
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
-use http::{header, Method, Request, Response, StatusCode, Version};
+use http::{header, HeaderMap, Method, Request, Response, StatusCode, Version};
 use http_body_util::Full;
 use hyper::body::Incoming;
 use hyper_util::rt::TokioIo;
@@ -39,11 +42,13 @@ use crate::events_protocol::{
     EVENTS_WS_PATH, MAX_EVENTS_FRAME_BYTES,
 };
 use crate::handshake::compute_sec_websocket_accept;
+use crate::http::has_websocket_upgrade_header;
 use crate::tokens::{SyntheticTokenVerifier, VerifiedSyntheticToken};
 use crate::ws::{SignalFlag, SocketDropTracker};
 
-/// Default bounded capacity of the in-memory broadcast bus.
+/// Default bounded capacity per tenant channel in [`InMemoryEventsBroker`].
 pub const DEFAULT_EVENTS_BROKER_CAPACITY: usize = 256;
+const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Tenant-scoped event message published into [`InMemoryEventsBroker`].
 #[derive(Debug, Clone)]
@@ -56,23 +61,27 @@ pub struct BroadcastEvent {
     pub envelope: Value,
 }
 
-/// Process-local tenant-isolated in-memory event bus for live `/ws/events/v1` sessions.
+/// Process-local per-tenant isolated in-memory event bus for live `/ws/events/v1` sessions.
+///
+/// Each tenant owns its own bounded `broadcast::Sender` so bursts in Tenant A cannot cause
+/// `RecvError::Lagged` or disconnects in Tenant B.
 #[derive(Clone)]
 pub struct InMemoryEventsBroker {
-    tx: broadcast::Sender<BroadcastEvent>,
+    capacity: usize,
+    channels: Arc<Mutex<HashMap<String, broadcast::Sender<BroadcastEvent>>>>,
 }
 
 impl InMemoryEventsBroker {
-    /// Construct a new bounded in-memory events broker.
+    /// Construct a new per-tenant bounded in-memory events broker.
     #[must_use]
     pub fn new(capacity: usize) -> Self {
-        let (tx, _) = broadcast::channel(capacity.max(16));
-        Self { tx }
+        Self {
+            capacity: capacity.max(16),
+            channels: Arc::new(Mutex::new(HashMap::new())),
+        }
     }
 
-    /// Publish an event to matching subscribers in `tenant_id`.
-    ///
-    /// Returns the number of active channel receivers notified (`0` if no subscribers).
+    /// Publish an event strictly to subscribers of `tenant_id`.
     #[must_use]
     pub fn publish(
         &self,
@@ -80,18 +89,35 @@ impl InMemoryEventsBroker {
         topic: impl Into<String>,
         envelope: Value,
     ) -> usize {
+        let tid = tenant_id.into();
+        let sender = {
+            let Ok(guard) = self.channels.lock() else {
+                return 0;
+            };
+            guard.get(&tid).cloned()
+        };
+        let Some(tx) = sender else {
+            return 0;
+        };
         let evt = BroadcastEvent {
-            tenant_id: tenant_id.into(),
+            tenant_id: tid,
             topic: topic.into(),
             envelope,
         };
-        self.tx.send(evt).unwrap_or(0)
+        tx.send(evt).unwrap_or(0)
     }
 
-    /// Subscribe to the broadcast bus.
+    /// Subscribe strictly to the broadcast channel for `tenant_id`.
     #[must_use]
-    pub fn subscribe(&self) -> broadcast::Receiver<BroadcastEvent> {
-        self.tx.subscribe()
+    pub fn subscribe_tenant(&self, tenant_id: &str) -> broadcast::Receiver<BroadcastEvent> {
+        let Ok(mut guard) = self.channels.lock() else {
+            let (_, rx) = broadcast::channel(16);
+            return rx;
+        };
+        let tx = guard
+            .entry(tenant_id.to_owned())
+            .or_insert_with(|| broadcast::channel(self.capacity).0);
+        tx.subscribe()
     }
 }
 
@@ -99,6 +125,15 @@ impl Default for InMemoryEventsBroker {
     fn default() -> Self {
         Self::new(DEFAULT_EVENTS_BROKER_CAPACITY)
     }
+}
+
+pub(crate) fn has_connection_upgrade_header(headers: &HeaderMap) -> bool {
+    headers.get_all(header::CONNECTION).iter().any(|value| {
+        value.to_str().is_ok_and(|raw| {
+            raw.split(',')
+                .any(|token| token.trim().eq_ignore_ascii_case("upgrade"))
+        })
+    })
 }
 
 struct RequestScopedEventsPorts<'a> {
@@ -156,7 +191,7 @@ pub struct EventsWebSocketIngress {
     idle_timeout: Duration,
     ws_tasks_in_flight: Arc<AtomicUsize>,
     ws_tasks_notify: Arc<Notify>,
-    shutdown_notify: Arc<Notify>,
+    shutdown_flag: Arc<SignalFlag>,
     next_conn_seq: AtomicU64,
 }
 
@@ -171,7 +206,7 @@ impl EventsWebSocketIngress {
             idle_timeout: Duration::from_secs(60),
             ws_tasks_in_flight: Arc::new(AtomicUsize::new(0)),
             ws_tasks_notify: Arc::new(Notify::new()),
-            shutdown_notify: Arc::new(Notify::new()),
+            shutdown_flag: Arc::new(SignalFlag::new()),
             next_conn_seq: AtomicU64::new(1),
         }
     }
@@ -188,20 +223,25 @@ impl EventsWebSocketIngress {
         &self.global_budget
     }
 
-    /// Notify all active Events WebSocket sessions to begin graceful shutdown.
+    /// Latch shutdown signal and wake all active Events WebSocket sessions (never lost).
     pub fn notify_shutdown(&self) {
-        self.shutdown_notify.notify_waiters();
+        self.shutdown_flag.trigger();
     }
 
-    /// Wait until all spawned Events WebSocket session tasks have exited.
-    pub async fn wait_all_sessions_finished(&self) {
-        loop {
-            let notified = self.ws_tasks_notify.notified();
-            if self.ws_tasks_in_flight.load(Ordering::Acquire) == 0 {
-                return;
+    /// Wait up to `timeout` for all spawned Events WebSocket session tasks to finish;
+    /// returns the count of still-remaining tasks (`0` on clean exit).
+    pub async fn wait_sessions_finished_timeout(&self, timeout: Duration) -> usize {
+        let _ = tokio::time::timeout(timeout, async {
+            loop {
+                let notified = self.ws_tasks_notify.notified();
+                if self.ws_tasks_in_flight.load(Ordering::Acquire) == 0 {
+                    return;
+                }
+                notified.await;
             }
-            notified.await;
-        }
+        })
+        .await;
+        self.ws_tasks_in_flight.load(Ordering::Acquire)
     }
 
     /// Handle an HTTP upgrade request targeting `/ws/events/v1`.
@@ -216,10 +256,14 @@ impl EventsWebSocketIngress {
         if req.uri().path() != EVENTS_WS_PATH {
             return plain_response(StatusCode::NOT_FOUND, "Not Found");
         }
-        if *req.method() != Method::GET || req.version() != Version::HTTP_11 {
+        if *req.method() != Method::GET
+            || req.version() != Version::HTTP_11
+            || !has_websocket_upgrade_header(req.headers())
+            || !has_connection_upgrade_header(req.headers())
+        {
             return plain_response(
                 StatusCode::BAD_REQUEST,
-                "Invalid WebSocket upgrade method/version",
+                "Invalid RFC 6455 WebSocket upgrade headers",
             );
         }
         if validate_events_query_params(req.uri().query()).is_err() {
@@ -312,10 +356,16 @@ impl EventsWebSocketIngress {
             );
         };
 
+        // Distinguish pre-101 rollback (no WebSocket handed off yet) from post-101 socket ownership.
+        let post_101_committed = Arc::new(AtomicBool::new(false));
+        let post_101_cb = Arc::clone(&post_101_committed);
         let drop_trk = Arc::clone(socket_tracker);
         let abort_flag = Arc::clone(conn_abort);
         if supervisor
             .register_cleanup(move || {
+                if !post_101_cb.load(Ordering::Acquire) {
+                    return CleanupOutcome::ConfirmedClean;
+                }
                 abort_flag.trigger();
                 if drop_trk.is_dropped() {
                     CleanupOutcome::ConfirmedClean
@@ -350,15 +400,18 @@ impl EventsWebSocketIngress {
             );
         };
 
+        post_101_committed.store(true, Ordering::Release);
         let accept_key = compute_sec_websocket_accept(&ws_key);
         let on_upgrade = hyper::upgrade::on(&mut req);
 
-        let broker_rx = self.broker.subscribe();
+        let broker_rx = self.broker.subscribe_tenant(&tid_str);
         let global_budget = Arc::clone(&self.global_budget);
-        let shutdown_notify = Arc::clone(&self.shutdown_notify);
+        let shutdown_flag = Arc::clone(&self.shutdown_flag);
         let tasks_count = Arc::clone(&self.ws_tasks_in_flight);
         let tasks_notify = Arc::clone(&self.ws_tasks_notify);
         let coord_clone = Arc::clone(coordinator);
+        let task_tracker = Arc::clone(socket_tracker);
+        let task_abort = Arc::clone(conn_abort);
         let idle_timeout = self.idle_timeout;
 
         tasks_count.fetch_add(1, Ordering::AcqRel);
@@ -379,8 +432,13 @@ impl EventsWebSocketIngress {
                 notify: tasks_notify,
             };
 
-            let reason = match tokio::time::timeout(Duration::from_secs(5), on_upgrade).await {
-                Ok(Ok(upgraded)) => {
+            let upgrade_res = tokio::select! {
+                () = shutdown_flag.wait() => None,
+                res = tokio::time::timeout(Duration::from_secs(5), on_upgrade) => Some(res),
+            };
+
+            let reason = match upgrade_res {
+                Some(Ok(Ok(upgraded))) => {
                     let mut ws_cfg = WebSocketConfig::default();
                     ws_cfg.max_frame_size = Some(MAX_EVENTS_FRAME_BYTES + 1024);
                     ws_cfg.max_message_size = Some(MAX_EVENTS_FRAME_BYTES + 1024);
@@ -390,7 +448,7 @@ impl EventsWebSocketIngress {
                         Some(ws_cfg),
                     )
                     .await;
-                    run_events_session(
+                    let r = run_events_session(
                         &mut ws,
                         cid_str,
                         tid_str,
@@ -398,12 +456,27 @@ impl EventsWebSocketIngress {
                         scopes,
                         broker_rx,
                         global_budget,
-                        shutdown_notify,
+                        shutdown_flag,
                         idle_timeout,
                     )
-                    .await
+                    .await;
+                    drop(ws);
+                    r
                 }
-                _ => TerminalReason::StartupFailed,
+                None => {
+                    task_abort.trigger();
+                    let _ = task_tracker
+                        .wait_dropped_timeout(Duration::from_millis(250))
+                        .await;
+                    TerminalReason::Cancelled
+                }
+                Some(_) => {
+                    task_abort.trigger();
+                    let _ = task_tracker
+                        .wait_dropped_timeout(Duration::from_millis(250))
+                        .await;
+                    TerminalReason::StartupFailed
+                }
             };
 
             let _ = worker_guard.finish(WorkerExitStatus::Normal);
@@ -435,7 +508,7 @@ async fn run_events_session<S>(
     allowed_scopes: Vec<String>,
     mut broker_rx: broadcast::Receiver<BroadcastEvent>,
     global_budget: Arc<GlobalEventsQueueBudget>,
-    shutdown_notify: Arc<Notify>,
+    shutdown_flag: Arc<SignalFlag>,
     idle_timeout: Duration,
 ) -> TerminalReason
 where
@@ -450,8 +523,7 @@ where
         global_budget,
     );
 
-    if ws
-        .send(Message::Text(sm.session_ready_frame().into()))
+    if send_text_bounded(ws, sm.session_ready_frame())
         .await
         .is_err()
     {
@@ -463,7 +535,7 @@ where
         tokio::pin!(idle);
 
         tokio::select! {
-            () = shutdown_notify.notified() => {
+            () = shutdown_flag.wait() => {
                 let _ = send_close(ws, 1000, "Server shutting down").await;
                 return TerminalReason::Cancelled;
             }
@@ -476,13 +548,13 @@ where
                     Ok(evt) => {
                         match sm.enqueue_delivery(&evt.tenant_id, &evt.topic, &evt.envelope) {
                             Ok(Some(err_frame)) => {
-                                if ws.send(Message::Text(err_frame.into())).await.is_err() {
+                                if send_text_bounded(ws, err_frame).await.is_err() {
                                     return TerminalReason::Normal;
                                 }
                             }
                             Ok(None) => {
                                 while let Some(frame) = sm.pop_delivery() {
-                                    if ws.send(Message::Text(frame.into())).await.is_err() {
+                                    if send_text_bounded(ws, frame).await.is_err() {
                                         return TerminalReason::Normal;
                                     }
                                 }
@@ -513,13 +585,13 @@ where
                         let act = sm.handle_client_frame(txt.as_bytes(), now_unix_secs(), |_, _, _| true);
                         match act {
                             EventsAction::SendJson(resp) => {
-                                if ws.send(Message::Text(resp.into())).await.is_err() {
+                                if send_text_bounded(ws, resp).await.is_err() {
                                     return TerminalReason::Normal;
                                 }
                             }
                             EventsAction::Close { code, reason, preceding_error } => {
                                 if let Some(err_txt) = preceding_error {
-                                    let _ = ws.send(Message::Text(err_txt.into())).await;
+                                    let _ = send_text_bounded(ws, err_txt).await;
                                 }
                                 let _ = send_close(ws, code, reason).await;
                                 return TerminalReason::Normal;
@@ -530,13 +602,13 @@ where
                         let act = sm.handle_client_frame(&bin, now_unix_secs(), |_, _, _| true);
                         match act {
                             EventsAction::SendJson(resp) => {
-                                if ws.send(Message::Text(resp.into())).await.is_err() {
+                                if send_text_bounded(ws, resp).await.is_err() {
                                     return TerminalReason::Normal;
                                 }
                             }
                             EventsAction::Close { code, reason, preceding_error } => {
                                 if let Some(err_txt) = preceding_error {
-                                    let _ = ws.send(Message::Text(err_txt.into())).await;
+                                    let _ = send_text_bounded(ws, err_txt).await;
                                 }
                                 let _ = send_close(ws, code, reason).await;
                                 return TerminalReason::Normal;
@@ -544,7 +616,7 @@ where
                         }
                     }
                     Message::Ping(payload) => {
-                        let _ = ws.send(Message::Pong(payload)).await;
+                        let _ = tokio::time::timeout(WS_WRITE_TIMEOUT, ws.send(Message::Pong(payload))).await;
                     }
                     Message::Pong(_) | Message::Frame(_) => {}
                     Message::Close(_) => {
@@ -554,6 +626,16 @@ where
             }
         }
     }
+}
+
+async fn send_text_bounded<S>(ws: &mut WebSocketStream<S>, text: String) -> Result<(), ()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    tokio::time::timeout(WS_WRITE_TIMEOUT, ws.send(Message::Text(text.into())))
+        .await
+        .map_err(|_| ())?
+        .map_err(|_| ())
 }
 
 async fn send_close<S>(

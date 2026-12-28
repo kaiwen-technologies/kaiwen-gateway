@@ -674,13 +674,28 @@ where
 
     // 5. Verify zero remaining in-flight blocking auth/admission ops, blocking teardown ops,
     //    or live WebSocket tasks before allowing `ShutdownOutcome::Clean`.
-    let (rem_auth, rem_teardown, rem_ws) = if let Some(ingress) = state.synthetic_ws_ingress() {
+    let (rem_auth, rem_teardown, rem_ws_syn) = if let Some(ingress) = state.synthetic_ws_ingress() {
         ingress
             .wait_for_in_flight_work(http_abort_reconcile_timeout)
             .await
     } else {
         (0, 0, 0)
     };
+    let rem_ws_events = if let Some(ingress) = state.events_ws_ingress() {
+        ingress
+            .wait_sessions_finished_timeout(http_abort_reconcile_timeout)
+            .await
+    } else {
+        0
+    };
+    let rem_ws_media = if let Some(ingress) = state.media_ws_ingress() {
+        ingress
+            .wait_sessions_finished_timeout(http_abort_reconcile_timeout)
+            .await
+    } else {
+        0
+    };
+    let rem_ws = rem_ws_syn + rem_ws_events + rem_ws_media;
 
     if http_teardown.tasks_unreconciled > 0 {
         state.mark_shutdown_failed();
@@ -696,9 +711,9 @@ where
         };
     }
 
-    // 6. Verify transport resource inventories (active calls + HTTP/handshake permits) match
-    //    a truly clean shutdown before publishing `ShutdownOutcome::Clean`.
-    let transport_clean = state.synthetic_ws_ingress().is_none_or(|ingress| {
+    // 6. Verify transport resource inventories (active calls + HTTP/handshake permits + events
+    //    queue budget) match a truly clean shutdown before publishing `ShutdownOutcome::Clean`.
+    let synthetic_clean = state.synthetic_ws_ingress().is_none_or(|ingress| {
         let limits = ingress.policy().limits;
         ingress.active_calls().len() == Ok(0)
             && ingress.available_http_connection_permits() == limits.max_concurrent_http_connections
@@ -707,6 +722,13 @@ where
             && ingress.available_teardown_operation_permits()
                 == limits.max_concurrent_auth_operations
     });
+    let events_clean = state
+        .events_ws_ingress()
+        .is_none_or(|ingress| ingress.global_budget().used_bytes() == 0);
+    let media_clean = state
+        .media_ws_ingress()
+        .is_none_or(|ingress| ingress.active_calls().len() == Ok(0));
+    let transport_clean = synthetic_clean && events_clean && media_clean;
 
     match drain_join {
         Ok(Ok(report)) => {
