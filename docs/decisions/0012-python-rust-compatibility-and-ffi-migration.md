@@ -1,6 +1,6 @@
 # ADR-0012: Python/Rust Public Compatibility, Versioning, and FFI Migration Strategy
 
-- **Status:** Proposed (broader stateful/transport FFI migration remains `Proposed` and unimplemented; scoped `GW2.3` stateless Core FFI + `D02` separate optional companion packaging `kaiwen-gateway-native` authorized in [`GW2_3_NATIVE_FFI_AND_PACKAGING_DESIGN.md`](../planning/GW2_3_NATIVE_FFI_AND_PACKAGING_DESIGN.md))
+- **Status:** Proposed (broader production/transport FFI migration remains `Proposed` and unimplemented; scoped `GW2.3` stateless Core FFI + `D02` separate optional companion packaging `kaiwen-gateway-native` authorized in [`GW2_3_NATIVE_FFI_AND_PACKAGING_DESIGN.md`](../planning/GW2_3_NATIVE_FFI_AND_PACKAGING_DESIGN.md); scoped Phase C experimental stateful composition (`WP-17`–`WP-21`) authorized as isolated opt-in only under Decision item 6 below)
 - **Date:** 2026-12-13
 - **Decision owners:** Kaiwen Gateway maintainers
 - **Related requirements:** `FR-CORE-001`, `FR-CORE-005`, `ENG-001`–`006`, `G16`, `G18`, `G23`, `docs/PUBLIC_API_AND_COMPATIBILITY.md`, `ADR-0003`, `ADR-0011`
@@ -36,6 +36,12 @@ If `ADR-0011` (Rust core substrate) is accepted, introducing native Rust code in
    - Map Rust typed errors deterministically to existing Python exception classes with zero secret leakage.
    - Define explicit ownership, cancellation, and `close()`/`drop` semantics; never panic across the FFI boundary.
 5. **Cross-Language SDK Scope (`G18`, `GW7`):** No general TypeScript/Swift/Kotlin/C ABI SDK parity is promised in `GW1`–`GW6`; network clients follow stable wire protocols first, and native wrappers are evaluated in `GW7` only on demonstrated consumer demand.
+6. **Scoped Experimental Stateful Runtime & Composition Boundary (Phase C / `WP-17`–`WP-21`):**
+   - Authorizes an isolated, opt-in experimental Python composition root (`kaiwen_gateway.core.experimental_composition`) backed by a single owned `NativeGatewayRuntime` (`EXPERIMENTAL_RUNTIME_CONTRACT_VERSION = "0.1-experimental"`) plus a read-only capability probe (`probe_native_capabilities()`).
+   - **Authoritative Default Preserved:** Pure-Python `kaiwen-gateway==0.1.0b2`, `GatewayCore`, `create_gateway_app()`, and `gateway_lifespan()` remain unmodified and authoritative for all production and ASGI ingress paths.
+   - **Strict Selection & Fail-Closed Rules:** Native execution is strictly opt-in; `"auto"` backend selection and silent fallback to Python are forbidden; backend binding is immutable per composition instance. Any request for unsupported or Python-only capabilities (live ASGI ingress, executable `GatewayModule` lifecycle hooks, `EventsModule`, `NotificationsModule`, `/ws/synthetic-media/v1`, or production auth/provider ports) MUST fail closed at construction time.
+   - **No Split-Brain Authority:** An experimental native composition instance owns exactly one `NativeGatewayRuntime` and refuses external Python `AdmissionController`, `InstanceDrainCoordinator`, or `GatewayCore` instances.
+   - **Cryptographic Policy Untouched:** `ADR-0013` remains unchanged; no cryptographic token verification or transport TLS/auth terminates across the Python/Rust FFI boundary.
 
 ## Alternatives considered
 
