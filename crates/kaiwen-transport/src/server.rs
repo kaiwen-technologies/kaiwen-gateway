@@ -722,9 +722,9 @@ where
             && ingress.available_teardown_operation_permits()
                 == limits.max_concurrent_auth_operations
     });
-    let events_clean = state
-        .events_ws_ingress()
-        .is_none_or(|ingress| ingress.global_budget().used_bytes() == 0);
+    let events_clean = state.events_ws_ingress().is_none_or(|ingress| {
+        ingress.global_budget().used_bytes() == 0 && ingress.broker().active_tenant_channels() == 0
+    });
     let media_clean = state
         .media_ws_ingress()
         .is_none_or(|ingress| ingress.active_calls().len() == Ok(0));

@@ -238,6 +238,19 @@ async fn live_events_ws_enforces_auth_tenant_isolation_close_codes_and_clean_dra
         "expected Clean shutdown, got {outcome:?}"
     );
     assert_eq!(events_ingress.global_budget().used_bytes(), 0);
+    assert_eq!(events_ingress.broker().active_tenant_channels(), 0);
+}
+
+#[test]
+fn wp13_events_broker_evicts_unique_tenant_channels_on_drop() {
+    let broker = InMemoryEventsBroker::default();
+    for i in 0..200 {
+        let tid = format!("ephemeral-tenant-{i}");
+        let sub = broker.subscribe_tenant(&tid);
+        assert_eq!(broker.active_tenant_channels(), 1);
+        drop(sub);
+        assert_eq!(broker.active_tenant_channels(), 0);
+    }
 }
 
 #[tokio::test]
