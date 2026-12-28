@@ -14,6 +14,8 @@
 #![deny(unsafe_code)]
 #![warn(missing_docs)]
 
+mod admission;
+
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
 
@@ -522,6 +524,7 @@ fn _kaiwen_gateway_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(validate_core_config_mapping, m)?)?;
     #[cfg(feature = "test-panic-hook")]
     m.add_function(wrap_pyfunction!(_test_trigger_panic, m)?)?;
+    admission::register_admission_module(m)?;
     let _ = (IngressMode::Disabled, EventsIngressMode::Disabled);
     Ok(())
 }

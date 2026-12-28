@@ -172,6 +172,23 @@ class InvalidLeaseError(AdmissionError, ValueError):
         super().__init__(message)
 
 
+class AdmissionControllerClosedError(AdmissionError):
+    """Raised when attempting to acquire a lease from an explicitly closed AdmissionController."""
+
+    def __init__(self, message: str = "AdmissionController is closed") -> None:
+        super().__init__(message)
+
+
+class AdmissionStatePoisonedError(AdmissionError):
+    """Raised when a native AdmissionController mutex is poisoned and fails closed."""
+
+    def __init__(
+        self,
+        message: str = "AdmissionController state is poisoned and cannot safely admit or release",
+    ) -> None:
+        super().__init__(message)
+
+
 class ConnectionLifecycleError(CoreError):
     """Base exception for all connection lifecycle and supervisor errors."""
 

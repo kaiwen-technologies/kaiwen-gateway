@@ -1,0 +1,562 @@
+{
+  "harness_revision": "gw2.5-stateful-admission-v1",
+  "mode": "full",
+  "provenance": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python_version": "3.12.13",
+    "cpu_logical_cores": 12,
+    "native_available": true,
+    "native_package_version": "0.1.0b2",
+    "native_crate_version": "0.1.0-alpha.0",
+    "binding_contract_version": "1.0",
+    "core_contract_version": "1.0",
+    "experimental_admission_contract_version": "0.1-experimental",
+    "imported_base_path": "C:\\Users\\kaiwe\\.gemini\\antigravity\\brain\\4518fc59-043e-487a-8697-6510459d7df6\\scratch\\venv_gw25\\Lib\\site-packages\\kaiwen_gateway\\__init__.py",
+    "imported_native_path": "C:\\Users\\kaiwe\\.gemini\\antigravity\\brain\\4518fc59-043e-487a-8697-6510459d7df6\\scratch\\venv_gw25\\Lib\\site-packages\\_kaiwen_gateway_native.pyd",
+    "base_wheel": "kaiwen_gateway-0.1.0b2-py3-none-any.whl",
+    "base_wheel_sha256": "33f6584517077f765948c62163581e2437c379ba1dd618a121f511691653d3f1",
+    "native_wheel": "kaiwen_gateway_native-0.1.0b2-cp311-abi3-win_amd64.whl",
+    "native_wheel_sha256": "391f7044b9bdbaa52ec69c0ec482b72723e53291e21f4a43a48ecf31ddbf83a0"
+  },
+  "differential": {
+    "total_cases": 14,
+    "case_ids": [
+      "valid_call_acquire_release",
+      "valid_principal_acquire_release",
+      "duplicate_connection_rejected",
+      "tenant_saturation_rejected",
+      "global_saturation_rejected",
+      "shared_call_principal_pool",
+      "stale_generation_noop",
+      "foreign_controller_release_rejected",
+      "non_canonical_lookup_returns_empty",
+      "invalid_zero_limit_rejected",
+      "invalid_bool_limit_rejected",
+      "invalid_tenant_gt_global_rejected",
+      "invalid_context_type_rejected",
+      "admit_context_manager_releases_on_error"
+    ],
+    "passed": true,
+    "counts": {
+      "EXACT_PARITY": 14,
+      "SEMANTIC_PARITY": 0,
+      "DOCUMENTED_INTENTIONAL_DIFFERENCE": 0,
+      "UNEXPECTED_DIFFERENCE": 0,
+      "EXECUTION_FAILURE": 0,
+      "UNVERIFIED": 0
+    },
+    "failures": []
+  },
+  "stress": {
+    "attempted_operations": 122000,
+    "expected_successes": 92000,
+    "expected_rejections": 30000,
+    "unexpected_failures": 0,
+    "final_active_reservations": 0,
+    "final_owned_leases": 0,
+    "subprocess_attempted": 6,
+    "subprocess_clean_exits": 6,
+    "elapsed_s": 2.86,
+    "ops_per_s": 42657.3,
+    "start_resources": {
+      "status": "measured",
+      "current_rss_mb": 33.137,
+      "peak_rss_mb": 33.449,
+      "os_threads": 8,
+      "python_threads": 1,
+      "handles_or_fds": 198,
+      "cpu_seconds": 0.4531,
+      "error_detail": null,
+      "metric_statuses": {
+        "current_rss_mb": "measured",
+        "peak_rss_mb": "measured",
+        "os_threads": "measured",
+        "python_threads": "measured",
+        "handles_or_fds": "measured",
+        "cpu_seconds": "measured"
+      }
+    },
+    "end_resources": {
+      "status": "measured",
+      "current_rss_mb": 33.254,
+      "peak_rss_mb": 33.949,
+      "os_threads": 8,
+      "python_threads": 1,
+      "handles_or_fds": 209,
+      "cpu_seconds": 0.5625,
+      "error_detail": null,
+      "metric_statuses": {
+        "current_rss_mb": "measured",
+        "peak_rss_mb": "measured",
+        "os_threads": "measured",
+        "python_threads": "measured",
+        "handles_or_fds": "measured",
+        "cpu_seconds": "measured"
+      }
+    }
+  },
+  "performance": {
+    "unexpected_exceptions": 0,
+    "workloads": {
+      "controller_construction": {
+        "python": {
+          "p50_us": 3.5,
+          "p95_us": 4.3,
+          "p99_us": 10.1,
+          "max_us": 15949.4,
+          "median_ops_per_s": 41633.5,
+          "repetitions": [
+            {
+              "rep": 1.0,
+              "p50_us": 3.5,
+              "p95_us": 4.2,
+              "p99_us": 10.1,
+              "max_us": 15306.6,
+              "ops_per_s": 50543.1
+            },
+            {
+              "rep": 2.0,
+              "p50_us": 3.5,
+              "p95_us": 4.5,
+              "p99_us": 11.2,
+              "max_us": 15949.4,
+              "ops_per_s": 23540.9
+            },
+            {
+              "rep": 3.0,
+              "p50_us": 3.5,
+              "p95_us": 4.2,
+              "p99_us": 10.1,
+              "max_us": 11161.3,
+              "ops_per_s": 41633.5
+            },
+            {
+              "rep": 4.0,
+              "p50_us": 3.5,
+              "p95_us": 4.2,
+              "p99_us": 9.6,
+              "max_us": 12401.5,
+              "ops_per_s": 39973.5
+            },
+            {
+              "rep": 5.0,
+              "p50_us": 3.5,
+              "p95_us": 4.2,
+              "p99_us": 8.5,
+              "max_us": 7314.8,
+              "ops_per_s": 56955.7
+            }
+          ]
+        },
+        "native": {
+          "p50_us": 6.1,
+          "p95_us": 7.2,
+          "p99_us": 20.3,
+          "max_us": 14120.5,
+          "median_ops_per_s": 29387.9,
+          "repetitions": [
+            {
+              "rep": 1.0,
+              "p50_us": 6.2,
+              "p95_us": 7.3,
+              "p99_us": 24.5,
+              "max_us": 12531.7,
+              "ops_per_s": 28245.4
+            },
+            {
+              "rep": 2.0,
+              "p50_us": 6.0,
+              "p95_us": 7.0,
+              "p99_us": 15.9,
+              "max_us": 9465.5,
+              "ops_per_s": 37558.0
+            },
+            {
+              "rep": 3.0,
+              "p50_us": 6.0,
+              "p95_us": 7.2,
+              "p99_us": 19.2,
+              "max_us": 12995.8,
+              "ops_per_s": 29387.9
+            },
+            {
+              "rep": 4.0,
+              "p50_us": 6.2,
+              "p95_us": 7.4,
+              "p99_us": 23.0,
+              "max_us": 10087.0,
+              "ops_per_s": 34306.8
+            },
+            {
+              "rep": 5.0,
+              "p50_us": 6.2,
+              "p95_us": 7.2,
+              "p99_us": 38.8,
+              "max_us": 14120.5,
+              "ops_per_s": 24000.2
+            }
+          ]
+        },
+        "native_vs_python_p50_ratio": 0.574
+      },
+      "snapshot": {
+        "python": {
+          "p50_us": 1.3,
+          "p95_us": 1.6,
+          "p99_us": 2.9,
+          "max_us": 8721.8,
+          "median_ops_per_s": 115280.4,
+          "repetitions": [
+            {
+              "rep": 1.0,
+              "p50_us": 1.3,
+              "p95_us": 1.8,
+              "p99_us": 17.7,
+              "max_us": 198.4,
+              "ops_per_s": 115280.4
+            },
+            {
+              "rep": 2.0,
+              "p50_us": 1.4,
+              "p95_us": 1.6,
+              "p99_us": 5.6,
+              "max_us": 8721.8,
+              "ops_per_s": 93541.9
+            },
+            {
+              "rep": 3.0,
+              "p50_us": 1.4,
+              "p95_us": 1.6,
+              "p99_us": 1.8,
+              "max_us": 151.1,
+              "ops_per_s": 560381.1
+            },
+            {
+              "rep": 4.0,
+              "p50_us": 1.3,
+              "p95_us": 1.6,
+              "p99_us": 2.2,
+              "max_us": 8113.3,
+              "ops_per_s": 99398.6
+            },
+            {
+              "rep": 5.0,
+              "p50_us": 1.4,
+              "p95_us": 1.6,
+              "p99_us": 2.0,
+              "max_us": 19.7,
+              "ops_per_s": 598802.4
+            }
+          ]
+        },
+        "native": {
+          "p50_us": 1.8,
+          "p95_us": 2.2,
+          "p99_us": 3.5,
+          "max_us": 26040.4,
+          "median_ops_per_s": 49046.5,
+          "repetitions": [
+            {
+              "rep": 1.0,
+              "p50_us": 1.7,
+              "p95_us": 2.1,
+              "p99_us": 3.0,
+              "max_us": 8085.2,
+              "ops_per_s": 99060.9
+            },
+            {
+              "rep": 2.0,
+              "p50_us": 1.7,
+              "p95_us": 2.2,
+              "p99_us": 3.6,
+              "max_us": 1104.2,
+              "ops_per_s": 105200.0
+            },
+            {
+              "rep": 3.0,
+              "p50_us": 1.7,
+              "p95_us": 2.2,
+              "p99_us": 3.4,
+              "max_us": 26040.4,
+              "ops_per_s": 26455.4
+            },
+            {
+              "rep": 4.0,
+              "p50_us": 1.9,
+              "p95_us": 2.3,
+              "p99_us": 3.5,
+              "max_us": 21997.0,
+              "ops_per_s": 39279.1
+            },
+            {
+              "rep": 5.0,
+              "p50_us": 1.8,
+              "p95_us": 2.2,
+              "p99_us": 5.2,
+              "max_us": 17952.5,
+              "ops_per_s": 49046.5
+            }
+          ]
+        },
+        "native_vs_python_p50_ratio": 0.722
+      },
+      "async_acquire_and_release_facade": {
+        "python": {
+          "p50_us": 51.2,
+          "p95_us": 164.1,
+          "p99_us": 9420.8,
+          "max_us": 19735.0,
+          "median_ops_per_s": 3408.5,
+          "repetitions": [
+            {
+              "rep": 1.0,
+              "p50_us": 51.7,
+              "p95_us": 128.9,
+              "p99_us": 9010.7,
+              "max_us": 19735.0,
+              "ops_per_s": 3408.5
+            },
+            {
+              "rep": 2.0,
+              "p50_us": 51.8,
+              "p95_us": 215.1,
+              "p99_us": 10550.5,
+              "max_us": 16895.7,
+              "ops_per_s": 2914.9
+            },
+            {
+              "rep": 3.0,
+              "p50_us": 51.7,
+              "p95_us": 178.1,
+              "p99_us": 8742.1,
+              "max_us": 12583.0,
+              "ops_per_s": 3575.1
+            },
+            {
+              "rep": 4.0,
+              "p50_us": 50.4,
+              "p95_us": 151.8,
+              "p99_us": 8918.6,
+              "max_us": 16147.6,
+              "ops_per_s": 3635.8
+            },
+            {
+              "rep": 5.0,
+              "p50_us": 50.8,
+              "p95_us": 190.0,
+              "p99_us": 9294.0,
+              "max_us": 15159.3,
+              "ops_per_s": 3298.9
+            }
+          ]
+        },
+        "native": {
+          "p50_us": 49.2,
+          "p95_us": 141.6,
+          "p99_us": 5556.3,
+          "max_us": 13242.0,
+          "median_ops_per_s": 5484.1,
+          "repetitions": [
+            {
+              "rep": 1.0,
+              "p50_us": 48.9,
+              "p95_us": 160.8,
+              "p99_us": 8139.3,
+              "max_us": 9706.9,
+              "ops_per_s": 4005.5
+            },
+            {
+              "rep": 2.0,
+              "p50_us": 49.6,
+              "p95_us": 135.4,
+              "p99_us": 6655.0,
+              "max_us": 13242.0,
+              "ops_per_s": 4565.3
+            },
+            {
+              "rep": 3.0,
+              "p50_us": 49.6,
+              "p95_us": 132.6,
+              "p99_us": 4964.7,
+              "max_us": 8441.5,
+              "ops_per_s": 5484.1
+            },
+            {
+              "rep": 4.0,
+              "p50_us": 48.3,
+              "p95_us": 161.8,
+              "p99_us": 5528.8,
+              "max_us": 6240.7,
+              "ops_per_s": 5635.4
+            },
+            {
+              "rep": 5.0,
+              "p50_us": 49.2,
+              "p95_us": 122.1,
+              "p99_us": 4049.5,
+              "max_us": 6224.4,
+              "ops_per_s": 6655.3
+            }
+          ]
+        },
+        "native_vs_python_p50_ratio": 1.041
+      },
+      "sync_raw_native_vs_python_snapshot": {
+        "python": {
+          "p50_us": 1.4,
+          "p95_us": 1.6,
+          "p99_us": 2.1,
+          "max_us": 6232.7,
+          "median_ops_per_s": 191798.7,
+          "repetitions": [
+            {
+              "rep": 1.0,
+              "p50_us": 1.3,
+              "p95_us": 1.6,
+              "p99_us": 2.5,
+              "max_us": 2315.8,
+              "ops_per_s": 191798.7
+            },
+            {
+              "rep": 2.0,
+              "p50_us": 1.3,
+              "p95_us": 1.6,
+              "p99_us": 2.3,
+              "max_us": 6232.7,
+              "ops_per_s": 125995.4
+            },
+            {
+              "rep": 3.0,
+              "p50_us": 1.4,
+              "p95_us": 1.7,
+              "p99_us": 2.0,
+              "max_us": 5430.2,
+              "ops_per_s": 140759.8
+            },
+            {
+              "rep": 4.0,
+              "p50_us": 1.4,
+              "p95_us": 1.6,
+              "p99_us": 1.8,
+              "max_us": 4.9,
+              "ops_per_s": 612219.9
+            },
+            {
+              "rep": 5.0,
+              "p50_us": 1.4,
+              "p95_us": 1.7,
+              "p99_us": 2.1,
+              "max_us": 45.8,
+              "ops_per_s": 568117.3
+            }
+          ]
+        },
+        "native": {
+          "p50_us": 0.4,
+          "p95_us": 0.4,
+          "p99_us": 0.5,
+          "max_us": 939.1,
+          "median_ops_per_s": 1547748.1,
+          "repetitions": [
+            {
+              "rep": 1.0,
+              "p50_us": 0.4,
+              "p95_us": 0.4,
+              "p99_us": 0.5,
+              "max_us": 15.1,
+              "ops_per_s": 370947.4
+            },
+            {
+              "rep": 2.0,
+              "p50_us": 0.4,
+              "p95_us": 0.4,
+              "p99_us": 0.5,
+              "max_us": 24.9,
+              "ops_per_s": 1547748.1
+            },
+            {
+              "rep": 3.0,
+              "p50_us": 0.4,
+              "p95_us": 0.4,
+              "p99_us": 0.5,
+              "max_us": 939.1,
+              "ops_per_s": 654407.4
+            },
+            {
+              "rep": 4.0,
+              "p50_us": 0.4,
+              "p95_us": 0.4,
+              "p99_us": 0.5,
+              "max_us": 6.0,
+              "ops_per_s": 1677852.4
+            },
+            {
+              "rep": 5.0,
+              "p50_us": 0.4,
+              "p95_us": 0.4,
+              "p99_us": 0.5,
+              "max_us": 2.0,
+              "ops_per_s": 1742767.5
+            }
+          ]
+        },
+        "native_vs_python_p50_ratio": 3.5
+      },
+      "raw_native_sync_acquire_release": {
+        "p50_us": 1.6,
+        "p95_us": 1.9,
+        "p99_us": 2.4,
+        "max_us": 6089.9,
+        "median_ops_per_s": 171303.3,
+        "repetitions": [
+          {
+            "rep": 1.0,
+            "p50_us": 1.6,
+            "p95_us": 1.9,
+            "p99_us": 3.3,
+            "max_us": 2856.7,
+            "ops_per_s": 179588.0
+          },
+          {
+            "rep": 2.0,
+            "p50_us": 1.7,
+            "p95_us": 2.0,
+            "p99_us": 2.4,
+            "max_us": 27.9,
+            "ops_per_s": 160611.6
+          },
+          {
+            "rep": 3.0,
+            "p50_us": 1.6,
+            "p95_us": 1.9,
+            "p99_us": 2.9,
+            "max_us": 3753.4,
+            "ops_per_s": 171303.3
+          },
+          {
+            "rep": 4.0,
+            "p50_us": 1.6,
+            "p95_us": 1.8,
+            "p99_us": 2.2,
+            "max_us": 6089.9,
+            "ops_per_s": 124826.8
+          },
+          {
+            "rep": 5.0,
+            "p50_us": 1.6,
+            "p95_us": 1.9,
+            "p99_us": 2.3,
+            "max_us": 3465.3,
+            "ops_per_s": 182421.8
+          }
+        ]
+      }
+    }
+  },
+  "qualification_status": "PARTIAL",
+  "qualification_failures": [],
+  "qualification_partial_reasons": [
+    "soak: continuous 1800s stateful soak not executed in this mode"
+  ]
+}
