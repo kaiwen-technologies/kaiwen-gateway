@@ -1,0 +1,28 @@
+[package]
+name = "kaiwen-server"
+version = "0.1.0-alpha.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Experimental GW2-REQ-05 standalone loopback-only Rust CLI binary for Kaiwen Gateway"
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "kaiwen-gateway-rs"
+path = "src/main.rs"
+
+[dependencies]
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
+futures-util = { version = "0.3.34", default-features = false, features = ["sink"] }
+hmac = { version = "0.13.0", features = ["zeroize"] }
+http = "1.6.0"
+kaiwen-core = { path = "../kaiwen-core", version = "=0.1.0-alpha.0" }
+kaiwen-transport = { path = "../kaiwen-transport", version = "=0.1.0-alpha.0" }
+serde_json = "1.0.157"
+sha2 = { version = "0.11.3", default-features = false, features = ["zeroize"] }
+tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
