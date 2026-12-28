@@ -58,11 +58,7 @@ impl Default for DemoOptions {
 }
 
 /// Run the ephemeral loopback demo and return `0` on full PASS or `1` on FAIL.
-pub fn run_demo<W1: Write, W2: Write>(
-    opts: &DemoOptions,
-    stdout: &mut W1,
-    stderr: &mut W2,
-) -> i32 {
+pub fn run_demo<W1: Write, W2: Write>(opts: &DemoOptions, stdout: &mut W1, stderr: &mut W2) -> i32 {
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -76,7 +72,9 @@ pub fn run_demo<W1: Write, W2: Write>(
     };
 
     let timeout = Duration::from_secs_f64(opts.timeout_seconds);
-    match rt.block_on(async { tokio::time::timeout(timeout, execute_demo(opts.port, stdout)).await }) {
+    match rt
+        .block_on(async { tokio::time::timeout(timeout, execute_demo(opts.port, stdout)).await })
+    {
         Ok(Ok(())) => {
             let _ = writeln!(stdout, "Result: PASS");
             0
@@ -87,7 +85,11 @@ pub fn run_demo<W1: Write, W2: Write>(
             1
         }
         Err(_) => {
-            let _ = writeln!(stderr, "Demo failed: timed out after {:.1}s", opts.timeout_seconds);
+            let _ = writeln!(
+                stderr,
+                "Demo failed: timed out after {:.1}s",
+                opts.timeout_seconds
+            );
             let _ = writeln!(stdout, "Result: FAIL");
             1
         }
@@ -227,7 +229,47 @@ async fn execute_demo<W: Write>(port: u16, stdout: &mut W) -> Result<(), String>
     }
     let _ = writeln!(stdout, "[2/7] GET /ready -> 200 OK");
 
-    let token = mint_ephemeral_demo_token(secret.as_slice())?;
+    let ws_res = run_demo_ws_steps(addr, secret.as_slice(), stdout).await;
+    if let Err(err) = ws_res {
+        shutdown.trigger();
+        let _ = server_task.await;
+        return Err(err);
+    }
+
+    // Step 7: Graceful shutdown + zero residual leases/calls verification
+    shutdown.trigger();
+    let outcome = server_task
+        .await
+        .map_err(|_| "server task panicked".to_owned())?
+        .map_err(|e| format!("server error: {e}"))?;
+
+    match outcome {
+        ShutdownOutcome::Clean { report, .. } => {
+            if report.active_leases_remaining != 0
+                || report.unresolved_connections != 0
+                || active_calls.len().unwrap_or(1) != 0
+            {
+                return Err("residual active leases or calls after clean shutdown".to_owned());
+            }
+            let _ = writeln!(
+                stdout,
+                "[7/7] Graceful shutdown -> Clean (active_leases=0, active_calls=0)"
+            );
+            Ok(())
+        }
+        ShutdownOutcome::Unresolved { .. } => {
+            Err("shutdown ended with unresolved resources".to_owned())
+        }
+        ShutdownOutcome::DrainFailed { reason } => Err(format!("drain failed: {reason}")),
+    }
+}
+
+async fn run_demo_ws_steps<W: Write>(
+    addr: std::net::SocketAddr,
+    secret: &[u8],
+    stdout: &mut W,
+) -> Result<(), String> {
+    let token = mint_ephemeral_demo_token(secret)?;
     let ws_url = format!("ws://{addr}/ws/synthetic/v1");
     let req = Request::builder()
         .uri(&ws_url)
@@ -291,33 +333,7 @@ async fn execute_demo<W: Write>(port: u16, stdout: &mut W) -> Result<(), String>
     let _ = ws.close(None).await;
     drop(ws);
     let _ = writeln!(stdout, "[6/7] call.end -> call.ended");
-
-    // Step 7: Graceful shutdown + zero residual leases/calls verification
-    shutdown.trigger();
-    let outcome = server_task
-        .await
-        .map_err(|_| "server task panicked".to_owned())?
-        .map_err(|e| format!("server error: {e}"))?;
-
-    match outcome {
-        ShutdownOutcome::Clean { report, .. } => {
-            if report.active_leases_remaining != 0
-                || report.unresolved_connections != 0
-                || active_calls.len().unwrap_or(1) != 0
-            {
-                return Err("residual active leases or calls after clean shutdown".to_owned());
-            }
-            let _ = writeln!(
-                stdout,
-                "[7/7] Graceful shutdown -> Clean (active_leases=0, active_calls=0)"
-            );
-            Ok(())
-        }
-        ShutdownOutcome::Unresolved { .. } => {
-            Err("shutdown ended with unresolved resources".to_owned())
-        }
-        ShutdownOutcome::DrainFailed { reason } => Err(format!("drain failed: {reason}")),
-    }
+    Ok(())
 }
 
 async fn recv_json<S>(ws: &mut tokio_tungstenite::WebSocketStream<S>) -> Result<Value, String>

@@ -97,7 +97,8 @@ fn check_config_precedence_and_validation() {
 
 #[test]
 fn serve_rejects_non_loopback_and_missing_or_short_synthetic_key() {
-    let (code_wild, _, err_wild) = run_with_env(&["serve", "--host", "0.0.0.0", "--port", "8080"], &[]);
+    let (code_wild, _, err_wild) =
+        run_with_env(&["serve", "--host", "0.0.0.0", "--port", "8080"], &[]);
     assert_eq!(code_wild, 1);
     assert!(err_wild.contains("Bind validation error:"));
 
@@ -108,8 +109,7 @@ fn serve_rejects_non_loopback_and_missing_or_short_synthetic_key() {
     assert_eq!(code_port, 1);
 
     // Missing key for synthetic ingress fails closed
-    let (code_nokey, _, err_nokey) =
-        run_with_env(&["serve", "--ingress-mode", "synthetic"], &[]);
+    let (code_nokey, _, err_nokey) = run_with_env(&["serve", "--ingress-mode", "synthetic"], &[]);
     assert_eq!(code_nokey, 1);
     assert!(err_nokey.contains(ENV_SYNTHETIC_KEY));
 
