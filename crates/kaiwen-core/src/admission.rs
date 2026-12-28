@@ -558,6 +558,74 @@ impl fmt::Debug for PrincipalAdmissionLease {
     }
 }
 
+#[cfg(feature = "experimental-ffi-admission")]
+/// Opaque capacity lease handle strictly for the isolated experimental FFI admission pilot.
+///
+/// # Security Authority Invariant
+/// This type intentionally does **not** hold, construct, or expose
+/// [`VerifiedConnectionContext`] or [`VerifiedPrincipalContext`], ensuring that
+/// enabling `experimental-ffi-admission` (including under Cargo workspace feature
+/// unification) can never forge verified identity authority.
+#[doc(hidden)]
+pub struct FfiPilotLease {
+    inner: Arc<AdmissionInner>,
+    connection_id: ConnectionId,
+    token: LeaseToken,
+    released: AtomicBool,
+}
+
+#[cfg(feature = "experimental-ffi-admission")]
+impl FfiPilotLease {
+    /// Return the monotonic reservation identity bound to the issuing controller and lease token.
+    #[must_use]
+    pub fn reservation_id(&self) -> LeaseReservationId {
+        LeaseReservationId::new(self.inner.controller_id, self.token)
+    }
+
+    /// Return the raw monotonic per-controller lease token.
+    #[must_use]
+    pub fn token_raw(&self) -> u64 {
+        self.token.0
+    }
+
+    /// Return whether this lease reservation is currently active in the issuing controller.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if the controller mutex is poisoned.
+    pub fn is_active(&self) -> Result<bool, CoreError> {
+        if self.released.load(Ordering::Acquire) {
+            return Ok(false);
+        }
+        self.inner.is_token_active(&self.connection_id, self.token)
+    }
+
+    /// Explicitly release this pilot lease once (idempotent).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if the controller mutex is poisoned.
+    pub fn release(&self) -> Result<bool, CoreError> {
+        self.inner
+            .release_by_token(&self.connection_id, self.token, &self.released)
+    }
+}
+
+#[cfg(feature = "experimental-ffi-admission")]
+impl Drop for FfiPilotLease {
+    fn drop(&mut self) {
+        self.inner
+            .release_on_drop(&self.connection_id, self.token, &self.released);
+    }
+}
+
+#[cfg(feature = "experimental-ffi-admission")]
+impl fmt::Debug for FfiPilotLease {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiPilotLease")
+            .field("released", &self.released.load(Ordering::Acquire))
+            .finish_non_exhaustive()
+    }
+}
+
 /// Process-local, tenant-scoped, thread-safe connection admission controller (`GW1.3-A`).
 ///
 /// Shares a single capacity pool across call-scoped (`VerifiedConnectionContext`) and
@@ -700,6 +768,58 @@ impl AdmissionController {
             });
         }
         lease.release()
+    }
+
+    /// Narrowly scoped experimental FFI admission acquisition returning an opaque [`FfiPilotLease`]
+    /// without constructing or exposing [`VerifiedConnectionContext`].
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DuplicateConnectionAdmission`], [`CoreError::GlobalCapacityExceeded`],
+    /// [`CoreError::TenantCapacityExceeded`], [`CoreError::InvalidLease`], or
+    /// [`CoreError::AdmissionStatePoisoned`].
+    #[cfg(feature = "experimental-ffi-admission")]
+    #[doc(hidden)]
+    pub fn acquire_for_ffi_pilot(
+        &self,
+        connection_id: ConnectionId,
+        tenant_id: &TenantId,
+    ) -> Result<FfiPilotLease, CoreError> {
+        let token = self.inner.try_acquire(&connection_id, tenant_id)?;
+        Ok(FfiPilotLease {
+            inner: Arc::clone(&self.inner),
+            connection_id,
+            token,
+            released: AtomicBool::new(false),
+        })
+    }
+
+    /// Explicitly release an [`FfiPilotLease`] through its issuing controller.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::InvalidLease`] if the lease belongs to a different controller, or
+    /// [`CoreError::AdmissionStatePoisoned`] if the controller lock is poisoned.
+    #[cfg(feature = "experimental-ffi-admission")]
+    #[doc(hidden)]
+    pub fn release_ffi_pilot_lease(&self, lease: &FfiPilotLease) -> Result<bool, CoreError> {
+        if !Arc::ptr_eq(&self.inner, &lease.inner) {
+            return Err(CoreError::InvalidLease {
+                reason: "cannot release a lease issued by a different AdmissionController",
+            });
+        }
+        lease.release()
+    }
+
+    /// Check whether an [`FfiPilotLease`] is currently active in this controller.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::AdmissionStatePoisoned`] if the controller lock is poisoned.
+    #[cfg(feature = "experimental-ffi-admission")]
+    #[doc(hidden)]
+    pub fn is_active_ffi_pilot_lease(&self, lease: &FfiPilotLease) -> Result<bool, CoreError> {
+        if !Arc::ptr_eq(&self.inner, &lease.inner) {
+            return Ok(false);
+        }
+        lease.is_active()
     }
 
     /// Return an immutable snapshot of current capacity accounting.
