@@ -50,9 +50,11 @@ use tokio::task::JoinSet;
 
 use crate::bind::LoopbackBindTarget;
 use crate::error::TransportError;
+use crate::events_protocol::EVENTS_WS_PATH;
 use crate::handshake::SYNTHETIC_WS_PATH;
 use crate::http::{handle_http_request, has_websocket_upgrade_header, GatewayHttpState};
 use crate::limits::DEFAULT_MAX_HANDSHAKE_HEADERS;
+use crate::media_protocol::SYNTHETIC_MEDIA_WS_PATH;
 use crate::ws::{SignalFlag, SocketDropTracker, TrackedTcpStream};
 
 /// Default bounded grace window for in-flight HTTP/1.1 connections after shutdown is triggered.
@@ -471,10 +473,20 @@ fn spawn_http_connection(
         let trk = Arc::clone(&req_tracker);
         let abt = Arc::clone(&req_abort);
         async move {
+            let path = req.uri().path();
+            if path == EVENTS_WS_PATH {
+                if let Some(ingress) = st.events_ws_ingress() {
+                    let resp = ingress.handle_upgrade_request(req, st.coordinator(), &trk, &abt);
+                    return Ok::<_, Infallible>(resp);
+                }
+            } else if path == SYNTHETIC_MEDIA_WS_PATH {
+                if let Some(ingress) = st.media_ws_ingress() {
+                    let resp = ingress.handle_upgrade_request(req, st.coordinator(), &trk, &abt);
+                    return Ok::<_, Infallible>(resp);
+                }
+            }
             if let Some(ingress) = st.synthetic_ws_ingress() {
-                if has_websocket_upgrade_header(req.headers())
-                    || req.uri().path() == SYNTHETIC_WS_PATH
-                {
+                if has_websocket_upgrade_header(req.headers()) || path == SYNTHETIC_WS_PATH {
                     let resp = ingress
                         .handle_upgrade_request(req, st.coordinator(), trk, abt)
                         .await;
@@ -497,7 +509,7 @@ fn spawn_http_connection(
         .header_read_timeout(DEFAULT_HTTP_HEADER_READ_TIMEOUT)
         .max_headers(max_headers);
 
-    if state.synthetic_ws_ingress().is_some() {
+    if state.has_any_ws_ingress() {
         let conn = builder.serve_connection(io, service).with_upgrades();
         let shut = Arc::clone(&upgradeable.shutdown);
         let active = Arc::clone(&upgradeable.active);
@@ -594,6 +606,7 @@ async fn finalize_shutdown(
     .await
 }
 
+#[allow(clippy::too_many_lines)]
 async fn finalize_shutdown_with_runner<F>(
     state: &Arc<GatewayHttpState>,
     graceful: GracefulShutdown,
@@ -638,6 +651,12 @@ where
     if let Some(ingress) = state.synthetic_ws_ingress() {
         ingress.notify_shutdown();
     }
+    if let Some(ingress) = state.events_ws_ingress() {
+        ingress.notify_shutdown();
+    }
+    if let Some(ingress) = state.media_ws_ingress() {
+        ingress.notify_shutdown();
+    }
     let drain_task = spawn_finish(pending_drain);
 
     // 3. Bounded HTTP graceful teardown + explicit abort reconciliation (P2-A).
@@ -655,13 +674,28 @@ where
 
     // 5. Verify zero remaining in-flight blocking auth/admission ops, blocking teardown ops,
     //    or live WebSocket tasks before allowing `ShutdownOutcome::Clean`.
-    let (rem_auth, rem_teardown, rem_ws) = if let Some(ingress) = state.synthetic_ws_ingress() {
+    let (rem_auth, rem_teardown, rem_ws_syn) = if let Some(ingress) = state.synthetic_ws_ingress() {
         ingress
             .wait_for_in_flight_work(http_abort_reconcile_timeout)
             .await
     } else {
         (0, 0, 0)
     };
+    let rem_ws_events = if let Some(ingress) = state.events_ws_ingress() {
+        ingress
+            .wait_sessions_finished_timeout(http_abort_reconcile_timeout)
+            .await
+    } else {
+        0
+    };
+    let rem_ws_media = if let Some(ingress) = state.media_ws_ingress() {
+        ingress
+            .wait_sessions_finished_timeout(http_abort_reconcile_timeout)
+            .await
+    } else {
+        0
+    };
+    let rem_ws = rem_ws_syn + rem_ws_events + rem_ws_media;
 
     if http_teardown.tasks_unreconciled > 0 {
         state.mark_shutdown_failed();
@@ -677,9 +711,9 @@ where
         };
     }
 
-    // 6. Verify transport resource inventories (active calls + HTTP/handshake permits) match
-    //    a truly clean shutdown before publishing `ShutdownOutcome::Clean`.
-    let transport_clean = state.synthetic_ws_ingress().is_none_or(|ingress| {
+    // 6. Verify transport resource inventories (active calls + HTTP/handshake permits + events
+    //    queue budget) match a truly clean shutdown before publishing `ShutdownOutcome::Clean`.
+    let synthetic_clean = state.synthetic_ws_ingress().is_none_or(|ingress| {
         let limits = ingress.policy().limits;
         ingress.active_calls().len() == Ok(0)
             && ingress.available_http_connection_permits() == limits.max_concurrent_http_connections
@@ -688,6 +722,13 @@ where
             && ingress.available_teardown_operation_permits()
                 == limits.max_concurrent_auth_operations
     });
+    let events_clean = state
+        .events_ws_ingress()
+        .is_none_or(|ingress| ingress.global_budget().used_bytes() == 0);
+    let media_clean = state
+        .media_ws_ingress()
+        .is_none_or(|ingress| ingress.active_calls().len() == Ok(0));
+    let transport_clean = synthetic_clean && events_clean && media_clean;
 
     match drain_join {
         Ok(Ok(report)) => {
