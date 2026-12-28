@@ -20,6 +20,7 @@
 mod admission;
 mod draining;
 mod registry;
+mod runtime;
 mod supervisor;
 
 use std::collections::BTreeMap;
@@ -534,6 +535,7 @@ fn _kaiwen_gateway_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     registry::register_registry_module(m)?;
     supervisor::register_supervisor_module(m)?;
     draining::register_draining_module(m)?;
+    runtime::register_runtime_module(m)?;
     let _ = (IngressMode::Disabled, EventsIngressMode::Disabled);
     Ok(())
 }
