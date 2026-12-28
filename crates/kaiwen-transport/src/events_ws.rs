@@ -61,10 +61,45 @@ pub struct BroadcastEvent {
     pub envelope: Value,
 }
 
+/// RAII per-tenant subscription handle that atomically evicts empty tenant channels on `Drop`
+/// (`WP-13`), preventing unbounded broker metadata retention under unique-tenant churn.
+pub struct TenantSubscription {
+    tenant_id: String,
+    channels: Arc<Mutex<HashMap<String, broadcast::Sender<BroadcastEvent>>>>,
+    rx: Option<broadcast::Receiver<BroadcastEvent>>,
+}
+
+impl TenantSubscription {
+    /// Receive the next tenant-scoped broadcast event.
+    ///
+    /// # Errors
+    /// Propagates [`broadcast::error::RecvError`] (`Lagged` or `Closed`).
+    pub async fn recv(&mut self) -> Result<BroadcastEvent, broadcast::error::RecvError> {
+        match self.rx.as_mut() {
+            Some(rx) => rx.recv().await,
+            None => Err(broadcast::error::RecvError::Closed),
+        }
+    }
+}
+
+impl Drop for TenantSubscription {
+    fn drop(&mut self) {
+        if let Ok(mut guard) = self.channels.lock() {
+            drop(self.rx.take());
+            if let Some(tx) = guard.get(&self.tenant_id) {
+                if tx.receiver_count() == 0 {
+                    guard.remove(&self.tenant_id);
+                }
+            }
+        }
+    }
+}
+
 /// Process-local per-tenant isolated in-memory event bus for live `/ws/events/v1` sessions.
 ///
 /// Each tenant owns its own bounded `broadcast::Sender` so bursts in Tenant A cannot cause
-/// `RecvError::Lagged` or disconnects in Tenant B.
+/// `RecvError::Lagged` or disconnects in Tenant B. Empty tenant channels are evicted atomically
+/// when the last [`TenantSubscription`] for that tenant drops (`WP-13`).
 #[derive(Clone)]
 pub struct InMemoryEventsBroker {
     capacity: usize,
@@ -79,6 +114,12 @@ impl InMemoryEventsBroker {
             capacity: capacity.max(16),
             channels: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    /// Number of currently tracked non-empty tenant broadcast channels (`0` when all subscribers drop).
+    #[must_use]
+    pub fn active_tenant_channels(&self) -> usize {
+        self.channels.lock().map_or(0, |g| g.len())
     }
 
     /// Publish an event strictly to subscribers of `tenant_id`.
@@ -107,17 +148,23 @@ impl InMemoryEventsBroker {
         tx.send(evt).unwrap_or(0)
     }
 
-    /// Subscribe strictly to the broadcast channel for `tenant_id`.
+    /// Subscribe strictly to the broadcast channel for `tenant_id`, returning an RAII
+    /// [`TenantSubscription`] that evicts the channel when the last subscriber disconnects.
     #[must_use]
-    pub fn subscribe_tenant(&self, tenant_id: &str) -> broadcast::Receiver<BroadcastEvent> {
-        let Ok(mut guard) = self.channels.lock() else {
-            let (_, rx) = broadcast::channel(16);
-            return rx;
+    pub fn subscribe_tenant(&self, tenant_id: &str) -> TenantSubscription {
+        let rx = if let Ok(mut guard) = self.channels.lock() {
+            let tx = guard
+                .entry(tenant_id.to_owned())
+                .or_insert_with(|| broadcast::channel(self.capacity).0);
+            tx.subscribe()
+        } else {
+            broadcast::channel(16).1
         };
-        let tx = guard
-            .entry(tenant_id.to_owned())
-            .or_insert_with(|| broadcast::channel(self.capacity).0);
-        tx.subscribe()
+        TenantSubscription {
+            tenant_id: tenant_id.to_owned(),
+            channels: Arc::clone(&self.channels),
+            rx: Some(rx),
+        }
     }
 }
 
@@ -506,7 +553,7 @@ async fn run_events_session<S>(
     tenant_id: String,
     principal_id: String,
     allowed_scopes: Vec<String>,
-    mut broker_rx: broadcast::Receiver<BroadcastEvent>,
+    mut broker_rx: TenantSubscription,
     global_budget: Arc<GlobalEventsQueueBudget>,
     shutdown_flag: Arc<SignalFlag>,
     idle_timeout: Duration,
@@ -530,10 +577,10 @@ where
         return TerminalReason::Normal;
     }
 
-    loop {
-        let idle = tokio::time::sleep(idle_timeout);
-        tokio::pin!(idle);
+    let idle = tokio::time::sleep(idle_timeout);
+    tokio::pin!(idle);
 
+    loop {
         tokio::select! {
             () = shutdown_flag.wait() => {
                 let _ = send_close(ws, 1000, "Server shutting down").await;
@@ -580,6 +627,7 @@ where
                 let Some(Ok(msg)) = frame_opt else {
                     return TerminalReason::Normal;
                 };
+                idle.as_mut().reset(tokio::time::Instant::now() + idle_timeout);
                 match msg {
                     Message::Text(txt) => {
                         let act = sm.handle_client_frame(txt.as_bytes(), now_unix_secs(), |_, _, _| true);
