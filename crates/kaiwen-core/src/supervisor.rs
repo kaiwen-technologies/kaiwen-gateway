@@ -2057,20 +2057,26 @@ impl fmt::Debug for FfiPilotWorkerToken {
 fn build_ffi_pilot_inner(
     lease: FfiPilotLease,
     policy: LifecyclePolicy,
-) -> Result<Arc<SupervisorInner>, CoreError> {
+    coordinator_draining: Option<Arc<AtomicBool>>,
+) -> Result<(ConnectionId, Arc<SupervisorInner>), CoreError> {
     if !lease.verify_active_in_controller()? {
         return Err(CoreError::InvalidLease {
             reason: "cannot construct FFI pilot supervisor from a released or stale lease",
         });
     }
+    let connection_id = lease.connection_id().clone();
     let mut sm = ConnectionLifecycleStateMachine::new();
     sm.transition(ConnectionState::Authenticating)?;
     sm.transition(ConnectionState::Admitted)?;
-    Ok(Arc::new(SupervisorInner::new(
-        policy,
-        sm,
-        Some(ManagedLease::FfiPilot(lease)),
-    )))
+    Ok((
+        connection_id,
+        Arc::new(SupervisorInner::new_with_drain_flag(
+            policy,
+            sm,
+            Some(ManagedLease::FfiPilot(lease)),
+            coordinator_draining,
+        )),
+    ))
 }
 
 #[cfg(feature = "experimental-ffi-supervisor")]
@@ -2082,6 +2088,15 @@ impl SupervisorInner {
             .map_err(|_| CoreError::ConnectionLifecycle {
                 reason: "supervisor state lock is poisoned",
             })?;
+        // Gate G: reject worker registration immediately once coordinator enters Draining,
+        // even during grace_period before Phase 2a cancellation fan-out.
+        if self
+            .coordinator_draining
+            .as_ref()
+            .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            return Err(CoreError::InstanceDraining);
+        }
         let current = guard.lifecycle.state();
         if !matches!(current, ConnectionState::Admitted | ConnectionState::Active) {
             return Err(CoreError::ConnectionLifecycle {
@@ -2388,6 +2403,45 @@ impl SupervisorInner {
     }
 }
 
+/// Crate-internal handle linking an [`FfiPilotConnectionSupervisor`] /
+/// [`FfiPilotPrincipalSupervisor`] into [`crate::draining::InstanceDrainCoordinator`] (`GW2.9`).
+#[cfg(feature = "experimental-ffi-drain")]
+#[derive(Clone)]
+pub(crate) struct FfiManagedHandle {
+    connection_id: ConnectionId,
+    inner: Arc<SupervisorInner>,
+}
+
+#[cfg(feature = "experimental-ffi-drain")]
+impl FfiManagedHandle {
+    pub(crate) fn connection_id(&self) -> &ConnectionId {
+        &self.connection_id
+    }
+
+    pub(crate) fn request_cancellation(&self) {
+        self.inner.cancellation.cancel();
+    }
+
+    pub(crate) fn close(&self, reason: TerminalReason) -> Result<ConnectionOutcome, CoreError> {
+        self.inner.ffi_close(reason)
+    }
+
+    pub(crate) fn wait_closed_timeout(
+        &self,
+        timeout: Duration,
+    ) -> Result<Option<ConnectionOutcome>, CoreError> {
+        self.inner.wait_closed_timeout(timeout)
+    }
+
+    pub(crate) fn outcome(&self) -> Result<Option<ConnectionOutcome>, CoreError> {
+        self.inner.outcome()
+    }
+
+    pub(crate) fn accounting(&self) -> Result<ResourceAccountingSnapshot, CoreError> {
+        self.inner.accounting()
+    }
+}
+
 /// Narrowly scoped callback-free call supervisor for the isolated experimental FFI pilot (`GW2.8`).
 ///
 /// # Security Authority Invariant
@@ -2396,6 +2450,7 @@ impl SupervisorInner {
 #[cfg(feature = "experimental-ffi-supervisor")]
 #[doc(hidden)]
 pub struct FfiPilotConnectionSupervisor {
+    connection_id: ConnectionId,
     inner: Arc<SupervisorInner>,
 }
 
@@ -2409,9 +2464,43 @@ impl FfiPilotConnectionSupervisor {
         lease: FfiPilotLease,
         policy: LifecyclePolicy,
     ) -> Result<Self, CoreError> {
+        let (connection_id, inner) = build_ffi_pilot_inner(lease, policy, None)?;
         Ok(Self {
-            inner: build_ffi_pilot_inner(lease, policy)?,
+            connection_id,
+            inner,
         })
+    }
+
+    #[cfg(feature = "experimental-ffi-drain")]
+    pub(crate) fn from_admitted_lease_with_drain_flag(
+        lease: FfiPilotLease,
+        policy: LifecyclePolicy,
+        coordinator_draining: Arc<AtomicBool>,
+    ) -> Result<Self, CoreError> {
+        let (connection_id, inner) =
+            build_ffi_pilot_inner(lease, policy, Some(coordinator_draining))?;
+        Ok(Self {
+            connection_id,
+            inner,
+        })
+    }
+
+    #[cfg(feature = "experimental-ffi-drain")]
+    pub(crate) fn connection_id(&self) -> &ConnectionId {
+        &self.connection_id
+    }
+
+    #[cfg(feature = "experimental-ffi-drain")]
+    pub(crate) fn managed_handle(&self) -> FfiManagedHandle {
+        FfiManagedHandle {
+            connection_id: self.connection_id.clone(),
+            inner: Arc::clone(&self.inner),
+        }
+    }
+
+    #[cfg(feature = "experimental-ffi-drain")]
+    pub(crate) fn matches_handle(&self, other: &FfiManagedHandle) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
     }
 
     /// Register a supervised worker and return its single-ownership completion token.
@@ -2522,6 +2611,7 @@ impl fmt::Debug for FfiPilotConnectionSupervisor {
 #[cfg(feature = "experimental-ffi-supervisor")]
 #[doc(hidden)]
 pub struct FfiPilotPrincipalSupervisor {
+    connection_id: ConnectionId,
     inner: Arc<SupervisorInner>,
 }
 
@@ -2535,9 +2625,43 @@ impl FfiPilotPrincipalSupervisor {
         lease: FfiPilotLease,
         policy: LifecyclePolicy,
     ) -> Result<Self, CoreError> {
+        let (connection_id, inner) = build_ffi_pilot_inner(lease, policy, None)?;
         Ok(Self {
-            inner: build_ffi_pilot_inner(lease, policy)?,
+            connection_id,
+            inner,
         })
+    }
+
+    #[cfg(feature = "experimental-ffi-drain")]
+    pub(crate) fn from_admitted_lease_with_drain_flag(
+        lease: FfiPilotLease,
+        policy: LifecyclePolicy,
+        coordinator_draining: Arc<AtomicBool>,
+    ) -> Result<Self, CoreError> {
+        let (connection_id, inner) =
+            build_ffi_pilot_inner(lease, policy, Some(coordinator_draining))?;
+        Ok(Self {
+            connection_id,
+            inner,
+        })
+    }
+
+    #[cfg(feature = "experimental-ffi-drain")]
+    pub(crate) fn connection_id(&self) -> &ConnectionId {
+        &self.connection_id
+    }
+
+    #[cfg(feature = "experimental-ffi-drain")]
+    pub(crate) fn managed_handle(&self) -> FfiManagedHandle {
+        FfiManagedHandle {
+            connection_id: self.connection_id.clone(),
+            inner: Arc::clone(&self.inner),
+        }
+    }
+
+    #[cfg(feature = "experimental-ffi-drain")]
+    pub(crate) fn matches_handle(&self, other: &FfiManagedHandle) -> bool {
+        Arc::ptr_eq(&self.inner, &other.inner)
     }
 
     /// Register a supervised worker and return its single-ownership completion token.

@@ -51,7 +51,7 @@ struct NativeAdmissionState {
     bridge: Mutex<BridgeState>,
 }
 
-fn admission_error_to_py(err: CoreError) -> PyErr {
+pub(crate) fn admission_error_to_py(err: CoreError) -> PyErr {
     match err {
         CoreError::Configuration {
             field_name,
@@ -79,7 +79,10 @@ fn admission_error_to_py(err: CoreError) -> PyErr {
     }
 }
 
-fn extract_positive_usize_arg(obj: &Bound<'_, PyAny>, field_name: &'static str) -> PyResult<usize> {
+pub(crate) fn extract_positive_usize_arg(
+    obj: &Bound<'_, PyAny>,
+    field_name: &'static str,
+) -> PyResult<usize> {
     if obj.is_instance_of::<PyBool>() || !obj.is_instance_of::<PyInt>() {
         return Err(NativeValidationError::new_err((
             "Configuration",
@@ -105,7 +108,7 @@ fn extract_positive_usize_arg(obj: &Bound<'_, PyAny>, field_name: &'static str) 
     Ok(val as usize)
 }
 
-fn extract_canonical_connection_id(obj: &Bound<'_, PyAny>) -> PyResult<ConnectionId> {
+pub(crate) fn extract_canonical_connection_id(obj: &Bound<'_, PyAny>) -> PyResult<ConnectionId> {
     let raw = extract_bounded_str(
         obj,
         MAX_IDENTITY_LENGTH,
@@ -118,7 +121,7 @@ fn extract_canonical_connection_id(obj: &Bound<'_, PyAny>) -> PyResult<Connectio
     ConnectionId::new(raw).map_err(admission_error_to_py)
 }
 
-fn extract_canonical_tenant_id(obj: &Bound<'_, PyAny>) -> PyResult<TenantId> {
+pub(crate) fn extract_canonical_tenant_id(obj: &Bound<'_, PyAny>) -> PyResult<TenantId> {
     let raw = extract_bounded_str(
         obj,
         MAX_IDENTITY_LENGTH,

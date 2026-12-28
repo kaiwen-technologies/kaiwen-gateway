@@ -18,6 +18,7 @@
 #![warn(missing_docs)]
 
 mod admission;
+mod draining;
 mod registry;
 mod supervisor;
 
@@ -532,6 +533,7 @@ fn _kaiwen_gateway_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     admission::register_admission_module(m)?;
     registry::register_registry_module(m)?;
     supervisor::register_supervisor_module(m)?;
+    draining::register_draining_module(m)?;
     let _ = (IngressMode::Disabled, EventsIngressMode::Disabled);
     Ok(())
 }
