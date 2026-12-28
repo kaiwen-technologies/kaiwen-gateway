@@ -10,6 +10,16 @@ description = "Experimental GW2.1/GW2.2-A loopback HTTP health/readiness, proces
 [lints]
 workspace = true
 
+[features]
+default = []
+tls-rustls = ["dep:rustls", "dep:rustls-pki-types", "dep:tokio-rustls"]
+tls-rustls-pq = [
+    "tls-rustls",
+    "rustls/aws_lc_rs",
+    "rustls/prefer-post-quantum",
+    "tokio-rustls/aws_lc_rs",
+]
+
 [dependencies]
 base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bytes = "1.12.2"
@@ -20,13 +30,17 @@ http-body-util = "0.1.5"
 hyper = { version = "1.13.1", features = ["http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["http1", "server-graceful", "tokio"] }
 kaiwen-core = { path = "../kaiwen-core", version = "=0.1.0-alpha.0" }
+rustls = { version = "0.23.49", default-features = false, features = ["ring", "std"], optional = true }
+rustls-pki-types = { version = "1.16.0", default-features = false, features = ["std"], optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha1 = { version = "0.11.0", default-features = false }
 sha2 = { version = "0.11.3", default-features = false, features = ["zeroize"] }
 tokio = { version = "1.54.2", features = ["macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring"], optional = true }
 tokio-tungstenite = { version = "0.30.0", default-features = false }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["crypto", "ring"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
