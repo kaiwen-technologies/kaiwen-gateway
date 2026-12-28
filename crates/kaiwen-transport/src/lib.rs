@@ -20,5 +20,7 @@ pub mod limits;
 pub mod protocol;
 pub mod replay;
 pub mod server;
+#[cfg(feature = "tls-rustls")]
+pub mod tls;
 pub mod tokens;
 pub mod ws;
