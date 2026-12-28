@@ -739,7 +739,7 @@ async fn wait_for_shutdown_signal() {
         let mut sigterm = signal(SignalKind::terminate()).ok();
         tokio::select! {
             _ = tokio::signal::ctrl_c() => {}
-            _ = async {
+            () = async {
                 if let Some(ref mut s) = sigterm {
                     s.recv().await;
                 } else {
