@@ -387,6 +387,18 @@ class NativeGatewayRuntime:
             dropped_historical_failure_summaries=int(dropped),
         )
 
+    def coherent_snapshot_fast(self) -> Any:
+        """Return an owned, immutable frozen native snapshot (`_NativeCoherentSnapshot`).
+
+        Avoids nested Python dataclass reconstruction on hot observability paths while
+        preserving full snapshot immutability, survival after runtime drain/destruction,
+        structural equality, and secret-safe ``__repr__``.
+        """
+        try:
+            return self._native.coherent_snapshot_fast()
+        except Exception as exc:
+            raise _translate_runtime_error(exc) from None
+
     def historical_failure_summaries(self) -> tuple[HistoricalFailureSummary, ...]:
         try:
             items = self._native.historical_failure_summaries()

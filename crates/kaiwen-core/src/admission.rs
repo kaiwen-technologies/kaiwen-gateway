@@ -866,6 +866,35 @@ impl AdmissionController {
         })
     }
 
+    /// Return both [`AdmissionSnapshot`] and quarantined connection count under a single `L2`
+    /// mutex acquisition (eliminates redundant lock acquisition and torn reads).
+    pub(crate) fn snapshot_with_quarantined(
+        &self,
+    ) -> Result<(AdmissionSnapshot, usize), CoreError> {
+        let guard = self
+            .inner
+            .state
+            .lock()
+            .map_err(|_| CoreError::AdmissionStatePoisoned)?;
+        let active_connections = guard.active_leases.len();
+        let quarantined = guard
+            .active_leases
+            .values()
+            .filter(|entry| entry.quarantined)
+            .count();
+        let snapshot = AdmissionSnapshot {
+            active_connections,
+            available_capacity: self
+                .inner
+                .max_concurrent_connections
+                .saturating_sub(active_connections),
+            max_concurrent_connections: self.inner.max_concurrent_connections,
+            max_connections_per_tenant: self.inner.max_connections_per_tenant,
+            active_tenants: guard.tenant_counts.len(),
+        };
+        Ok((snapshot, quarantined))
+    }
+
     /// Return the active connection count for a specific canonical `TenantId`.
     ///
     /// # Errors

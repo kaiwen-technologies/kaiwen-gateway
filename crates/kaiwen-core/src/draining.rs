@@ -1891,9 +1891,8 @@ impl InstanceDrainCoordinator {
             self.emit_telemetry(ev);
         }
 
-        // Read L2 and L3 strictly outside L1.
-        let admission = self.controller.snapshot()?;
-        let quarantined_connections = self.controller.quarantined_connections()?;
+        // Read L2 and L3 strictly outside L1 (single L2 lock via snapshot_with_quarantined).
+        let (admission, quarantined_connections) = self.controller.snapshot_with_quarantined()?;
         let unresolved_connections = supervisors
             .iter()
             .filter(|s| s.is_live_unresolved(drain_state))
@@ -1995,6 +1994,23 @@ impl fmt::Debug for FfiPilotPendingDrain {
         f.debug_struct("FfiPilotPendingDrain")
             .finish_non_exhaustive()
     }
+}
+
+/// Owned, `Copy`, tear-free coordinator observability snapshot (`WP-11`).
+///
+/// Captured using exactly one `L1` and one `L2` lock acquisition (eliminating 9 redundant lock
+/// acquisitions and preventing torn reads across readiness, admission, telemetry, and retirement
+/// counters).
+#[cfg(feature = "experimental-ffi-drain")]
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CoherentCoordinatorSnapshot {
+    /// Readiness derived atomically from `(drain_state, available_capacity)`.
+    pub readiness: ReadinessStatus,
+    /// Full bounded-cardinality Core telemetry snapshot (`G17` + ADR-0014).
+    pub telemetry: CoreTelemetrySnapshot,
+    /// Cumulative cleanly closed retired supervisor count.
+    pub retired_closed_connections: u64,
 }
 
 /// Narrowly scoped callback-free `InstanceDrainCoordinator` for the isolated experimental FFI
@@ -2302,6 +2318,140 @@ impl FfiPilotDrainCoordinator {
     /// Returns [`CoreError::DrainFailed`] or [`CoreError::AdmissionStatePoisoned`].
     pub fn telemetry_snapshot(&self) -> Result<CoreTelemetrySnapshot, CoreError> {
         self.inner.telemetry_snapshot()
+    }
+
+    /// Tear-free coherent snapshot captured in exactly one `L1` + one `L2` lock acquisition (`WP-11`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::DrainFailed`] or [`CoreError::AdmissionStatePoisoned`].
+    #[allow(clippy::too_many_lines)]
+    pub fn coherent_snapshot(&self) -> Result<CoherentCoordinatorSnapshot, CoreError> {
+        let (
+            drain_state,
+            managed_supervisors,
+            retired_closed_connections,
+            supervisors,
+            counters_snapshot,
+            pending_events,
+        ) = {
+            let mut guard = self
+                .inner
+                .state
+                .lock()
+                .map_err(|_| CoreError::DrainFailed {
+                    reason: "coordinator state lock is poisoned",
+                })?;
+            let mut events = Vec::new();
+            {
+                let DrainCoordinatorState {
+                    supervisors,
+                    counters,
+                    ..
+                } = &mut *guard;
+                for entry in supervisors.values_mut() {
+                    if !entry.telemetry_recorded {
+                        if let Ok(Some(outcome)) = entry.supervisor.outcome() {
+                            record_terminal_outcome(counters, &outcome);
+                            entry.telemetry_recorded = true;
+                            events.push(TelemetryEvent::ConnectionTerminated {
+                                state: outcome.state(),
+                                reason: outcome.reason(),
+                                confirmation: outcome.termination_confirmation(),
+                            });
+                        }
+                    }
+                }
+            }
+            let sups: Vec<ManagedSupervisor> = guard
+                .supervisors
+                .values()
+                .map(|e| e.supervisor.clone())
+                .collect();
+            let c = &guard.counters;
+            let copied = (
+                c.admissions_accepted,
+                c.admissions_rejected_duplicate,
+                c.admissions_rejected_global_limit,
+                c.admissions_rejected_tenant_limit,
+                c.admissions_rejected_draining,
+                c.admissions_failed_poisoned,
+                c.closed_total,
+                c.failed_total,
+                c.rejected_total,
+                c.confirmed_clean_total,
+                c.unverified_termination_total,
+                c.quarantined_recovered_total,
+                c.managed_isolation_recovered_total,
+                c.terminal_outcomes,
+                guard.failed_reconciled_retired_total,
+                guard.dropped_historical_failure_summaries,
+            );
+            (
+                guard.drain_state,
+                guard.supervisors.len(),
+                guard.retired_supervisors_total,
+                sups,
+                copied,
+                events,
+            )
+        };
+
+        for ev in pending_events {
+            self.inner.emit_telemetry(ev);
+        }
+
+        let (admission, quarantined_connections) =
+            self.inner.controller.snapshot_with_quarantined()?;
+        let unresolved_connections = supervisors
+            .iter()
+            .filter(|s| s.is_live_unresolved(drain_state))
+            .count();
+
+        let readiness = match drain_state {
+            InstanceDrainState::Draining => ReadinessStatus::NotReady(ReadinessReason::Draining),
+            InstanceDrainState::Stopped => ReadinessStatus::NotReady(ReadinessReason::Stopped),
+            InstanceDrainState::Accepting => {
+                if admission.available_capacity == 0 {
+                    ReadinessStatus::NotReady(ReadinessReason::GlobalCapacityExhausted)
+                } else {
+                    ReadinessStatus::Ready
+                }
+            }
+        };
+
+        let telemetry = CoreTelemetrySnapshot {
+            admissions_accepted: counters_snapshot.0,
+            admissions_rejected_duplicate: counters_snapshot.1,
+            admissions_rejected_global_limit: counters_snapshot.2,
+            admissions_rejected_tenant_limit: counters_snapshot.3,
+            admissions_rejected_draining: counters_snapshot.4,
+            admissions_failed_poisoned: counters_snapshot.5,
+            active_connections: admission.active_connections,
+            available_capacity: admission.available_capacity,
+            max_concurrent_connections: admission.max_concurrent_connections,
+            max_connections_per_tenant: admission.max_connections_per_tenant,
+            active_tenants: admission.active_tenants,
+            quarantined_connections,
+            managed_supervisors,
+            unresolved_connections,
+            closed_total: counters_snapshot.6,
+            failed_total: counters_snapshot.7,
+            rejected_total: counters_snapshot.8,
+            confirmed_clean_total: counters_snapshot.9,
+            unverified_termination_total: counters_snapshot.10,
+            quarantined_recovered_total: counters_snapshot.11,
+            managed_isolation_recovered_total: counters_snapshot.12,
+            failed_reconciled_retired_total: counters_snapshot.14,
+            dropped_historical_failure_summaries: counters_snapshot.15,
+            terminal_outcomes: counters_snapshot.13,
+            drain_state,
+        };
+
+        Ok(CoherentCoordinatorSnapshot {
+            readiness,
+            telemetry,
+            retired_closed_connections,
+        })
     }
 
     /// Count of supervisors currently retained in Tier 1 inventory.

@@ -11,15 +11,19 @@
 //! Preserves zero `Py<PyAny>`, zero callbacks, zero `Verified*Context`, zero hand-written
 //! `unsafe`, `py.detach(...)` on all blocking/mutex operations, and secret-safe `__repr__`.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
-use kaiwen_core::draining::{DrainPolicy, FfiPilotDrainCoordinator, InstanceDrainState};
+use kaiwen_core::draining::{
+    CoherentCoordinatorSnapshot, DrainPolicy, FfiPilotDrainCoordinator, InstanceDrainState,
+};
 use kaiwen_core::lifecycle::LifecyclePolicy;
 use kaiwen_core::registry::{ModuleDescriptor, ModuleRegistry};
 use kaiwen_core::supervisor::{
     CleanupOutcome, FfiPilotWorkerToken, MAX_CLEANUP_RESOURCES_PER_CONNECTION,
     MAX_SUPERVISED_WORKERS_PER_CONNECTION,
 };
+use kaiwen_core::telemetry::{CoreTelemetrySnapshot, ReadinessStatus};
 use pyo3::prelude::*;
 use pyo3::types::{PyBool, PyByteArray, PyBytes, PyInt, PySequence, PyString};
 
@@ -34,7 +38,7 @@ use crate::draining::{
 };
 use crate::supervisor::{
     _NativeConnectionSupervisor, _NativePrincipalSupervisor, _NativeWorkerHandle,
-    extract_positive_finite_seconds, outcome_to_tuple, parse_cleanup_outcome,
+    confirmation_as_str, extract_positive_finite_seconds, outcome_to_tuple, parse_cleanup_outcome,
     parse_terminal_reason, supervisor_error_to_py,
 };
 use crate::{core_error_to_py, extract_bounded_str, run_guarded, NativeValidationError};
@@ -126,11 +130,198 @@ type CoherentSnapshotTuple = (
     (usize, usize, u64, u64, u64),
 );
 
+/// Owned, immutable, frozen `#[pyclass]` snapshot (`WP-11`–`WP-13`).
+///
+/// Holds copied value data with zero borrowed references into `_NativeGatewayRuntime`,
+/// survives runtime mutation, drain, and destruction, and provides O(1) flat getters without
+/// Python dataclass allocation overhead.
+#[pyclass(frozen, eq, module = "_kaiwen_gateway_native")]
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct _NativeCoherentSnapshot {
+    readiness: ReadinessStatus,
+    telemetry: CoreTelemetrySnapshot,
+    retired_closed_connections: u64,
+    module_count: usize,
+}
+
+impl _NativeCoherentSnapshot {
+    fn from_coherent(snap: CoherentCoordinatorSnapshot, module_count: usize) -> Self {
+        Self {
+            readiness: snap.readiness,
+            telemetry: snap.telemetry,
+            retired_closed_connections: snap.retired_closed_connections,
+            module_count,
+        }
+    }
+}
+
+#[pymethods]
+impl _NativeCoherentSnapshot {
+    #[getter]
+    fn ready(&self) -> bool {
+        readiness_to_tuple(self.readiness).0
+    }
+
+    #[getter]
+    fn readiness_reason(&self) -> Option<&'static str> {
+        readiness_to_tuple(self.readiness).1
+    }
+
+    #[getter]
+    fn drain_state(&self) -> &'static str {
+        self.telemetry.drain_state.as_str()
+    }
+
+    #[getter]
+    fn active_connections(&self) -> usize {
+        self.telemetry.active_connections
+    }
+
+    #[getter]
+    fn available_capacity(&self) -> usize {
+        self.telemetry.available_capacity
+    }
+
+    #[getter]
+    fn max_concurrent_connections(&self) -> usize {
+        self.telemetry.max_concurrent_connections
+    }
+
+    #[getter]
+    fn max_connections_per_tenant(&self) -> usize {
+        self.telemetry.max_connections_per_tenant
+    }
+
+    #[getter]
+    fn active_tenants(&self) -> usize {
+        self.telemetry.active_tenants
+    }
+
+    #[getter]
+    fn module_count(&self) -> usize {
+        self.module_count
+    }
+
+    #[getter]
+    fn managed_connections(&self) -> usize {
+        self.telemetry.managed_supervisors
+    }
+
+    #[getter]
+    fn retired_closed_connections(&self) -> u64 {
+        self.retired_closed_connections
+    }
+
+    #[getter]
+    fn failed_reconciled_retired_connections(&self) -> u64 {
+        self.telemetry.failed_reconciled_retired_total
+    }
+
+    #[getter]
+    fn dropped_historical_failure_summaries(&self) -> u64 {
+        self.telemetry.dropped_historical_failure_summaries
+    }
+
+    #[getter]
+    fn admissions_accepted(&self) -> u64 {
+        self.telemetry.admissions_accepted
+    }
+
+    #[getter]
+    fn admissions_rejected_global(&self) -> u64 {
+        self.telemetry.admissions_rejected_global_limit
+    }
+
+    #[getter]
+    fn admissions_rejected_tenant(&self) -> u64 {
+        self.telemetry.admissions_rejected_tenant_limit
+    }
+
+    #[getter]
+    fn admissions_rejected_duplicate(&self) -> u64 {
+        self.telemetry.admissions_rejected_duplicate
+    }
+
+    #[getter]
+    fn admissions_rejected_draining(&self) -> u64 {
+        self.telemetry.admissions_rejected_draining
+    }
+
+    #[getter]
+    fn admissions_failed_poisoned(&self) -> u64 {
+        self.telemetry.admissions_failed_poisoned
+    }
+
+    #[getter]
+    fn quarantined_connections(&self) -> usize {
+        self.telemetry.quarantined_connections
+    }
+
+    #[getter]
+    fn unresolved_connections(&self) -> usize {
+        self.telemetry.unresolved_connections
+    }
+
+    #[getter]
+    fn closed_total(&self) -> u64 {
+        self.telemetry.closed_total
+    }
+
+    #[getter]
+    fn failed_total(&self) -> u64 {
+        self.telemetry.failed_total
+    }
+
+    #[getter]
+    fn rejected_total(&self) -> u64 {
+        self.telemetry.rejected_total
+    }
+
+    #[getter]
+    fn confirmed_clean_total(&self) -> u64 {
+        self.telemetry.confirmed_clean_total
+    }
+
+    #[getter]
+    fn unverified_termination_total(&self) -> u64 {
+        self.telemetry.unverified_termination_total
+    }
+
+    /// Lazily materialize non-zero terminal outcome buckets only when requested.
+    fn terminal_outcomes_tuple(&self) -> Vec<(&'static str, &'static str, &'static str, u64)> {
+        self.telemetry
+            .terminal_outcomes
+            .non_zero_entries()
+            .into_iter()
+            .map(|e| {
+                (
+                    e.state.as_str(),
+                    e.reason.as_str(),
+                    confirmation_as_str(e.confirmation),
+                    e.count,
+                )
+            })
+            .collect()
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "_NativeCoherentSnapshot(ready={}, drain_state='{}', active={}, managed={}, modules={})",
+            self.ready(),
+            self.drain_state(),
+            self.active_connections(),
+            self.managed_connections(),
+            self.module_count,
+        )
+    }
+}
+
 /// Single authoritative experimental native runtime owning Coordinator + ModuleRegistry.
 #[pyclass(frozen, module = "_kaiwen_gateway_native")]
 pub struct _NativeGatewayRuntime {
     coordinator: FfiPilotDrainCoordinator,
     registry: Mutex<ModuleRegistry>,
+    module_count: AtomicUsize,
 }
 
 #[pymethods]
@@ -166,6 +357,7 @@ impl _NativeGatewayRuntime {
             Ok(Self {
                 coordinator,
                 registry: Mutex::new(ModuleRegistry::new()),
+                module_count: AtomicUsize::new(0),
             })
         })
     }
@@ -216,9 +408,9 @@ impl _NativeGatewayRuntime {
                         "module registry lock is poisoned".to_owned(),
                     ))
                 })?;
-                reg.register(descriptor)
-                    .map(|_| ())
-                    .map_err(core_error_to_py)
+                reg.register(descriptor).map_err(core_error_to_py)?;
+                self.module_count.store(reg.len(), Ordering::Release);
+                Ok(())
             })
         })
     }
@@ -504,58 +696,48 @@ impl _NativeGatewayRuntime {
         })
     }
 
-    /// Single-FFI-crossing coherent observability snapshot across all subsystems (`WP-24`).
+    /// Single-FFI-crossing tear-free coherent observability snapshot (`WP-11` / `WP-24`).
     fn coherent_snapshot(&self, py: Python<'_>) -> PyResult<CoherentSnapshotTuple> {
         run_guarded(|| {
             py.detach(|| {
-                let readiness = readiness_to_tuple(self.coordinator.readiness());
-                let adm = self
+                let snap = self
                     .coordinator
-                    .admission_snapshot()
+                    .coherent_snapshot()
                     .map_err(drain_error_to_py)?;
-                let tel = self
-                    .coordinator
-                    .telemetry_snapshot()
-                    .map_err(drain_error_to_py)?;
-                let managed = self
-                    .coordinator
-                    .managed_connection_count()
-                    .map_err(drain_error_to_py)?;
-                let retired = self
-                    .coordinator
-                    .retired_connection_count()
-                    .map_err(drain_error_to_py)?;
-                let failed_reconciled = self
-                    .coordinator
-                    .failed_reconciled_retired_count()
-                    .map_err(drain_error_to_py)?;
-                let dropped = self
-                    .coordinator
-                    .dropped_historical_failure_summaries()
-                    .map_err(drain_error_to_py)?;
-                let module_count = self
-                    .registry
-                    .lock()
-                    .map_err(|_| {
-                        NativeValidationError::new_err((
-                            "ModuleRegistryStatePoisoned",
-                            None::<&str>,
-                            "module registry lock is poisoned".to_owned(),
-                        ))
-                    })?
-                    .len();
+                let module_count = self.module_count.load(Ordering::Acquire);
+                let tel = snap.telemetry;
                 Ok((
-                    readiness,
+                    readiness_to_tuple(snap.readiness),
                     (
-                        adm.active_connections,
-                        adm.available_capacity,
-                        adm.max_concurrent_connections,
-                        adm.max_connections_per_tenant,
-                        adm.active_tenants,
+                        tel.active_connections,
+                        tel.available_capacity,
+                        tel.max_concurrent_connections,
+                        tel.max_connections_per_tenant,
+                        tel.active_tenants,
                     ),
                     telemetry_to_tuple(tel),
-                    (module_count, managed, retired, failed_reconciled, dropped),
+                    (
+                        module_count,
+                        tel.managed_supervisors,
+                        snap.retired_closed_connections,
+                        tel.failed_reconciled_retired_total,
+                        tel.dropped_historical_failure_summaries,
+                    ),
                 ))
+            })
+        })
+    }
+
+    /// Zero-dataclass-allocation frozen `#[pyclass]` coherent snapshot (`WP-11`–`WP-13`).
+    fn coherent_snapshot_fast(&self, py: Python<'_>) -> PyResult<_NativeCoherentSnapshot> {
+        run_guarded(|| {
+            py.detach(|| {
+                let snap = self
+                    .coordinator
+                    .coherent_snapshot()
+                    .map_err(drain_error_to_py)?;
+                let module_count = self.module_count.load(Ordering::Acquire);
+                Ok(_NativeCoherentSnapshot::from_coherent(snap, module_count))
             })
         })
     }
@@ -640,6 +822,7 @@ pub(crate) fn register_runtime_module(m: &Bound<'_, PyModule>) -> PyResult<()> {
         "EXPERIMENTAL_RUNTIME_CONTRACT_VERSION",
         EXPERIMENTAL_RUNTIME_CONTRACT_VERSION,
     )?;
+    m.add_class::<_NativeCoherentSnapshot>()?;
     m.add_class::<_NativeGatewayRuntime>()?;
     Ok(())
 }
