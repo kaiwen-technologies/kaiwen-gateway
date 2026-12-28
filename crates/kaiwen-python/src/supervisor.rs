@@ -89,7 +89,7 @@ pub(crate) fn extract_positive_finite_seconds(
     Ok(val)
 }
 
-fn parse_terminal_reason(obj: &Bound<'_, PyAny>) -> PyResult<TerminalReason> {
+pub(crate) fn parse_terminal_reason(obj: &Bound<'_, PyAny>) -> PyResult<TerminalReason> {
     let raw = extract_bounded_str(
         obj,
         64,
@@ -114,7 +114,7 @@ fn parse_terminal_reason(obj: &Bound<'_, PyAny>) -> PyResult<TerminalReason> {
     }
 }
 
-fn parse_cleanup_outcome(obj: &Bound<'_, PyAny>) -> PyResult<CleanupOutcome> {
+pub(crate) fn parse_cleanup_outcome(obj: &Bound<'_, PyAny>) -> PyResult<CleanupOutcome> {
     let raw = extract_bounded_str(
         obj,
         64,
@@ -162,7 +162,7 @@ fn lease_release_state_as_str(s: LeaseReleaseState) -> &'static str {
     }
 }
 
-fn outcome_to_tuple(
+pub(crate) fn outcome_to_tuple(
     outcome: &ConnectionOutcome,
 ) -> (&'static str, &'static str, &'static str, &'static str) {
     (
@@ -224,6 +224,12 @@ fn format_supervisor_repr(
 #[pyclass(frozen, module = "_kaiwen_gateway_native")]
 pub struct _NativeWorkerHandle {
     token: FfiPilotWorkerToken,
+}
+
+impl _NativeWorkerHandle {
+    pub(crate) fn from_token(token: FfiPilotWorkerToken) -> Self {
+        Self { token }
+    }
 }
 
 #[pymethods]

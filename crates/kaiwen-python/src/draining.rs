@@ -45,7 +45,7 @@ create_exception!(
     "Structured stateful drain coordinator failure carrying `(error_kind, detail)`."
 );
 
-fn drain_error_to_py(err: CoreError) -> PyErr {
+pub(crate) fn drain_error_to_py(err: CoreError) -> PyErr {
     match err {
         CoreError::DrainFailed { reason } => {
             NativeDrainError::new_err(("DrainFailed", reason.to_owned()))
@@ -63,7 +63,7 @@ fn drain_error_to_py(err: CoreError) -> PyErr {
     }
 }
 
-fn extract_non_negative_finite_seconds(
+pub(crate) fn extract_non_negative_finite_seconds(
     obj: &Bound<'_, PyAny>,
     field_name: &'static str,
 ) -> PyResult<f64> {
@@ -93,7 +93,7 @@ fn extract_non_negative_finite_seconds(
     Ok(val)
 }
 
-fn parse_optional_drain_policy(
+pub(crate) fn parse_optional_drain_policy(
     grace_period: Option<&Bound<'_, PyAny>>,
     force_close_timeout: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Option<DrainPolicy>> {
@@ -114,7 +114,7 @@ fn parse_optional_drain_policy(
     }
 }
 
-fn parse_optional_lifecycle_policy(
+pub(crate) fn parse_optional_lifecycle_policy(
     startup_timeout: Option<&Bound<'_, PyAny>>,
     cleanup_timeout: Option<&Bound<'_, PyAny>>,
 ) -> PyResult<Option<LifecyclePolicy>> {
@@ -135,7 +135,7 @@ fn parse_optional_lifecycle_policy(
     }
 }
 
-type DrainReportTuple = (
+pub(crate) type DrainReportTuple = (
     usize,
     usize,
     usize,
@@ -149,7 +149,7 @@ type DrainReportTuple = (
     &'static str,
 );
 
-fn drain_report_to_tuple(r: DrainReport) -> DrainReportTuple {
+pub(crate) fn drain_report_to_tuple(r: DrainReport) -> DrainReportTuple {
     (
         r.initial_connections,
         r.graceful_completions,
@@ -165,7 +165,7 @@ fn drain_report_to_tuple(r: DrainReport) -> DrainReportTuple {
     )
 }
 
-fn readiness_to_tuple(status: ReadinessStatus) -> (bool, Option<&'static str>) {
+pub(crate) fn readiness_to_tuple(status: ReadinessStatus) -> (bool, Option<&'static str>) {
     match status {
         ReadinessStatus::Ready => (true, None),
         ReadinessStatus::NotReady(reason) => {
@@ -181,7 +181,7 @@ fn readiness_to_tuple(status: ReadinessStatus) -> (bool, Option<&'static str>) {
     }
 }
 
-type TelemetryTuple = (
+pub(crate) type TelemetryTuple = (
     (u64, u64, u64, u64, u64, u64),
     (usize, usize, usize, usize, usize, usize, usize),
     (u64, u64, u64, u64, u64, u64, u64, u64, u64),
@@ -189,7 +189,7 @@ type TelemetryTuple = (
     Vec<(&'static str, &'static str, &'static str, u64)>,
 );
 
-fn telemetry_to_tuple(s: CoreTelemetrySnapshot) -> TelemetryTuple {
+pub(crate) fn telemetry_to_tuple(s: CoreTelemetrySnapshot) -> TelemetryTuple {
     let outcomes = s
         .terminal_outcomes
         .non_zero_entries()
@@ -237,7 +237,9 @@ fn telemetry_to_tuple(s: CoreTelemetrySnapshot) -> TelemetryTuple {
     )
 }
 
-fn summary_to_tuple(s: HistoricalFailureSummary) -> (&'static str, &'static str, &'static str) {
+pub(crate) fn summary_to_tuple(
+    s: HistoricalFailureSummary,
+) -> (&'static str, &'static str, &'static str) {
     (
         s.state.as_str(),
         s.reason.as_str(),
@@ -253,6 +255,15 @@ fn summary_to_tuple(s: HistoricalFailureSummary) -> (&'static str, &'static str,
 pub struct _NativePendingDrain {
     pending: Mutex<Option<FfiPilotPendingDrain>>,
     consumed: AtomicBool,
+}
+
+impl _NativePendingDrain {
+    pub(crate) fn from_pilot(pending: FfiPilotPendingDrain) -> Self {
+        Self {
+            pending: Mutex::new(Some(pending)),
+            consumed: AtomicBool::new(false),
+        }
+    }
 }
 
 #[pymethods]
@@ -525,7 +536,13 @@ impl _NativeDrainCoordinator {
     ) -> PyResult<Option<DrainReportTuple>> {
         run_guarded(|| {
             let secs = extract_non_negative_finite_seconds(timeout, "timeout")?;
-            let dur = Duration::from_secs_f64(secs);
+            let dur = Duration::try_from_secs_f64(secs).map_err(|_| {
+                NativeValidationError::new_err((
+                    "Configuration",
+                    Some("timeout"),
+                    "timeout exceeds supported duration bounds".to_owned(),
+                ))
+            })?;
             py.detach(|| {
                 let opt = self
                     .inner

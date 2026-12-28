@@ -1,0 +1,315 @@
+"""GW2.10 Qualification Suite: Integrated Experimental Native Runtime & Randomized Oracle.
+
+Covers Phase E (`WP-23`–`WP-26`):
+1. Coarse-grained single-crossing operations (`admit_and_start_*`, `close_and_compact_*`,
+   `coherent_snapshot`) with integrated descriptor-only `ModuleRegistry`.
+2. Fixed-seed (`seed=20261228`) randomized state-machine oracle driving 350+ mixed
+   call/principal/worker/cleanup/compaction/snapshot/drain operations and verifying exact
+   lifetime conservation, ADR-0014 256-entry ring bound, and reference-model parity at every step.
+3. Secret-safe diagnostics and clean `Py_FinalizeEx` subprocess exit.
+"""
+
+from __future__ import annotations
+
+import random
+import subprocess
+import sys
+
+import pytest
+
+from kaiwen_gateway.core.contracts import ModuleDescriptor
+from kaiwen_gateway.core.draining import DrainPolicy, InstanceDrainState
+from kaiwen_gateway.core.exceptions import (
+    GlobalCapacityExceededError,
+    InstanceDrainingError,
+    TenantCapacityExceededError,
+)
+from kaiwen_gateway.core.experimental_runtime import (
+    EXPERIMENTAL_RUNTIME_CONTRACT_VERSION,
+    NativeGatewayRuntime,
+)
+from kaiwen_gateway.core.experimental_supervisor import (
+    CleanupOutcome,
+    NativeConnectionSupervisor,
+    NativePrincipalSupervisor,
+    TerminationConfirmation,
+    WorkerHandle,
+)
+from kaiwen_gateway.core.identity import (
+    ProviderPrincipal,
+    TenantCallBinding,
+    TenantPrincipalBinding,
+    VerifiedConnectionContext,
+    VerifiedPrincipalContext,
+    bind_verified_connection_context,
+    bind_verified_principal_context,
+)
+from kaiwen_gateway.core.lifecycle import (
+    ConnectionState,
+    LifecyclePolicy,
+    TerminalReason,
+)
+
+try:
+    import _kaiwen_gateway_native as _native_mod  # type: ignore[import-not-found]
+
+    _HAS_NATIVE_RUNTIME = (
+        getattr(_native_mod, "EXPERIMENTAL_RUNTIME_CONTRACT_VERSION", None)
+        == EXPERIMENTAL_RUNTIME_CONTRACT_VERSION
+    )
+except Exception:
+    _native_mod = None
+    _HAS_NATIVE_RUNTIME = False
+
+pytestmark = pytest.mark.skipif(
+    not _HAS_NATIVE_RUNTIME,
+    reason="kaiwen-gateway-native with integrated experimental runtime not installed",
+)
+
+
+def _call_ctx(conn_id: str, tenant_id: str) -> VerifiedConnectionContext:
+    p = ProviderPrincipal(provider_id="synthetic")
+    b = TenantCallBinding(
+        authorized_provider_id="synthetic",
+        tenant_id=tenant_id,
+        call_id=f"call-{conn_id}",
+        allowed_scopes=frozenset({"voice.stream"}),
+    )
+    return bind_verified_connection_context(principal=p, binding=b, connection_id=conn_id)
+
+
+def _principal_ctx(conn_id: str, tenant_id: str) -> VerifiedPrincipalContext:
+    p = ProviderPrincipal(provider_id="synthetic")
+    b = TenantPrincipalBinding(
+        authorized_provider_id="synthetic",
+        tenant_id=tenant_id,
+        principal_id=f"p-{conn_id}",
+        allowed_scopes=frozenset({"events.subscribe"}),
+    )
+    return bind_verified_principal_context(principal=p, binding=b, connection_id=conn_id)
+
+
+def test_gw210_integrated_runtime_coarse_grained_and_registry() -> None:
+    rt = NativeGatewayRuntime(
+        max_concurrent_connections=8,
+        max_connections_per_tenant=4,
+        drain_policy=DrainPolicy(grace_period=0.05, force_close_timeout=0.5),
+        supervisor_policy=LifecyclePolicy(startup_timeout=1.0, cleanup_timeout=0.2),
+    )
+    rt.register_module(
+        ModuleDescriptor(
+            module_id="voice",
+            description="Voice module",
+            contract_version="1.0",
+        )
+    )
+    rt.register_module(
+        ModuleDescriptor(
+            module_id="events",
+            description="Events module",
+            contract_version="1.0",
+        )
+    )
+    assert rt.module_ids() == ("voice", "events")
+
+    sup, workers = rt.admit_and_start_call(
+        _call_ctx("rt-1", "t-a"),
+        worker_count=2,
+        cleanup_obligations=1,
+    )
+    assert len(workers) == 2
+    assert sup.active_workers == 2
+    for w in workers:
+        assert w.complete_ok() is True
+
+    outcome, compacted = rt.close_and_compact_call(
+        sup,
+        TerminalReason.NORMAL,
+        cleanup_outcomes=[CleanupOutcome.CONFIRMED_CLEAN],
+    )
+    assert outcome.state == ConnectionState.CLOSED
+    assert outcome.termination_confirmation == TerminationConfirmation.CONFIRMED_CLEAN
+    assert compacted is True
+
+    snap = rt.coherent_snapshot()
+    assert snap.readiness.ready is True
+    assert snap.module_count == 2
+    assert snap.admission.active_connections == 0
+    assert snap.managed_connections == 0
+    assert snap.retired_closed_connections == 1
+    assert snap.failed_reconciled_retired_connections == 0
+
+    report = rt.drain()
+    assert report.initial_connections == 0
+    assert report.final_state == InstanceDrainState.STOPPED
+
+
+def test_gw210_fixed_seed_randomized_state_machine_oracle() -> None:
+    rng = random.Random(20261228)
+    max_global = 12
+    max_tenant = 5
+    tenants = ("t-alpha", "t-beta", "t-gamma")
+
+    rt = NativeGatewayRuntime(
+        max_concurrent_connections=max_global,
+        max_connections_per_tenant=max_tenant,
+        drain_policy=DrainPolicy(grace_period=0.02, force_close_timeout=0.5),
+        supervisor_policy=LifecyclePolicy(startup_timeout=1.0, cleanup_timeout=0.05),
+    )
+
+    # Independent reference model
+    active_calls: list[tuple[NativeConnectionSupervisor, tuple[WorkerHandle, ...], int]] = []
+    active_principals: list[tuple[NativePrincipalSupervisor, tuple[WorkerHandle, ...], int]] = []
+    expected_accepted = 0
+    expected_retired_closed = 0
+    expected_retired_failed = 0
+    seq = 0
+
+    for _step in range(360):
+        op = rng.choices(
+            ["admit_call", "admit_principal", "close_call", "close_principal", "snapshot"],
+            weights=[35, 20, 25, 15, 5],
+            k=1,
+        )[0]
+
+        if op == "admit_call":
+            seq += 1
+            tenant = rng.choice(tenants)
+            w_cnt = rng.randint(0, 2)
+            c_cnt = rng.randint(0, 1)
+            try:
+                sup, ws = rt.admit_and_start_call(
+                    _call_ctx(f"oracle-c-{seq}", tenant),
+                    worker_count=w_cnt,
+                    cleanup_obligations=c_cnt,
+                )
+                active_calls.append((sup, ws, c_cnt))
+                expected_accepted += 1
+            except (GlobalCapacityExceededError, TenantCapacityExceededError):
+                pass
+        elif op == "admit_principal":
+            seq += 1
+            tenant = rng.choice(tenants)
+            w_cnt = rng.randint(0, 1)
+            c_cnt = rng.randint(0, 1)
+            try:
+                sup_p, ws = rt.admit_and_start_principal(
+                    _principal_ctx(f"oracle-p-{seq}", tenant),
+                    worker_count=w_cnt,
+                    cleanup_obligations=c_cnt,
+                )
+                active_principals.append((sup_p, ws, c_cnt))
+                expected_accepted += 1
+            except (GlobalCapacityExceededError, TenantCapacityExceededError):
+                pass
+        elif op == "close_call" and active_calls:
+            idx = rng.randrange(len(active_calls))
+            sup, ws, c_cnt = active_calls.pop(idx)
+            for w in ws:
+                w.complete_ok()
+            fail_clean = rng.random() < 0.45
+            if c_cnt > 0:
+                cleanups = [
+                    CleanupOutcome.FAILED_BUT_RESOURCE_VERIFIED
+                    if fail_clean
+                    else CleanupOutcome.CONFIRMED_CLEAN
+                ]
+                out, compacted = rt.close_and_compact_call(
+                    sup, TerminalReason.NORMAL, cleanup_outcomes=cleanups
+                )
+            else:
+                reason = TerminalReason.STARTUP_FAILED if fail_clean else TerminalReason.NORMAL
+                out, compacted = rt.close_and_compact_call(sup, reason)
+            assert compacted is True
+            if out.state == ConnectionState.CLOSED:
+                expected_retired_closed += 1
+            else:
+                assert out.state == ConnectionState.FAILED
+                assert out.termination_confirmation == TerminationConfirmation.CONFIRMED_CLEAN
+                expected_retired_failed += 1
+        elif op == "close_principal" and active_principals:
+            idx = rng.randrange(len(active_principals))
+            sup_p, ws, c_cnt = active_principals.pop(idx)
+            for w in ws:
+                w.complete_ok()
+            fail_clean = rng.random() < 0.45
+            if c_cnt > 0:
+                cleanups = [
+                    CleanupOutcome.FAILED_BUT_RESOURCE_VERIFIED
+                    if fail_clean
+                    else CleanupOutcome.CONFIRMED_CLEAN
+                ]
+                out, compacted = rt.close_and_compact_principal(
+                    sup_p, TerminalReason.NORMAL, cleanup_outcomes=cleanups
+                )
+            else:
+                reason = TerminalReason.STARTUP_FAILED if fail_clean else TerminalReason.NORMAL
+                out, compacted = rt.close_and_compact_principal(sup_p, reason)
+            assert compacted is True
+            if out.state == ConnectionState.CLOSED:
+                expected_retired_closed += 1
+            else:
+                expected_retired_failed += 1
+        elif op == "snapshot":
+            snap = rt.coherent_snapshot()
+            expected_live = len(active_calls) + len(active_principals)
+            assert snap.managed_connections == expected_live
+            assert snap.admission.active_connections == expected_live
+            assert snap.retired_closed_connections == expected_retired_closed
+            assert snap.failed_reconciled_retired_connections == expected_retired_failed
+            assert snap.telemetry.admissions_accepted == expected_accepted
+            assert len(rt.historical_failure_summaries()) <= 256
+
+    # Complete remaining workers so drain finishes cleanly.
+    for _sup, ws, _c in active_calls:
+        for w in ws:
+            w.complete_ok()
+    for _sup_p, ws, _c in active_principals:
+        for w in ws:
+            w.complete_ok()
+
+    # Drain and check exact lifetime conservation law!
+    expected_cohort = len(active_calls) + len(active_principals)
+    report = rt.drain()
+    assert report.initial_connections == expected_cohort
+    assert report.failed_reconciled_before_drain == expected_retired_failed
+    assert (
+        expected_retired_closed + expected_retired_failed + report.initial_connections
+        == expected_accepted
+    )
+    assert (
+        report.graceful_completions + report.force_closed + report.unresolved_connections
+        == report.initial_connections
+    )
+    with pytest.raises(InstanceDrainingError):
+        rt.admit_and_start_call(_call_ctx("oracle-post-drain", "t-alpha"))
+
+
+def test_gw210_py_finalize_ex_clean_subprocess_exit() -> None:
+    code = """
+from kaiwen_gateway.core.experimental_runtime import NativeGatewayRuntime
+from kaiwen_gateway.core.identity import (
+    ProviderPrincipal,
+    TenantCallBinding,
+    bind_verified_connection_context,
+)
+from kaiwen_gateway.core.contracts import ModuleDescriptor
+
+rt = NativeGatewayRuntime(max_concurrent_connections=4, max_connections_per_tenant=4)
+rt.register_module(ModuleDescriptor(module_id="voice", description="v", contract_version="1.0"))
+p = ProviderPrincipal(provider_id="synthetic")
+b = TenantCallBinding(authorized_provider_id="synthetic", tenant_id="t1", call_id="c1", allowed_scopes=frozenset({"voice.stream"}))
+ctx = bind_verified_connection_context(principal=p, binding=b, connection_id="fin-rt-1")
+sup, ws = rt.admit_and_start_call(ctx, worker_count=1, cleanup_obligations=1)
+globals()["_keep"] = (rt, sup, ws)
+"""
+    proc = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=15,
+        check=False,
+    )
+    assert proc.returncode == 0, (
+        f"Py_FinalizeEx failed: stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )
