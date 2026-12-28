@@ -179,7 +179,7 @@ fn parse_check_config(args: &[String]) -> Result<CheckConfigOptions, CliParseErr
     while i < args.len() {
         match args[i].as_str() {
             "--instance-name" => {
-                opts.instance_name = Some(take_value(args, &mut i, "--instance-name")?)
+                opts.instance_name = Some(take_value(args, &mut i, "--instance-name")?);
             }
             "--max-concurrent-connections" => {
                 opts.max_concurrent_connections =
@@ -190,7 +190,7 @@ fn parse_check_config(args: &[String]) -> Result<CheckConfigOptions, CliParseErr
                     Some(take_value(args, &mut i, "--max-connections-per-tenant")?);
             }
             "--ingress-mode" => {
-                opts.ingress_mode = Some(take_value(args, &mut i, "--ingress-mode")?)
+                opts.ingress_mode = Some(take_value(args, &mut i, "--ingress-mode")?);
             }
             "-h" | "--help" => {
                 return Err(CliParseError {
