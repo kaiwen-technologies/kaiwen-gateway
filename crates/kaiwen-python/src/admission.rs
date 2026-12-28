@@ -169,6 +169,61 @@ fn release_owned_token(
     Ok(released)
 }
 
+/// Transfer exclusive ownership of an active [`FfiPilotLease`] out of the admission bridge into
+/// an experimental stateful supervisor (`GW2.8`).
+///
+/// Enforces:
+/// - Lease must still be owned by the controller (rejects already-released or already-transferred).
+/// - Call vs. principal kind must match `expected_principal` (does not consume on mismatch).
+/// - Live `L2` controller check (`is_active_ffi_pilot_lease`) before removing from `owned_leases`.
+/// - `bridge` lock is released before returning so caller never holds `bridge` across `L3`.
+pub(crate) fn take_owned_pilot_lease(
+    handle: &_NativeLeaseHandle,
+    expected_principal: bool,
+) -> PyResult<FfiPilotLease> {
+    let mut guard = handle
+        .state
+        .bridge
+        .lock()
+        .map_err(|_| NativeAdmissionError::new_err(("AdmissionStatePoisoned", ())))?;
+    let Some(owned) = guard.owned_leases.get(&handle.lease_token) else {
+        // Still probe core lock health so poisoned core fails closed.
+        handle
+            .state
+            .core
+            .snapshot()
+            .map_err(admission_error_to_py)?;
+        return Err(NativeAdmissionError::new_err((
+            "InvalidLease",
+            "lease is already released or already transferred to a supervisor".to_owned(),
+        )));
+    };
+    if owned.is_principal != expected_principal {
+        return Err(NativeAdmissionError::new_err((
+            "InvalidLease",
+            "lease kind mismatch (call vs principal)".to_owned(),
+        )));
+    }
+    let active = handle
+        .state
+        .core
+        .is_active_ffi_pilot_lease(&owned.lease)
+        .map_err(admission_error_to_py)?;
+    if !active {
+        return Err(NativeAdmissionError::new_err((
+            "InvalidLease",
+            "lease is no longer active in its issuing AdmissionController".to_owned(),
+        )));
+    }
+    let Some(removed) = guard.owned_leases.remove(&handle.lease_token) else {
+        return Err(NativeAdmissionError::new_err((
+            "InvalidLease",
+            "lease is already released or already transferred to a supervisor".to_owned(),
+        )));
+    };
+    Ok(removed.lease)
+}
+
 /// Opaque frozen Python handle referencing a controller-owned native reservation.
 ///
 /// Dropping this handle does NOT release the underlying capacity reservation; explicit
@@ -391,6 +446,47 @@ impl _NativeAdmissionController {
                         NativeAdmissionError::new_err(("AdmissionStatePoisoned", ()))
                     })?;
                 Ok(guard.owned_leases.len())
+            })
+        })
+    }
+
+    /// Return the number of quarantined capacity slots retained due to unresolved obligations (`P1-A`).
+    fn quarantined_connections(&self, py: Python<'_>) -> PyResult<usize> {
+        run_guarded(|| {
+            py.detach(|| {
+                let _guard =
+                    self.state.bridge.lock().map_err(|_| {
+                        NativeAdmissionError::new_err(("AdmissionStatePoisoned", ()))
+                    })?;
+                self.state
+                    .core
+                    .quarantined_connections()
+                    .map_err(admission_error_to_py)
+            })
+        })
+    }
+
+    /// Return whether `connection_id` is currently held in a quarantined capacity slot (`P1-A`).
+    fn is_quarantined_connection(
+        &self,
+        py: Python<'_>,
+        connection_id: &Bound<'_, PyAny>,
+    ) -> PyResult<bool> {
+        run_guarded(|| {
+            let parsed = extract_canonical_connection_id(connection_id).ok();
+            py.detach(|| {
+                let _guard =
+                    self.state.bridge.lock().map_err(|_| {
+                        NativeAdmissionError::new_err(("AdmissionStatePoisoned", ()))
+                    })?;
+                self.state.core.snapshot().map_err(admission_error_to_py)?;
+                let Some(cid) = parsed else {
+                    return Ok(false);
+                };
+                self.state
+                    .core
+                    .is_quarantined_connection(&cid)
+                    .map_err(admission_error_to_py)
             })
         })
     }

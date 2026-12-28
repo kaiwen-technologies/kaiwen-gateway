@@ -488,6 +488,20 @@ class NativeAdmissionController:
         except Exception as exc:
             raise _translate_native_admission_error(exc) from None
 
+    def quarantined_connections(self) -> int:
+        """Return the number of quarantined capacity slots retained due to unresolved obligations."""
+        try:
+            return int(self._native.quarantined_connections())
+        except Exception as exc:
+            raise _translate_native_admission_error(exc) from None
+
+    def is_quarantined_connection(self, connection_id: str) -> bool:
+        """Return whether ``connection_id`` is currently held in a quarantined capacity slot."""
+        try:
+            return bool(self._native.is_quarantined_connection(connection_id))
+        except Exception as exc:
+            raise _translate_native_admission_error(exc) from None
+
     def __repr__(self) -> str:
         try:
             snap = self.snapshot()

@@ -53,6 +53,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "experimental-ffi-supervisor")]
+use crate::admission::FfiPilotLease;
 use crate::admission::{
     AdmissionController, AdmissionLease, LeaseReservationId, PrincipalAdmissionLease,
 };
@@ -448,6 +450,8 @@ pub struct ResourceAccountingSnapshot {
 enum ManagedLease {
     Call(AdmissionLease),
     Principal(PrincipalAdmissionLease),
+    #[cfg(feature = "experimental-ffi-supervisor")]
+    FfiPilot(FfiPilotLease),
 }
 
 impl ManagedLease {
@@ -455,6 +459,8 @@ impl ManagedLease {
         match self {
             Self::Call(lease) => lease.release(),
             Self::Principal(lease) => lease.release(),
+            #[cfg(feature = "experimental-ffi-supervisor")]
+            Self::FfiPilot(lease) => lease.release(),
         }
     }
 
@@ -462,6 +468,8 @@ impl ManagedLease {
         match self {
             Self::Call(lease) => lease.quarantine_unresolved(),
             Self::Principal(lease) => lease.quarantine_unresolved(),
+            #[cfg(feature = "experimental-ffi-supervisor")]
+            Self::FfiPilot(lease) => lease.quarantine_unresolved(),
         }
     }
 
@@ -469,6 +477,8 @@ impl ManagedLease {
         match self {
             Self::Call(lease) => lease.reservation_id(),
             Self::Principal(lease) => lease.reservation_id(),
+            #[cfg(feature = "experimental-ffi-supervisor")]
+            Self::FfiPilot(lease) => lease.reservation_id(),
         }
     }
 }
@@ -488,6 +498,12 @@ struct SupervisorState {
     unresolved_cleanups: usize,
     cleanup_phase: CleanupPhase,
     external_isolation_confirmed: bool,
+    #[cfg(feature = "experimental-ffi-supervisor")]
+    pending_close_reason: Option<TerminalReason>,
+    #[cfg(feature = "experimental-ffi-supervisor")]
+    recorded_cleanup_failed: bool,
+    #[cfg(feature = "experimental-ffi-supervisor")]
+    teardown_finalizing: bool,
 }
 
 impl SupervisorState {
@@ -512,6 +528,12 @@ impl SupervisorState {
             unresolved_cleanups: 0,
             cleanup_phase: CleanupPhase::NotStarted,
             external_isolation_confirmed: false,
+            #[cfg(feature = "experimental-ffi-supervisor")]
+            pending_close_reason: None,
+            #[cfg(feature = "experimental-ffi-supervisor")]
+            recorded_cleanup_failed: false,
+            #[cfg(feature = "experimental-ffi-supervisor")]
+            teardown_finalizing: false,
         }
     }
 
@@ -1938,6 +1960,687 @@ const fn classify_terminal_outcome(
             reason,
             TerminationConfirmation::UnverifiedOrUnresolved,
         )
+    }
+}
+
+/// Callback-free opaque worker token for the isolated experimental FFI supervisor pilot (`GW2.8`).
+///
+/// # Termination Attestation Invariant
+/// Dropping an uncompleted `FfiPilotWorkerToken` **never** calls `record_worker_exit` and
+/// **never** decrements `outstanding_workers`. It only signals cooperative cancellation so
+/// siblings can wind down while the unresolved worker obligation keeps the capacity lease
+/// retained (and quarantined on final supervisor drop).
+#[cfg(feature = "experimental-ffi-supervisor")]
+#[doc(hidden)]
+pub struct FfiPilotWorkerToken {
+    inner: Arc<SupervisorInner>,
+    worker_index: usize,
+    completed: AtomicBool,
+}
+
+#[cfg(feature = "experimental-ffi-supervisor")]
+impl FfiPilotWorkerToken {
+    /// Zero-based registration index of this worker within its supervisor.
+    #[must_use]
+    pub const fn worker_index(&self) -> usize {
+        self.worker_index
+    }
+
+    /// Lock-free check of whether this worker has explicitly attested completion.
+    #[must_use]
+    pub fn is_completed(&self) -> bool {
+        self.completed.load(Ordering::Acquire)
+    }
+
+    fn complete_with(&self, status: WorkerExitStatus) -> Result<bool, CoreError> {
+        if self
+            .completed
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return Ok(false);
+        }
+        self.inner.record_worker_exit(status)?;
+        Ok(true)
+    }
+
+    /// Explicitly attest clean normal worker completion (idempotent; returns `false` if already completed).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if the supervisor state lock is poisoned, or
+    /// [`CoreError::AdmissionStatePoisoned`] if a triggered lease release fails.
+    pub fn complete_ok(&self) -> Result<bool, CoreError> {
+        self.complete_with(WorkerExitStatus::Normal)
+    }
+
+    /// Explicitly attest cooperative worker cancellation completion (idempotent).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if the supervisor state lock is poisoned, or
+    /// [`CoreError::AdmissionStatePoisoned`] if a triggered lease release fails.
+    pub fn complete_cancelled(&self) -> Result<bool, CoreError> {
+        self.complete_with(WorkerExitStatus::Cancelled)
+    }
+
+    /// Explicitly attest worker failure (cancels cooperative siblings; idempotent).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if the supervisor state lock is poisoned, or
+    /// [`CoreError::AdmissionStatePoisoned`] if a triggered lease release fails.
+    pub fn complete_failed(&self) -> Result<bool, CoreError> {
+        self.complete_with(WorkerExitStatus::Failed)
+    }
+}
+
+#[cfg(feature = "experimental-ffi-supervisor")]
+impl Drop for FfiPilotWorkerToken {
+    fn drop(&mut self) {
+        if !self.completed.load(Ordering::Acquire) {
+            // CRITICAL: NEVER decrement `outstanding_workers` or fabricate worker exit on drop!
+            // Only signal cooperative cancellation so siblings can wind down.
+            self.inner.cancellation.cancel();
+        }
+    }
+}
+
+#[cfg(feature = "experimental-ffi-supervisor")]
+impl fmt::Debug for FfiPilotWorkerToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiPilotWorkerToken")
+            .field("worker_index", &self.worker_index)
+            .field("completed", &self.completed.load(Ordering::Acquire))
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(feature = "experimental-ffi-supervisor")]
+fn build_ffi_pilot_inner(
+    lease: FfiPilotLease,
+    policy: LifecyclePolicy,
+) -> Result<Arc<SupervisorInner>, CoreError> {
+    if !lease.verify_active_in_controller()? {
+        return Err(CoreError::InvalidLease {
+            reason: "cannot construct FFI pilot supervisor from a released or stale lease",
+        });
+    }
+    let mut sm = ConnectionLifecycleStateMachine::new();
+    sm.transition(ConnectionState::Authenticating)?;
+    sm.transition(ConnectionState::Admitted)?;
+    Ok(Arc::new(SupervisorInner::new(
+        policy,
+        sm,
+        Some(ManagedLease::FfiPilot(lease)),
+    )))
+}
+
+#[cfg(feature = "experimental-ffi-supervisor")]
+impl SupervisorInner {
+    fn ffi_register_worker(self: &Arc<Self>) -> Result<FfiPilotWorkerToken, CoreError> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| CoreError::ConnectionLifecycle {
+                reason: "supervisor state lock is poisoned",
+            })?;
+        let current = guard.lifecycle.state();
+        if !matches!(current, ConnectionState::Admitted | ConnectionState::Active) {
+            return Err(CoreError::ConnectionLifecycle {
+                reason: "workers may only be registered while supervisor is ADMITTED or ACTIVE",
+            });
+        }
+        if self.cancellation.is_cancelled() {
+            return Err(CoreError::ConnectionLifecycle {
+                reason: "cannot register worker after cancellation has been requested",
+            });
+        }
+        if guard.registered_workers >= MAX_SUPERVISED_WORKERS_PER_CONNECTION {
+            return Err(CoreError::ConnectionLifecycle {
+                reason: "maximum supervised workers per connection exceeded",
+            });
+        }
+        if current == ConnectionState::Admitted {
+            guard.lifecycle.transition(ConnectionState::Active)?;
+        }
+        let worker_index = guard.registered_workers;
+        guard.registered_workers = guard.registered_workers.saturating_add(1);
+        guard.outstanding_workers = guard.outstanding_workers.saturating_add(1);
+        drop(guard);
+        Ok(FfiPilotWorkerToken {
+            inner: Arc::clone(self),
+            worker_index,
+            completed: AtomicBool::new(false),
+        })
+    }
+
+    fn ffi_register_cleanup_obligation(&self) -> Result<(), CoreError> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| CoreError::ConnectionLifecycle {
+                reason: "supervisor state lock is poisoned",
+            })?;
+        let current = guard.lifecycle.state();
+        if !matches!(current, ConnectionState::Admitted | ConnectionState::Active) {
+            return Err(CoreError::ConnectionLifecycle {
+                reason:
+                    "cleanup obligations may only be registered while supervisor is ADMITTED or ACTIVE",
+            });
+        }
+        if guard.registered_cleanups >= MAX_CLEANUP_RESOURCES_PER_CONNECTION {
+            return Err(CoreError::ConnectionLifecycle {
+                reason: "maximum cleanup obligations per connection exceeded",
+            });
+        }
+        guard.registered_cleanups = guard.registered_cleanups.saturating_add(1);
+        guard.outstanding_cleanups = guard.outstanding_cleanups.saturating_add(1);
+        Ok(())
+    }
+
+    fn ffi_begin_close(&self, reason: TerminalReason) -> Result<bool, CoreError> {
+        let transitioned = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| CoreError::ConnectionLifecycle {
+                    reason: "supervisor state lock is poisoned",
+                })?;
+            if guard.lifecycle.is_terminal() || guard.lifecycle.state() == ConnectionState::Closing
+            {
+                return Ok(false);
+            }
+            guard.lifecycle.transition(ConnectionState::Closing)?;
+            guard.cleanup_phase = CleanupPhase::InProgress;
+            guard.pending_close_reason = Some(reason);
+            true
+        };
+        if transitioned {
+            self.cancellation.cancel();
+        }
+        Ok(transitioned)
+    }
+
+    fn ffi_record_cleanup_result(&self, outcome: CleanupOutcome) -> Result<(), CoreError> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| CoreError::ConnectionLifecycle {
+                reason: "supervisor state lock is poisoned",
+            })?;
+        if guard.lifecycle.state() != ConnectionState::Closing
+            || guard.cleanup_phase != CleanupPhase::InProgress
+        {
+            return Err(CoreError::ConnectionLifecycle {
+                reason:
+                    "cleanup results may only be recorded during CLOSING before teardown finalization",
+            });
+        }
+        if guard.outstanding_cleanups == 0 {
+            return Err(CoreError::ConnectionLifecycle {
+                reason: "no outstanding registered cleanup obligations to record",
+            });
+        }
+        guard.outstanding_cleanups = guard.outstanding_cleanups.saturating_sub(1);
+        guard.completed_cleanups = guard.completed_cleanups.saturating_add(1);
+        match outcome {
+            CleanupOutcome::ConfirmedClean => {}
+            CleanupOutcome::FailedButResourceVerified => {
+                guard.recorded_cleanup_failed = true;
+            }
+            CleanupOutcome::FailedResourceUnresolved => {
+                guard.recorded_cleanup_failed = true;
+                guard.unresolved_cleanups = guard.unresolved_cleanups.saturating_add(1);
+            }
+        }
+        Ok(())
+    }
+
+    fn ffi_wait_workers_until(&self, deadline: Option<Instant>) -> Result<bool, CoreError> {
+        let mut guard = self
+            .state
+            .lock()
+            .map_err(|_| CoreError::ConnectionLifecycle {
+                reason: "supervisor state lock is poisoned",
+            })?;
+        while guard.outstanding_workers > 0 {
+            if let Some(dl) = deadline {
+                let remaining = dl.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    break;
+                }
+                guard = self
+                    .condvar
+                    .wait_timeout(guard, remaining)
+                    .map_err(|_| CoreError::ConnectionLifecycle {
+                        reason: "supervisor state lock is poisoned",
+                    })?
+                    .0;
+            } else {
+                guard = self
+                    .condvar
+                    .wait(guard)
+                    .map_err(|_| CoreError::ConnectionLifecycle {
+                        reason: "supervisor state lock is poisoned",
+                    })?;
+            }
+        }
+        Ok(guard.outstanding_workers > 0)
+    }
+
+    fn ffi_close(&self, requested_reason: TerminalReason) -> Result<ConnectionOutcome, CoreError> {
+        // 1. Single-flight claim for callback-free teardown finalization.
+        let (is_initiator, effective_reason) = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| CoreError::ConnectionLifecycle {
+                    reason: "supervisor state lock is poisoned",
+                })?;
+            if let Some(outcome) = guard.lifecycle.outcome() {
+                return Ok(outcome.clone());
+            }
+            if guard.lifecycle.state() != ConnectionState::Closing {
+                guard.lifecycle.transition(ConnectionState::Closing)?;
+                guard.cleanup_phase = CleanupPhase::InProgress;
+                guard.pending_close_reason = Some(requested_reason);
+            }
+            if guard.teardown_finalizing {
+                (false, requested_reason)
+            } else {
+                guard.teardown_finalizing = true;
+                let reason = guard.pending_close_reason.unwrap_or(requested_reason);
+                (true, reason)
+            }
+        };
+
+        self.cancellation.cancel();
+
+        if !is_initiator {
+            return self.wait_closed();
+        }
+
+        // 2. Wait for cooperative worker exits up to bounded cleanup_timeout.
+        let deadline = Instant::now().checked_add(self.policy.cleanup_timeout());
+        let workers_timed_out = self.ffi_wait_workers_until(deadline)?;
+
+        // 3. Fold any unreported cleanup obligations into unresolved_cleanups (NEVER fabricate ConfirmedClean!).
+        let (cleanup_failed, lease_to_release) = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| CoreError::ConnectionLifecycle {
+                    reason: "supervisor state lock is poisoned",
+                })?;
+            if guard.outstanding_cleanups > 0 {
+                let unreported = guard.outstanding_cleanups;
+                guard.unresolved_cleanups = guard.unresolved_cleanups.saturating_add(unreported);
+                guard.outstanding_cleanups = 0;
+                guard.recorded_cleanup_failed = true;
+            }
+            guard.cleanup_phase = CleanupPhase::Completed;
+            (
+                guard.recorded_cleanup_failed,
+                guard.take_lease_for_release(),
+            )
+        };
+
+        // 4. Release L2 lease strictly outside L3.
+        let lease_release_error = match lease_to_release {
+            Some(lease) => self.release_lease_outside_lock(lease).err(),
+            None => None,
+        };
+
+        // 5. Synchronize outcome publication with any concurrent in-flight L2 release (`P1-C`).
+        let outcome = {
+            let mut guard = self
+                .state
+                .lock()
+                .map_err(|_| CoreError::ConnectionLifecycle {
+                    reason: "supervisor state lock is poisoned",
+                })?;
+            while guard.lease_release_state == LeaseReleaseState::ReleaseInProgress {
+                guard = self
+                    .condvar
+                    .wait(guard)
+                    .map_err(|_| CoreError::ConnectionLifecycle {
+                        reason: "supervisor state lock is poisoned",
+                    })?;
+            }
+            let lease_confirmed_released = matches!(
+                guard.lease_release_state,
+                LeaseReleaseState::Released | LeaseReleaseState::NoneAcquired
+            );
+            let lease_failed = lease_release_error.is_some()
+                || matches!(
+                    guard.lease_release_state,
+                    LeaseReleaseState::ReleaseFailed | LeaseReleaseState::StaleOrMismatched
+                );
+            let resources_clean =
+                guard.resources_confirmed_clean() && lease_confirmed_released && !lease_failed;
+            let (terminal_state, final_reason, confirmation) = classify_terminal_outcome(
+                resources_clean,
+                cleanup_failed || lease_failed,
+                workers_timed_out,
+                guard.failed_workers,
+                effective_reason,
+            );
+            let outcome = guard
+                .lifecycle
+                .terminate(terminal_state, final_reason, confirmation)?
+                .clone();
+            self.condvar.notify_all();
+            outcome
+        };
+
+        if let Some(err) = lease_release_error {
+            return Err(err);
+        }
+        Ok(outcome)
+    }
+
+    fn try_state_nonblocking(&self) -> Result<Option<ConnectionState>, CoreError> {
+        match self.state.try_lock() {
+            Ok(guard) => Ok(Some(guard.lifecycle.state())),
+            Err(std::sync::TryLockError::WouldBlock) => Ok(None),
+            Err(std::sync::TryLockError::Poisoned(_)) => Err(CoreError::ConnectionLifecycle {
+                reason: "supervisor state lock is poisoned",
+            }),
+        }
+    }
+
+    fn is_cleanly_closed_and_released(&self) -> Result<bool, CoreError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| CoreError::ConnectionLifecycle {
+                reason: "supervisor state lock is poisoned",
+            })?;
+        let Some(outcome) = guard.lifecycle.outcome() else {
+            return Ok(false);
+        };
+        let acc = guard.accounting_snapshot();
+        Ok(outcome.state() == ConnectionState::Closed
+            && outcome.termination_confirmation() == TerminationConfirmation::ConfirmedClean
+            && acc.lease_release_state == LeaseReleaseState::Released
+            && !acc.lease_active
+            && acc.outstanding_workers == 0
+            && acc.outstanding_cleanups == 0
+            && acc.unresolved_cleanups == 0)
+    }
+
+    fn is_reconciled_failed_and_released(&self) -> Result<bool, CoreError> {
+        let guard = self
+            .state
+            .lock()
+            .map_err(|_| CoreError::ConnectionLifecycle {
+                reason: "supervisor state lock is poisoned",
+            })?;
+        let Some(outcome) = guard.lifecycle.outcome() else {
+            return Ok(false);
+        };
+        let acc = guard.accounting_snapshot();
+        Ok(outcome.state() == ConnectionState::Failed
+            && outcome.termination_confirmation() == TerminationConfirmation::ConfirmedClean
+            && acc.lease_release_state == LeaseReleaseState::Released
+            && !acc.lease_active
+            && acc.outstanding_workers == 0
+            && acc.outstanding_cleanups == 0
+            && acc.unresolved_cleanups == 0)
+    }
+}
+
+/// Narrowly scoped callback-free call supervisor for the isolated experimental FFI pilot (`GW2.8`).
+///
+/// # Security Authority Invariant
+/// Never constructs or exposes [`VerifiedConnectionContext`], never stores foreign callbacks,
+/// and never exposes `ExternalIsolationDecision` bypasses.
+#[cfg(feature = "experimental-ffi-supervisor")]
+#[doc(hidden)]
+pub struct FfiPilotConnectionSupervisor {
+    inner: Arc<SupervisorInner>,
+}
+
+#[cfg(feature = "experimental-ffi-supervisor")]
+impl FfiPilotConnectionSupervisor {
+    /// Construct from an active [`FfiPilotLease`] after verifying liveness in `L2` (`P1-D`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::InvalidLease`] or [`CoreError::AdmissionStatePoisoned`].
+    pub fn from_admitted_lease(
+        lease: FfiPilotLease,
+        policy: LifecyclePolicy,
+    ) -> Result<Self, CoreError> {
+        Ok(Self {
+            inner: build_ffi_pilot_inner(lease, policy)?,
+        })
+    }
+
+    /// Register a supervised worker and return its single-ownership completion token.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if not `ADMITTED`/`ACTIVE`, cancelled, or over limit.
+    pub fn register_worker(&self) -> Result<FfiPilotWorkerToken, CoreError> {
+        self.inner.ffi_register_worker()
+    }
+
+    /// Register a count-only cleanup obligation (callback-free).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if not `ADMITTED`/`ACTIVE` or over limit.
+    pub fn register_cleanup_obligation(&self) -> Result<(), CoreError> {
+        self.inner.ffi_register_cleanup_obligation()
+    }
+
+    /// Begin cooperative close (`ADMITTED`/`ACTIVE` -> `CLOSING`), signalling cancellation.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn begin_close(&self, reason: TerminalReason) -> Result<bool, CoreError> {
+        self.inner.ffi_begin_close(reason)
+    }
+
+    /// Record the outcome of one registered cleanup obligation during `CLOSING`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if not `CLOSING` or no obligations remain.
+    pub fn record_cleanup_result(&self, outcome: CleanupOutcome) -> Result<(), CoreError> {
+        self.inner.ffi_record_cleanup_result(outcome)
+    }
+
+    /// Execute single-flight teardown finalization, waiting up to `cleanup_timeout` for workers.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] or [`CoreError::AdmissionStatePoisoned`].
+    pub fn close(&self, reason: TerminalReason) -> Result<ConnectionOutcome, CoreError> {
+        self.inner.ffi_close(reason)
+    }
+
+    /// Current lifecycle state.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn state(&self) -> Result<ConnectionState, CoreError> {
+        self.inner.state()
+    }
+
+    /// Non-blocking state probe for lock-safe diagnostics (`__repr__`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn try_state_nonblocking(&self) -> Result<Option<ConnectionState>, CoreError> {
+        self.inner.try_state_nonblocking()
+    }
+
+    /// Recorded immutable terminal outcome, if terminal.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn outcome(&self) -> Result<Option<ConnectionOutcome>, CoreError> {
+        self.inner.outcome()
+    }
+
+    /// Live resource and obligation accounting snapshot.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn accounting(&self) -> Result<ResourceAccountingSnapshot, CoreError> {
+        self.inner.accounting()
+    }
+
+    /// Lock-free check of whether cooperative cancellation has been requested.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.cancellation.is_cancelled()
+    }
+
+    /// Whether this supervisor reached `Closed / ConfirmedClean` with verified lease release.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn is_cleanly_closed_and_released(&self) -> Result<bool, CoreError> {
+        self.inner.is_cleanly_closed_and_released()
+    }
+
+    /// Whether this supervisor reached `Failed / ConfirmedClean` with verified lease release.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn is_reconciled_failed_and_released(&self) -> Result<bool, CoreError> {
+        self.inner.is_reconciled_failed_and_released()
+    }
+}
+
+#[cfg(feature = "experimental-ffi-supervisor")]
+impl fmt::Debug for FfiPilotConnectionSupervisor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiPilotConnectionSupervisor")
+            .field("cancelled", &self.is_cancelled())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Narrowly scoped callback-free principal supervisor for the isolated experimental FFI pilot (`GW2.8`).
+#[cfg(feature = "experimental-ffi-supervisor")]
+#[doc(hidden)]
+pub struct FfiPilotPrincipalSupervisor {
+    inner: Arc<SupervisorInner>,
+}
+
+#[cfg(feature = "experimental-ffi-supervisor")]
+impl FfiPilotPrincipalSupervisor {
+    /// Construct from an active principal [`FfiPilotLease`] after verifying liveness in `L2`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::InvalidLease`] or [`CoreError::AdmissionStatePoisoned`].
+    pub fn from_admitted_lease(
+        lease: FfiPilotLease,
+        policy: LifecyclePolicy,
+    ) -> Result<Self, CoreError> {
+        Ok(Self {
+            inner: build_ffi_pilot_inner(lease, policy)?,
+        })
+    }
+
+    /// Register a supervised worker and return its single-ownership completion token.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if not `ADMITTED`/`ACTIVE`, cancelled, or over limit.
+    pub fn register_worker(&self) -> Result<FfiPilotWorkerToken, CoreError> {
+        self.inner.ffi_register_worker()
+    }
+
+    /// Register a count-only cleanup obligation (callback-free).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if not `ADMITTED`/`ACTIVE` or over limit.
+    pub fn register_cleanup_obligation(&self) -> Result<(), CoreError> {
+        self.inner.ffi_register_cleanup_obligation()
+    }
+
+    /// Begin cooperative close (`ADMITTED`/`ACTIVE` -> `CLOSING`), signalling cancellation.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn begin_close(&self, reason: TerminalReason) -> Result<bool, CoreError> {
+        self.inner.ffi_begin_close(reason)
+    }
+
+    /// Record the outcome of one registered cleanup obligation during `CLOSING`.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if not `CLOSING` or no obligations remain.
+    pub fn record_cleanup_result(&self, outcome: CleanupOutcome) -> Result<(), CoreError> {
+        self.inner.ffi_record_cleanup_result(outcome)
+    }
+
+    /// Execute single-flight teardown finalization, waiting up to `cleanup_timeout` for workers.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] or [`CoreError::AdmissionStatePoisoned`].
+    pub fn close(&self, reason: TerminalReason) -> Result<ConnectionOutcome, CoreError> {
+        self.inner.ffi_close(reason)
+    }
+
+    /// Current lifecycle state.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn state(&self) -> Result<ConnectionState, CoreError> {
+        self.inner.state()
+    }
+
+    /// Non-blocking state probe for lock-safe diagnostics (`__repr__`).
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn try_state_nonblocking(&self) -> Result<Option<ConnectionState>, CoreError> {
+        self.inner.try_state_nonblocking()
+    }
+
+    /// Recorded immutable terminal outcome, if terminal.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn outcome(&self) -> Result<Option<ConnectionOutcome>, CoreError> {
+        self.inner.outcome()
+    }
+
+    /// Live resource and obligation accounting snapshot.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn accounting(&self) -> Result<ResourceAccountingSnapshot, CoreError> {
+        self.inner.accounting()
+    }
+
+    /// Lock-free check of whether cooperative cancellation has been requested.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.cancellation.is_cancelled()
+    }
+
+    /// Whether this supervisor reached `Closed / ConfirmedClean` with verified lease release.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn is_cleanly_closed_and_released(&self) -> Result<bool, CoreError> {
+        self.inner.is_cleanly_closed_and_released()
+    }
+
+    /// Whether this supervisor reached `Failed / ConfirmedClean` with verified lease release.
+    ///
+    /// # Errors
+    /// Returns [`CoreError::ConnectionLifecycle`] if poisoned.
+    pub fn is_reconciled_failed_and_released(&self) -> Result<bool, CoreError> {
+        self.inner.is_reconciled_failed_and_released()
+    }
+}
+
+#[cfg(feature = "experimental-ffi-supervisor")]
+impl fmt::Debug for FfiPilotPrincipalSupervisor {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("FfiPilotPrincipalSupervisor")
+            .field("cancelled", &self.is_cancelled())
+            .finish_non_exhaustive()
     }
 }
 

@@ -18,6 +18,7 @@
 
 mod admission;
 mod registry;
+mod supervisor;
 
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
@@ -529,6 +530,7 @@ fn _kaiwen_gateway_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_test_trigger_panic, m)?)?;
     admission::register_admission_module(m)?;
     registry::register_registry_module(m)?;
+    supervisor::register_supervisor_module(m)?;
     let _ = (IngressMode::Disabled, EventsIngressMode::Disabled);
     Ok(())
 }
