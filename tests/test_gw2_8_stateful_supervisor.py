@@ -252,8 +252,12 @@ def test_gw28_cleanup_accounting_anti_fabrication_and_quarantine_vs_reconciled()
 
 def test_gw28_cross_controller_isolation_and_secret_safe_repr() -> None:
     async def _run() -> None:
-        ctrl_a = NativeAdmissionController(max_concurrent_connections=4, max_connections_per_tenant=4)
-        ctrl_b = NativeAdmissionController(max_concurrent_connections=4, max_connections_per_tenant=4)
+        ctrl_a = NativeAdmissionController(
+            max_concurrent_connections=4, max_connections_per_tenant=4
+        )
+        ctrl_b = NativeAdmissionController(
+            max_concurrent_connections=4, max_connections_per_tenant=4
+        )
 
         secret_conn = "secret-conn-id-999"
         secret_tenant = "secret-tenant-xyz"
@@ -317,7 +321,9 @@ def test_gw28_gil_detachment_under_contended_close_and_principal_parity() -> Non
         t.join(timeout=1.0)
         elapsed = time.perf_counter() - t0
         assert not t.is_alive(), "close() deadlocked instead of detaching GIL"
-        assert elapsed < 0.5, f"close() took {elapsed:.3f}s (expected fast wakeup, not 0.8s timeout)"
+        assert elapsed < 0.5, (
+            f"close() took {elapsed:.3f}s (expected fast wakeup, not 0.8s timeout)"
+        )
         assert len(close_result) == 1
         outcome = close_result[0]
         assert outcome.state == ConnectionState.CLOSED
@@ -371,4 +377,6 @@ asyncio.run(main())
         timeout=15,
         check=False,
     )
-    assert proc.returncode == 0, f"Py_FinalizeEx failed: stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    assert proc.returncode == 0, (
+        f"Py_FinalizeEx failed: stdout={proc.stdout!r}, stderr={proc.stderr!r}"
+    )

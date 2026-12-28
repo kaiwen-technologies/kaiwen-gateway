@@ -337,9 +337,7 @@ class NativeConnectionSupervisor(_BaseNativeSupervisor):
         policy: LifecyclePolicy | None = None,
     ) -> None:
         if not isinstance(lease, NativeAdmissionLease):
-            raise TypeError(
-                f"lease must be a NativeAdmissionLease, got {type(lease).__name__}"
-            )
+            raise TypeError(f"lease must be a NativeAdmissionLease, got {type(lease).__name__}")
         effective_policy = LifecyclePolicy() if policy is None else policy
         if not isinstance(effective_policy, LifecyclePolicy):
             raise TypeError(
