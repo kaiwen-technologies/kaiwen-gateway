@@ -56,9 +56,9 @@ All local qualification runs executed against the immutable installed wheels in 
   - Sustained Throughput: **`227,683.8 ops/s`** across 4 concurrent worker threads + periodic subprocess lifecycle checks
 - **Subprocess Lifecycle (`Py_FinalizeEx`):** **`30 / 30`** clean exits (`rc = 0`)
 - **OS-Level Resource Stability Over 180 Samples (`status = "measured"` on every sample):**
-  - **RSS:** `start = 35.297 MB` -> `sample[0] = 35.922 MB` -> `mid (900s, sample[89]) = 32.559 MB` -> `sample[179] = 34.121 MB` -> `end = 34.062 MB` (range `31.984–36.879 MB`, `peak_max = 37.613 MB`, net drift **`-1.235 MB`** — zero monotonic memory leak).
-  - **Threads:** `os_threads`: `start = 7`, steady-state during 4-worker soak `5–11`, `end = 1`; `python_threads`: `start = 1`, steady-state `5`, `end = 1` (zero thread leak; clearly distinguishes OS thread count from Python `threading.active_count()`).
-  - **OS Handles:** `start = 192`, steady-state `197–205`, `end = 193` (`+1` net — zero handle leak).
+  - **RSS:** `start = 35.297 MB` -> `sample[0] = 35.922 MB` -> `mid (900s, sample[89]) = 32.559 MB` -> `sample[179] = 34.121 MB` -> `end = 34.062 MB` (range `31.984–36.879 MB`, `peak_max = 37.613 MB`, net drift **`-1.235 MB`** — no unbounded RSS growth observed across the 180-sample, 1,800.31s window).
+  - **Threads:** `os_threads`: `start = 7`, steady-state during 4-worker soak `5–11`, `end = 1`; `python_threads`: `start = 1`, steady-state `5`, `end = 1` (bounded thread count returning to baseline at completion; clearly distinguishes OS thread count from Python `threading.active_count()`).
+  - **OS Handles:** `start = 192`, steady-state `197–205`, `end = 193` (`+1` net — bounded handle count with no sustained upward trend observed over the 30-minute window).
   - **CPU Time:** `start = 0.2812 s` -> `end = 1736.0625 s`.
 - *(Scope boundary: This 1,800-second soak certifies the **stateless** PyO3/ABI3 validation bindings only. It does NOT claim stateful Gateway lifecycle, async runtime, or network transport soak coverage.)*
 

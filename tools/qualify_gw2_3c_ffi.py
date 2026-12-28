@@ -93,6 +93,7 @@ class ResourceSnapshot:
     handles_or_fds: int | None
     cpu_seconds: float | None
     error_detail: str | None = None
+    metric_statuses: dict[str, ResourceStatus] | None = None
 
 
 @dataclass(frozen=True)
@@ -229,14 +230,31 @@ def collect_resource_snapshot() -> ResourceSnapshot:
                 finally:
                     k32.CloseHandle(snap)
 
+            metric_statuses: dict[str, ResourceStatus] = {
+                "current_rss_mb": "measured",
+                "peak_rss_mb": "measured",
+                "os_threads": "measured" if os_thr is not None else "failed",
+                "python_threads": "measured",
+                "handles_or_fds": "measured" if handles is not None else "failed",
+                "cpu_seconds": "measured",
+            }
+            overall_status: ResourceStatus = (
+                "failed" if "failed" in metric_statuses.values() else "measured"
+            )
             return ResourceSnapshot(
-                status="measured",
+                status=overall_status,
                 current_rss_mb=rss_mb,
                 peak_rss_mb=peak_mb,
                 os_threads=os_thr,
                 python_threads=py_threads,
                 handles_or_fds=handles,
                 cpu_seconds=cpu_s,
+                error_detail=(
+                    None
+                    if overall_status == "measured"
+                    else "one or more individual Windows OS resource counters failed to read"
+                ),
+                metric_statuses=metric_statuses,
             )
         except Exception as exc:
             return ResourceSnapshot(
@@ -269,14 +287,31 @@ def collect_resource_snapshot() -> ResourceSnapshot:
             proc_fd = pathlib.Path("/proc/self/fd")
             if proc_fd.exists():
                 fds = len(list(proc_fd.iterdir()))
+            metric_statuses_posix: dict[str, ResourceStatus] = {
+                "current_rss_mb": "measured" if cur_rss is not None else "unsupported",
+                "peak_rss_mb": "measured",
+                "os_threads": "measured" if os_thr_posix is not None else "unsupported",
+                "python_threads": "measured",
+                "handles_or_fds": "measured" if fds is not None else "unsupported",
+                "cpu_seconds": "measured",
+            }
+            overall_posix: ResourceStatus = (
+                "unsupported" if "unsupported" in metric_statuses_posix.values() else "measured"
+            )
             return ResourceSnapshot(
-                status="measured",
-                current_rss_mb=cur_rss if cur_rss is not None else peak_mb,
+                status=overall_posix,
+                current_rss_mb=cur_rss,
                 peak_rss_mb=peak_mb,
                 os_threads=os_thr_posix,
                 python_threads=py_threads,
                 handles_or_fds=fds,
                 cpu_seconds=cpu_s,
+                error_detail=(
+                    None
+                    if overall_posix == "measured"
+                    else "one or more POSIX /proc resource metrics unavailable on host"
+                ),
+                metric_statuses=metric_statuses_posix,
             )
         except Exception as exc:
             return ResourceSnapshot(
@@ -380,17 +415,30 @@ def _check_resource_snapshot(
     failures: list[str],
     partial_reasons: list[str],
 ) -> None:
-    """Fail-closed validation of an OS ResourceSnapshot dict."""
+    """Fail-closed validation of an OS ResourceSnapshot dict including per-metric statuses."""
     if not isinstance(rs, dict):
         failures.append(f"{label}: missing or invalid resource snapshot")
         return
     status = rs.get("status")
-    if status == "measured":
-        return
     if status == "unsupported":
         partial_reasons.append(f"{label}: unsupported on host")
         return
-    failures.append(f"{label}: non-measured resource status ({status!r})")
+    if status != "measured":
+        failures.append(f"{label}: non-measured resource status ({status!r})")
+        return
+    # Verify required measured numeric fields are non-None (never silently missing).
+    for field in ("current_rss_mb", "peak_rss_mb", "os_threads", "handles_or_fds", "cpu_seconds"):
+        if rs.get(field) is None:
+            failures.append(f"{label}: status='measured' but {field} is None")
+    metric_statuses = rs.get("metric_statuses")
+    if isinstance(metric_statuses, dict):
+        for metric_name, m_status in metric_statuses.items():
+            if m_status == "measured":
+                continue
+            if m_status == "unsupported":
+                partial_reasons.append(f"{label}.{metric_name}: unsupported on host")
+            else:
+                failures.append(f"{label}.{metric_name}: non-measured status ({m_status!r})")
 
 
 def evaluate_qualification_result(
