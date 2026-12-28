@@ -23,7 +23,7 @@ Prior to GW2.7, `ManagedSupervisor::is_cleanly_closed_and_released()` in `crates
    - `TerminalOutcomeBreakdown [u64; 63]` continues to record exact-once terminal outcomes per connection.
 3. **Tier 3 (Fixed-Capacity Secret-Safe Ring Buffer):**
    - `MAX_HISTORICAL_FAILURE_SUMMARIES = 256` (`VecDeque<HistoricalFailureSummary>`).
-   - Stores only bounded enum/counter fields (`TerminalReason`, `TerminationConfirmation`, `u64` worker/cleanup failure counts) — zero raw untrusted claims, tokens, or unbounded strings.
+   - Stores strictly three finite enum fields (`ConnectionState`, `TerminalReason`, `TerminationConfirmation`) — zero identity labels, raw untrusted claims, tokens, or unbounded strings.
    - Overflow increments `dropped_historical_failure_summaries: u64` (`saturating_add(1)`), exposed via `InstanceDrainCoordinator::dropped_historical_failure_summaries()` and `CoreTelemetrySnapshot.dropped_historical_failure_summaries`.
 4. **Backward Compatibility & Explicit Compaction API:**
    - Existing `retire_closed_connection`, `retire_closed_principal_connection`, and `prune_closed_connections` preserve strict `Closed/ConfirmedClean`-only semantics so all existing `GW1.3-B2` and `GW2.2-D R2` contracts remain intact.

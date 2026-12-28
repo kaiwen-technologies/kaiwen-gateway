@@ -216,15 +216,6 @@ impl Default for DrainPolicy {
     }
 }
 
-/// Immutable, secret-safe historical summary of an executed instance drain (`GW1.3-B2`).
-///
-/// Guarantees exact conservative cohort partition:
-/// `initial_connections == graceful_completions + force_closed + unresolved_connections`.
-///
-/// Historical reports never change after creation; live capacity changes (such as late worker
-/// exits or authorized quarantine recovery) are observed separately via
-/// [`InstanceDrainCoordinator::admission_snapshot`], [`InstanceDrainCoordinator::telemetry_snapshot`],
-/// and [`InstanceDrainCoordinator::current_unresolved_connections`].
 /// Fixed upper bound for retained secret-safe historical failure summaries (Tier 3, ADR-0014).
 pub const MAX_HISTORICAL_FAILURE_SUMMARIES: usize = 256;
 
@@ -241,7 +232,15 @@ pub struct HistoricalFailureSummary {
     pub confirmation: TerminationConfirmation,
 }
 
-/// Summary report produced upon completion of an instance drain.
+/// Immutable, secret-safe historical summary of an executed instance drain (`GW1.3-B2`).
+///
+/// Guarantees exact conservative cohort partition:
+/// `initial_connections == graceful_completions + force_closed + unresolved_connections`.
+///
+/// Historical reports never change after creation; live capacity changes (such as late worker
+/// exits or authorized quarantine recovery) are observed separately via
+/// [`InstanceDrainCoordinator::admission_snapshot`], [`InstanceDrainCoordinator::telemetry_snapshot`],
+/// and [`InstanceDrainCoordinator::current_unresolved_connections`].
 #[derive(Clone, Copy, PartialEq)]
 pub struct DrainReport {
     /// Managed connections present when draining began.
@@ -1222,38 +1221,36 @@ impl InstanceDrainCoordinator {
                 if !matches_instance(&entry.supervisor) {
                     return None;
                 }
+                let outcome = entry.supervisor.outcome().ok().flatten()?;
                 if entry.supervisor.is_cleanly_closed_and_released() {
-                    Some(true) // cleanly closed
+                    Some((true, outcome)) // cleanly closed
                 } else if allow_reconciled_failed
                     && entry.supervisor.is_reconciled_failed_and_released()
                 {
-                    Some(false) // reconciled failed
+                    Some((false, outcome)) // reconciled failed
                 } else {
                     None
                 }
             });
-            let Some(is_clean_closed) = retirement_kind else {
+            let Some((is_clean_closed, outcome)) = retirement_kind else {
                 return Ok(false);
             };
             let mut emitted = None;
             if let Some(mut entry) = guard.supervisors.remove(conn_id) {
-                let outcome_opt = entry.supervisor.outcome().ok().flatten();
                 if !entry.telemetry_recorded {
-                    if let Some(ref outcome) = outcome_opt {
-                        record_terminal_outcome(&mut guard.counters, outcome);
-                        entry.telemetry_recorded = true;
-                        emitted = Some(TelemetryEvent::ConnectionTerminated {
-                            state: outcome.state(),
-                            reason: outcome.reason(),
-                            confirmation: outcome.termination_confirmation(),
-                        });
-                    }
+                    record_terminal_outcome(&mut guard.counters, &outcome);
+                    entry.telemetry_recorded = true;
+                    emitted = Some(TelemetryEvent::ConnectionTerminated {
+                        state: outcome.state(),
+                        reason: outcome.reason(),
+                        confirmation: outcome.termination_confirmation(),
+                    });
                 }
                 if is_clean_closed {
                     guard.retired_supervisors_total =
                         guard.retired_supervisors_total.saturating_add(1);
-                } else if let Some(ref outcome) = outcome_opt {
-                    guard.record_reconciled_failure_compaction(outcome);
+                } else {
+                    guard.record_reconciled_failure_compaction(&outcome);
                 }
                 (true, emitted)
             } else {
