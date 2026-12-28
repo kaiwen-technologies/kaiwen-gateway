@@ -1,4 +1,4 @@
-//! Opt-in PyO3/ABI3 Python bindings for `kaiwen-core` (`GW2.3`–`GW2.6`).
+//! Opt-in PyO3/ABI3 Python bindings for `kaiwen-core` (`GW2.3`–`GW2.8`).
 //!
 //! # Safety and Scope Boundaries
 //! - `crates/kaiwen-core` and `crates/kaiwen-transport` retain `#![forbid(unsafe_code)]`.
@@ -6,9 +6,10 @@
 //!   only PyO3 `#[pymodule]` / `#[pyfunction]` / `#[pyclass]` procedural macro expansions emit
 //!   CPython C-API glue.
 //! - Exposes stateless Core validators plus isolated experimental stateful pilots
-//!   (`_NativeAdmissionController` and descriptor-only `_NativeModuleRegistry`).
-//!   No stateful supervisors, drain coordinators, transport ownership, replay caches, token
-//!   verification, Python callbacks, background threads, network I/O, or global mutable registries.
+//!   (`_NativeAdmissionController`, descriptor-only `_NativeModuleRegistry`, and callback-free
+//!   `_NativeConnectionSupervisor` / `_NativePrincipalSupervisor`).
+//!   No Python callbacks, transport ownership, replay caches, token verification, background
+//!   threads, network I/O, or global mutable registries.
 //! - Every Rust entry point wraps core execution in `std::panic::catch_unwind` to prevent
 //!   unwinding across the CPython FFI boundary (note: `catch_unwind` handles unwind-capable
 //!   panics only, not abort-mode panics or OS allocation/process failures).
@@ -18,6 +19,7 @@
 
 mod admission;
 mod registry;
+mod supervisor;
 
 use std::collections::BTreeMap;
 use std::panic::{self, AssertUnwindSafe};
@@ -529,6 +531,7 @@ fn _kaiwen_gateway_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(_test_trigger_panic, m)?)?;
     admission::register_admission_module(m)?;
     registry::register_registry_module(m)?;
+    supervisor::register_supervisor_module(m)?;
     let _ = (IngressMode::Disabled, EventsIngressMode::Disabled);
     Ok(())
 }

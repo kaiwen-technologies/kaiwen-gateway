@@ -607,6 +607,21 @@ impl FfiPilotLease {
         self.inner
             .release_by_token(&self.connection_id, self.token, &self.released)
     }
+
+    /// Mark this pilot lease as quarantined so `Drop` will NOT release its capacity slot while
+    /// unresolved obligations remain (`P1-A`).
+    #[cfg(feature = "experimental-ffi-supervisor")]
+    pub(crate) fn quarantine_unresolved(&self) {
+        self.inner
+            .quarantine_by_token(&self.connection_id, self.token);
+    }
+
+    /// Verify against the issuing controller (`L2`) that this pilot lease's exact generation token
+    /// is still active (`P1-D`).
+    #[cfg(feature = "experimental-ffi-supervisor")]
+    pub(crate) fn verify_active_in_controller(&self) -> Result<bool, CoreError> {
+        self.is_active()
+    }
 }
 
 #[cfg(feature = "experimental-ffi-admission")]

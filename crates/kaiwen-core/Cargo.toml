@@ -16,6 +16,9 @@ default = []
 # Narrowly scoped opaque lease bridge for the isolated experimental PyO3 admission pilot.
 # Never constructs or exposes VerifiedConnectionContext / VerifiedPrincipalContext.
 experimental-ffi-admission = []
+# Narrowly scoped callback-free supervisor bridge for the isolated experimental PyO3 supervisor pilot.
+# Reuses FfiPilotLease without ever constructing or exposing Verified*Context or ExternalIsolation*.
+experimental-ffi-supervisor = ["experimental-ffi-admission"]
 
 [dependencies]
 # GW1.2 preserves zero external runtime dependencies (pure std) under D10 Option 1.
