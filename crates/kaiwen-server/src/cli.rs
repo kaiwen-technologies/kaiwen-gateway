@@ -43,10 +43,13 @@ pub const ENV_MAX_CONNECTIONS_PER_TENANT: &str = "KAIWEN_GATEWAY_MAX_CONNECTIONS
 pub const ENV_INGRESS_MODE: &str = "KAIWEN_GATEWAY_INGRESS_MODE";
 /// Synthetic HMAC-SHA256 signing key environment variable (never logged/echoed).
 pub const ENV_SYNTHETIC_KEY: &str = "KAIWEN_GATEWAY_SYNTHETIC_KEY";
+/// Optional Tokio worker thread count override (`1..=64`).
+pub const ENV_WORKER_THREADS: &str = "KAIWEN_GATEWAY_WORKER_THREADS";
 
 const VALID_LOG_LEVELS: &[&str] = &["critical", "error", "warning", "info", "debug", "trace"];
 const MIN_WS_MAX_SIZE: usize = 1024;
 const MAX_WS_MAX_SIZE: usize = 1_048_576;
+const MAX_WORKER_THREADS: usize = 64;
 
 /// Parsed CLI command.
 #[derive(Debug, Clone, PartialEq)]
@@ -94,6 +97,8 @@ pub struct ServeOptions {
     pub log_level: String,
     /// Maximum WebSocket frame/message payload bytes (`1024..=1_048_576`, default `65536`).
     pub ws_max_size: usize,
+    /// Optional explicit Tokio worker thread count (`1..=64`; `None` preserves Tokio default).
+    pub worker_threads: Option<usize>,
 }
 
 impl Default for ServeOptions {
@@ -104,6 +109,7 @@ impl Default for ServeOptions {
             config: CheckConfigOptions::default(),
             log_level: "info".to_owned(),
             ws_max_size: 65_536,
+            worker_threads: None,
         }
     }
 }
@@ -265,6 +271,20 @@ fn parse_serve(args: &[String]) -> Result<ServeOptions, CliParseError> {
                     )));
                 }
                 opts.ws_max_size = parsed;
+            }
+            "--worker-threads" => {
+                let raw = take_value(args, &mut i, "--worker-threads")?;
+                let parsed: usize = raw.parse().map_err(|_| {
+                    CliParseError::value(format!(
+                        "invalid --worker-threads '{raw}': must be within 1..={MAX_WORKER_THREADS}"
+                    ))
+                })?;
+                if !(1..=MAX_WORKER_THREADS).contains(&parsed) {
+                    return Err(CliParseError::value(format!(
+                        "invalid --worker-threads: must be within 1..={MAX_WORKER_THREADS}"
+                    )));
+                }
+                opts.worker_threads = Some(parsed);
             }
             "-h" | "--help" => {
                 return Err(CliParseError {
@@ -603,10 +623,29 @@ where
         }
     };
 
-    let rt = match tokio::runtime::Builder::new_multi_thread()
-        .enable_all()
-        .build()
-    {
+    let effective_workers = match opts.worker_threads {
+        Some(n) => Some(n),
+        None => match env_lookup(ENV_WORKER_THREADS) {
+            Some(raw) => match raw.trim().parse::<usize>() {
+                Ok(n) if (1..=MAX_WORKER_THREADS).contains(&n) => Some(n),
+                _ => {
+                    let _ = writeln!(
+                        stderr,
+                        "Configuration error: {ENV_WORKER_THREADS} must be within 1..={MAX_WORKER_THREADS}"
+                    );
+                    return 1;
+                }
+            },
+            None => None,
+        },
+    };
+
+    let mut rt_builder = tokio::runtime::Builder::new_multi_thread();
+    rt_builder.enable_all();
+    if let Some(n) = effective_workers {
+        rt_builder.worker_threads(n);
+    }
+    let rt = match rt_builder.build() {
         Ok(r) => r,
         Err(err) => {
             let _ = writeln!(stderr, "Runtime initialization error: {err}");

@@ -108,6 +108,12 @@ fn serve_rejects_non_loopback_and_missing_or_short_synthetic_key() {
     let (code_port, _, _) = run_with_env(&["serve", "--port", "0"], &[]);
     assert_eq!(code_port, 1);
 
+    let (code_wt0, _, _) = run_with_env(&["serve", "--worker-threads", "0"], &[]);
+    assert_eq!(code_wt0, 1);
+
+    let (code_wt99, _, _) = run_with_env(&["serve", "--worker-threads", "99"], &[]);
+    assert_eq!(code_wt99, 1);
+
     // Missing key for synthetic ingress fails closed
     let (code_nokey, _, err_nokey) = run_with_env(&["serve", "--ingress-mode", "synthetic"], &[]);
     assert_eq!(code_nokey, 1);
