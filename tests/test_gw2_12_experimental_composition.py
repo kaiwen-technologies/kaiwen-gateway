@@ -130,6 +130,19 @@ def test_wp21_composition_fails_closed_on_forbidden_backends_and_unsupported_cap
         compose_experimental_native_gateway(authenticator=object())
     assert e_auth.value.capability == CAPABILITY_PRODUCTION_AUTH_PORTS
 
+    with pytest.raises(UnsupportedNativeCapabilityError) as e_authz:
+        compose_experimental_native_gateway(authorizer=object())
+    assert e_authz.value.capability == CAPABILITY_PRODUCTION_AUTH_PORTS
+
+    with pytest.raises(UnsupportedNativeCapabilityError):
+        compose_experimental_native_gateway(synthetic_auth_bridge=object())
+
+    with pytest.raises(UnsupportedNativeCapabilityError):
+        compose_experimental_native_gateway(enable_synthetic_media=True)
+
+    with pytest.raises(UnsupportedNativeCapabilityError):
+        compose_experimental_native_gateway(ai_media_port_factory=object())
+
     with pytest.raises(UnsupportedNativeCapabilityError) as e_ev:
         compose_experimental_native_gateway(enable_events=True)
     assert e_ev.value.capability == CAPABILITY_EVENTS_INGRESS
@@ -192,6 +205,11 @@ def test_wp20_wp23_composition_single_owner_lifecycle_rollback_and_honest_shutdo
         snap = comp.coherent_snapshot_fast()
         assert snap.active_connections == 0 and snap.retired_closed_connections == 1
         assert "comp-1" not in repr(comp)
+
+        # Invalid shutdown policy must fail BEFORE transitioning state out of INITIALIZED
+        with pytest.raises(TypeError):
+            comp.shutdown(policy="not-a-policy")  # type: ignore[arg-type]
+        assert comp.state is ExperimentalCompositionState.INITIALIZED
 
     assert str(comp.state) == ExperimentalCompositionState.STOPPED.value
     rep1 = comp.shutdown()

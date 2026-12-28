@@ -361,6 +361,10 @@ class ExperimentalNativeGatewayComposition:
 
     def shutdown(self, policy: DrainPolicy | None = None) -> NativeDrainReport:
         """Deterministic, idempotent shutdown preserving ADR-0014 Option A failure honesty."""
+        if policy is not None and not isinstance(policy, DrainPolicy):
+            raise TypeError(
+                f"policy must be a DrainPolicy or None, got {type(policy).__name__}"
+            )
         if self._state is ExperimentalCompositionState.STOPPED and self._drain_report is not None:
             return self._drain_report
         if self._state is ExperimentalCompositionState.FAILED:

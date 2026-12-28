@@ -3,11 +3,11 @@
 Drives 100,000 meaningful state-machine operations across 5 reproducible seeds
 (20,000 ops/seed) against the installed experimental native runtime wheel, exercising:
 - Call & principal admission, duplicate/global/tenant capacity rejection
-- Supervisor & worker lifecycle (`complete_ok`, `complete_cancelled`, `complete_failed`)
+- Supervisor & worker lifecycle (`complete_ok`, `NORMAL` & `STARTUP_FAILED` terminal reasons)
 - Cleanup obligations (`CONFIRMED_CLEAN`, `FAILED_BUT_RESOURCE_VERIFIED`)
 - ADR-0014 bounded failure compaction & 256-entry ring cap
-- `coherent_snapshot_fast()` tear-free invariant checking
-- Cross-runtime isolation & post-drain `InstanceDrainingError` fail-closed enforcement
+- `coherent_snapshot_fast()` invariant checking
+- Post-drain `InstanceDrainingError` fail-closed enforcement
 - Exact lifetime & cohort conservation laws at drain
 """
 
