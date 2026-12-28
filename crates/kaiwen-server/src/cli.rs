@@ -178,7 +178,9 @@ fn parse_check_config(args: &[String]) -> Result<CheckConfigOptions, CliParseErr
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
-            "--instance-name" => opts.instance_name = Some(take_value(args, &mut i, "--instance-name")?),
+            "--instance-name" => {
+                opts.instance_name = Some(take_value(args, &mut i, "--instance-name")?)
+            }
             "--max-concurrent-connections" => {
                 opts.max_concurrent_connections =
                     Some(take_value(args, &mut i, "--max-concurrent-connections")?);
@@ -187,7 +189,9 @@ fn parse_check_config(args: &[String]) -> Result<CheckConfigOptions, CliParseErr
                 opts.max_connections_per_tenant =
                     Some(take_value(args, &mut i, "--max-connections-per-tenant")?);
             }
-            "--ingress-mode" => opts.ingress_mode = Some(take_value(args, &mut i, "--ingress-mode")?),
+            "--ingress-mode" => {
+                opts.ingress_mode = Some(take_value(args, &mut i, "--ingress-mode")?)
+            }
             "-h" | "--help" => {
                 return Err(CliParseError {
                     message: usage_text().to_owned(),
@@ -356,7 +360,10 @@ fn parse_doctor(args: &[String]) -> Result<Command, CliParseError> {
 ///
 /// # Errors
 /// Returns a sanitized error string if any field fails validation.
-pub fn resolve_core_config<F>(opts: &CheckConfigOptions, env_lookup: F) -> Result<CoreConfig, String>
+pub fn resolve_core_config<F>(
+    opts: &CheckConfigOptions,
+    env_lookup: F,
+) -> Result<CoreConfig, String>
 where
     F: Fn(&str) -> Option<String>,
 {
@@ -371,9 +378,10 @@ where
         .clone()
         .or_else(|| env_lookup(ENV_MAX_CONCURRENT_CONNECTIONS));
     let max_concurrent = match max_concurrent_raw {
-        Some(raw) => raw.trim().parse::<u32>().map_err(|_| {
-            "max_concurrent_connections must be a positive integer".to_owned()
-        })?,
+        Some(raw) => raw
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| "max_concurrent_connections must be a positive integer".to_owned())?,
         None => 25,
     };
 
@@ -382,9 +390,10 @@ where
         .clone()
         .or_else(|| env_lookup(ENV_MAX_CONNECTIONS_PER_TENANT));
     let max_per_tenant = match max_per_tenant_raw {
-        Some(raw) => raw.trim().parse::<u32>().map_err(|_| {
-            "max_connections_per_tenant must be a positive integer".to_owned()
-        })?,
+        Some(raw) => raw
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| "max_connections_per_tenant must be a positive integer".to_owned())?,
         None => 10,
     };
 
@@ -499,12 +508,7 @@ where
     }
 }
 
-fn run_doctor<F, W1, W2>(
-    json: bool,
-    env_lookup: F,
-    stdout: &mut W1,
-    stderr: &mut W2,
-) -> i32
+fn run_doctor<F, W1, W2>(json: bool, env_lookup: F, stdout: &mut W1, stderr: &mut W2) -> i32
 where
     F: Fn(&str) -> Option<String>,
     W1: Write,
@@ -558,12 +562,7 @@ where
 }
 
 #[allow(clippy::too_many_lines)]
-fn run_serve<F, W1, W2>(
-    opts: &ServeOptions,
-    env_lookup: F,
-    stdout: &mut W1,
-    stderr: &mut W2,
-) -> i32
+fn run_serve<F, W1, W2>(opts: &ServeOptions, env_lookup: F, stdout: &mut W1, stderr: &mut W2) -> i32
 where
     F: Fn(&str) -> Option<String>,
     W1: Write,
