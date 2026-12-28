@@ -15,7 +15,7 @@
 - **Explicit `close()` vs GC Nondeterminism:** Exposing Rust `AdmissionLease` directly with `Drop`-based release causes GC nondeterminism (unpredictable capacity release on refcount/cyclic GC). Explicit `release()` / `close()` + context managers MUST be authoritative; dropping an un-released handle must follow an explicitly documented, fail-safe contract and never silently violate supervisor quarantine.
 - **`Py_FinalizeEx` Hazards:** **None** inside Rust `AdmissionInner` (pure Rust types only, zero `Py<PyAny>`).
 - **GIL vs Lock Ordering (`L2`):** Short `O(1)` `std::sync::Mutex` critical sections with zero callbacks -> **zero reentrancy or deadlock hazard**. Wrapping contended acquisitions in `py.detach(...)` prevents stalling other Python threads.
-- **Affinity, Generation, Security Authority:** Python enforces single-event-loop affinity (`_check_loop()`, `admission.py:279-287`) and `async` signatures; a native facade must preserve `_check_loop()` and single-backend consistency. Rust already has `NEXT_CONTROLLER_ID`, monotonic `LeaseToken(u64)`, `LeaseReservationId`, `Arc::ptr_eq` cross-controller checks, and fail-closed `AdmissionStatePoisoned`. **Security boundary note:** Rust `AdmissionController::acquire` requires `VerifiedConnectionContext` (`identity.rs:766-768`), whereas Python's `VerifiedConnectionContext` is a user-constructible dataclass (`admission.py:12-16`). Bridging requires a strictly scoped internal FFI path documented as carrying Python's existing trust boundary without exposing public Rust forging constructors.
+- **Affinity, Generation, Security Authority:** Python enforces single-event-loop affinity (`_check_loop()`, `admission.py:296-305`) and `async` signatures; a native facade must preserve `_check_loop()` and single-backend consistency. Rust already has `NEXT_CONTROLLER_ID`, monotonic `LeaseToken(u64)`, `LeaseReservationId`, `Arc::ptr_eq` cross-controller checks, and fail-closed `AdmissionStatePoisoned`. **Security boundary note:** Rust `AdmissionController::acquire` requires `VerifiedConnectionContext` (`identity.rs:622-660`), whereas Python's `VerifiedConnectionContext` is a user-constructible dataclass (`admission.py:12-16`). Bridging requires a strictly scoped internal FFI path documented as carrying Python's existing trust boundary without exposing public Rust forging constructors.
 
 ### 1.2 `ModuleRegistry`
 *Sources:* `crates/kaiwen-core/src/registry.rs`, `src/kaiwen_gateway/core/registry.py`
@@ -26,7 +26,7 @@
 ### 1.3 `ConnectionSupervisor` (+ `PrincipalConnectionSupervisor`, `WorkerGuard`)
 *Sources:* `crates/kaiwen-core/src/supervisor.rs`, `src/kaiwen_gateway/core/lifecycle.py`
 
-- **Ownership & `Drop` Divergence:** `WorkerGuard::drop` records `Failed|Panicked` and can release `L2`; `SupervisorInner::drop` acquires `L2` to quarantine unresolved leases (`supervisor.rs:559-581`). On `cleanup_timeout`, Python `lifecycle.py:23-29` **releases** capacity to avoid deadlock, whereas Rust `supervisor.rs:19-34` **retains/quarantines** capacity until resolved or externally isolated.
+- **Ownership & `Drop` Divergence:** `WorkerGuard::drop` records `Failed|Panicked` and can release `L2`; `SupervisorInner::drop` acquires `L2` to quarantine unresolved leases (`supervisor.rs:591-614`). On `cleanup_timeout`, Python `lifecycle.py:23-29` **releases** capacity to avoid deadlock, whereas Rust `supervisor.rs:19-34` **retains/quarantines** capacity until resolved or externally isolated.
 - **SEVERE `Py_FinalizeEx` & GIL Deadlock Hazards:**
   - `register_cleanup` stores `Box<dyn FnOnce() -> CleanupOutcome + Send + 'static>` (`supervisor.rs:72`). Bridging Python cleanup callbacks stores `Py<PyAny>` inside Rust `SupervisorState.cleanups`; surviving into `Py_FinalizeEx` causes UAF/abort.
   - `execute_teardown`, `wait_closed`, `wait_closed_timeout`, and `CancellationToken::wait_cancelled` block on `Condvar`. Calling them while holding the GIL **deadlocks** any Python worker/cleanup callback needing the GIL. Even with `py.detach(...)`, blocking the `asyncio` event loop thread starves every Python coroutine worker.
@@ -35,8 +35,8 @@
 ### 1.4 `InstanceDrainCoordinator` (+ `PendingDrain`, `TelemetrySink`)
 *Sources:* `crates/kaiwen-core/src/draining.rs`, `src/kaiwen_gateway/core/draining.py`
 
-- **Ownership & `Gate E` Mismatch:** Rust owns `AdmissionController` by value (`draining.rs:636-659`), whereas Python borrows an external `controller` by reference (`draining.py:216-243`). Dropping `PendingDrain` without `finish()` aborts the drain (`DrainFailed`).
-- **SEVERE `Py_FinalizeEx` & GIL Deadlock Hazards:** Compounds all `ConnectionSupervisor` hazards plus `TelemetrySink` (`Py<PyAny>`) and `std::thread::scope` (`MAX_DRAIN_CLOSE_LANES = 4`, `draining.rs:1192-1219`) OS threads that would deadlock or abort if calling `Python::attach` during `Py_FinalizeEx` or while the GIL is held by `drain()`. Must run off the `asyncio` event loop with `asyncio.shield` so task cancellation cannot drop `PendingDrain`.
+- **Ownership & `Gate E` Mismatch:** Rust owns `AdmissionController` by value (`draining.rs:565-586`), whereas Python borrows an external `controller` by reference (`draining.py:216-243`). Dropping `PendingDrain` without `finish()` aborts the drain (`DrainFailed`).
+- **SEVERE `Py_FinalizeEx` & GIL Deadlock Hazards:** Compounds all `ConnectionSupervisor` hazards plus `TelemetrySink` (`Py<PyAny>`) and `std::thread::scope` (`MAX_DRAIN_CLOSE_LANES = 4`, `draining.rs:1284-1295`) OS threads that would deadlock or abort if calling `Python::attach` during `Py_FinalizeEx` or while the GIL is held by `drain()`. Must run off the `asyncio` event loop with `asyncio.shield` so task cancellation cannot drop `PendingDrain`.
 
 ### 1.5 `HookRegistry` (`ConnectionHook`)
 *Sources:* `crates/kaiwen-core/src/hooks.rs` *(no Python equivalent in `v0.1.0b2`)*
@@ -64,7 +64,7 @@
 
 **Safest (and ONLY Recommended) Initial Stateful Pilot:** **`AdmissionController` (+ `AdmissionLease` / `PrincipalAdmissionLease`) — Metadata/Capacity-Only Stateful Pilot.**
 
-- **Why `AdmissionController` first:** Zero `Py<PyAny>` in Rust (eliminates `Py_FinalizeEx` UAF and GC-cycle leaks), zero callbacks and zero `Condvar` blocking (eliminates GIL-vs-mutex deadlocks), existing generation & cross-controller isolation (`LeaseReservationId`, `Arc::ptr_eq`, `AdmissionStatePoisoned`), and high behavioral parity with Python (`Duplicate -> Global -> Tenant` check order, shared call+principal pool).
+- **Why `AdmissionController` first:** Holds no `Py<PyAny>` in Rust (avoids `Py_FinalizeEx` UAF and Python-Rust GC-cycle leaks by construction), has no Python callbacks and no `Condvar` blocking (avoids GIL-vs-mutex callback reentrancy within the analyzed lock graph), reuses existing generation & cross-controller isolation (`LeaseReservationId`, `Arc::ptr_eq`, `AdmissionStatePoisoned`), and matches Python's `Duplicate -> Global -> Tenant` check order and shared call+principal pool.
 - **Mandatory Pilot Guardrails:**
   1. Single-backend-per-instance consistency: a native `AdmissionController` produces only native leases and rejects Python leases (and vice versa) fail-closed.
   2. Preserve Python's `_check_loop()` single-event-loop affinity and `async` facade signatures.

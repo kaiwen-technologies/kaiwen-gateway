@@ -8,13 +8,17 @@
 
 ## 1. Architectural Boundary Distinction (Critical)
 
-Every classification in this matrix explicitly distinguishes between two separate integration boundaries:
+Every classification in this matrix explicitly separates six distinct evidence layers (and NEVER inflates `PARTIAL` into `PASS`):
 
-1. **Independent Rust Core & Transport (`crates/kaiwen-core`, `crates/kaiwen-transport`):** Pure-Rust standalone runtime (`#![forbid(unsafe_code)]`; `kaiwen-core` has zero external runtime dependencies). Verified by Rust unit/integration tests and live loopback differential harnesses (`tools/qualify_gw2_2d_differential.py`), **NOT** wired into Python's stateful runtime.
-2. **Python Native Integration (`crates/kaiwen-python` -> `_kaiwen_gateway_native` + `src/kaiwen_gateway/core/backend.py`):** Strictly opt-in **stateless** copy-in/copy-out validators only (`backend="python"` default, `"auto"` forbidden, zero silent fallback). Stateful Core/Transport objects (`ModuleRegistry`, `AdmissionController`, `ConnectionSupervisor`, `InstanceDrainCoordinator`, `HookRegistry`, `ReplayCache`, `ActiveCallRegistry`, HTTP/WS server) have **zero** Python FFI bindings.
-3. **Approved Tier-1 Experimental Native Platforms vs Deferred Platforms:**
-   - **Approved & CI-Verified:** Linux `manylinux_2_28` `x86_64`, Linux `manylinux_2_28` `aarch64`, Windows `win_amd64` (`x86_64`) across CPython `3.11`, `3.12`, `3.13` (single `cp311-abi3` wheel per platform, running 71-case `--mode ci --wheelhouse wheelhouse --require-ci-pass` differential qualification).
-   - **Explicitly Deferred:** `macos-arm64` (isolated in manual `workflow_dispatch` `.github/workflows/native-ci-macos-experimental.yml` due to runner unavailability), `macos-x86_64`, `windows-arm64`.
+1. **Authoritative Python Runtime (`src/kaiwen_gateway/`):** `kaiwen-gateway==0.1.0b2` (`backend="python"` default) remains the authoritative production/experimental runtime.
+2. **Standalone Rust Core & Transport (`crates/kaiwen-core`, `crates/kaiwen-transport`):** Pure-Rust standalone runtime (`#![forbid(unsafe_code)]`; `kaiwen-core` has zero external runtime dependencies). Verified by Rust unit/integration tests and live loopback differential harnesses (`tools/qualify_gw2_2d_differential.py`), **NOT** wired into Python's stateful runtime.
+3. **Stateless Python Native Integration (`crates/kaiwen-python` -> `_kaiwen_gateway_native` + `src/kaiwen_gateway/core/backend.py`):** Strictly opt-in **stateless** copy-in/copy-out validators only (`backend="python"` default, `"auto"` forbidden, zero silent fallback).
+4. **Future Stateful Python Native Integration:** Stateful Core/Transport objects (`AdmissionController`, `ModuleRegistry`, `ConnectionSupervisor`, `InstanceDrainCoordinator`, `HookRegistry`) have **zero** Python FFI bindings at this baseline (`GW2.4`).
+5. **Deferred Product Functionality:** `GW3`–`GW8` capabilities (Events/Notifications/Voice Rust ports, `/ws/synthetic-media/v1`, `/ws/events/v1`, TLS 1.3/`X25519MLKEM768`, distributed Redis replay, Python `#75` `SIGTERM` closure) remain explicitly deferred.
+6. **Platform Coverage & Missing Evidence:**
+   - **Approved & CI-Verified:** Linux `manylinux_2_28` `x86_64`, Linux `manylinux_2_28` `aarch64`, Windows `win_amd64` (`x86_64`) across CPython `3.11`, `3.12`, `3.13` (single `cp311-abi3` wheel per platform running 71-case `--mode ci --wheelhouse wheelhouse --require-ci-pass`).
+   - **Explicitly Deferred (`NOT_RUN`):** `macos-arm64` (isolated in manual `workflow_dispatch` `.github/workflows/native-ci-macos-experimental.yml`), `macos-x86_64`, `windows-arm64`.
+   - **Bounded Observation Scope:** Continuous 1,800.31-second stateless FFI soak (`409.9M` ops) observed bounded RSS/thread/handle counts over the measured 30-minute window on `windows-x86_64` and is not claimed as proof of absence of all leaks across arbitrary workloads or platforms.
 
 ---
 
