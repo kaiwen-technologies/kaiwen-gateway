@@ -377,19 +377,19 @@ def test_native_concurrent_barrier_acquire_release_and_close() -> None:
         close_barrier.wait(5.0)
         handle.release()
 
+    rel_end_threads: list[threading.Thread] = []
     for idx in range(1, 4):
         t = threading.Thread(target=_release_after_barrier, args=(acquired[idx],))
         t.start()
+        rel_end_threads.append(t)
     close_t = threading.Thread(target=lambda: (close_barrier.wait(5.0), ctrl.close()))
     close_t.start()
     close_t.join(timeout=5.0)
     assert not close_t.is_alive()
+    for t in rel_end_threads:
+        t.join(timeout=5.0)
+        assert not t.is_alive()
 
-    # Wait briefly for remaining 3 release threads to finish via snapshot poll.
-    deadline = 5.0
-    while ctrl.snapshot()[0] != 0 and deadline > 0:
-        threading.Event().wait(0.01)
-        deadline -= 0.01
     assert ctrl.snapshot()[0] == 0
     assert ctrl.owned_lease_count() == 0
     assert ctrl.is_closed is True

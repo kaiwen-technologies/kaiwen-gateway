@@ -70,6 +70,23 @@ class ModuleNotRegisteredError(CoreError, KeyError):
         super().__init__(f"Module {module_id!r} is not registered in this ModuleRegistry")
 
 
+class ModuleRegistryClosedError(ModuleRegistrationError):
+    """Raised when operating on an explicitly closed experimental ModuleRegistry."""
+
+    def __init__(self, message: str = "ModuleRegistry is closed") -> None:
+        super().__init__(message)
+
+
+class ModuleRegistryStatePoisonedError(ModuleRegistrationError):
+    """Raised when a native ModuleRegistry mutex is poisoned and fails closed."""
+
+    def __init__(
+        self,
+        message: str = "ModuleRegistry state is poisoned and cannot safely read or mutate",
+    ) -> None:
+        super().__init__(message)
+
+
 class IdentityError(CoreError):
     """Base exception for Core connection/call identity, scope, and authorization errors."""
 
@@ -245,7 +262,9 @@ class InvalidDrainTransitionError(DrainError):
 
 __all__ = [
     "AdmissionCapacityExceededError",
+    "AdmissionControllerClosedError",
     "AdmissionError",
+    "AdmissionStatePoisonedError",
     "ConnectionLifecycleError",
     "CoreConfigurationError",
     "CoreError",
@@ -266,6 +285,8 @@ __all__ = [
     "LifecycleTimeoutError",
     "ModuleNotRegisteredError",
     "ModuleRegistrationError",
+    "ModuleRegistryClosedError",
+    "ModuleRegistryStatePoisonedError",
     "TenantCapacityExceededError",
     "UnsupportedContractVersionError",
 ]

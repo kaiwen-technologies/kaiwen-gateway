@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = false
-description = "Opt-in stateless PyO3/ABI3 Python bindings for kaiwen-core (GW2.3-A)"
+description = "Opt-in PyO3/ABI3 Python bindings for kaiwen-core (stateless validators + isolated experimental admission/registry pilots)"
 
 [lib]
 name = "_kaiwen_gateway_native"

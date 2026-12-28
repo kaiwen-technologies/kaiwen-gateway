@@ -1,0 +1,4911 @@
+{
+  "harness_revision": "gw2.6-registry-combined-v1",
+  "mode": "soak",
+  "provenance": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "python_version": "3.12.13",
+    "cpu_logical_cores": 12,
+    "native_available": true,
+    "native_package_version": "0.1.0b2",
+    "native_crate_version": "0.1.0-alpha.0",
+    "binding_contract_version": "1.0",
+    "core_contract_version": "1.0",
+    "experimental_registry_contract_version": "0.1-experimental",
+    "imported_base_path": "C:\\Users\\kaiwe\\.gemini\\antigravity\\brain\\4518fc59-043e-487a-8697-6510459d7df6\\scratch\\venv_gw26\\Lib\\site-packages\\kaiwen_gateway\\__init__.py",
+    "imported_native_path": "C:\\Users\\kaiwe\\.gemini\\antigravity\\brain\\4518fc59-043e-487a-8697-6510459d7df6\\scratch\\venv_gw26\\Lib\\site-packages\\_kaiwen_gateway_native.pyd",
+    "base_wheel": "kaiwen_gateway-0.1.0b2-py3-none-any.whl",
+    "base_wheel_sha256": "7c1c80a2c2bbfee49ce9dbff2fd2cc9b7a2e58f456bce12b8b15f77cd90cc57c",
+    "native_wheel": "kaiwen_gateway_native-0.1.0b2-cp311-abi3-win_amd64.whl",
+    "native_wheel_sha256": "29423eb5b54151397c005ba625675e850989a6e6ffcba99e3e2efc307f4ea2b6"
+  },
+  "soak": {
+    "requested_duration_s": 1800.0,
+    "actual_duration_s": 1800.02,
+    "sample_interval_s": 10.0,
+    "samples_collected": 179,
+    "attempted_operations": 464313500,
+    "expected_successes": 371450800,
+    "expected_rejections": 92862700,
+    "unexpected_failures": 0,
+    "final_admission_active_reservations": 0,
+    "final_registry_descriptor_count": 16,
+    "subprocess_attempted": 29,
+    "subprocess_clean_exits": 29,
+    "ops_per_s": 257949.1,
+    "start_resources": {
+      "status": "measured",
+      "current_rss_mb": 31.766,
+      "peak_rss_mb": 32.543,
+      "os_threads": 7,
+      "python_threads": 1,
+      "handles_or_fds": 193,
+      "cpu_seconds": 0.5781,
+      "error_detail": null,
+      "metric_statuses": {
+        "current_rss_mb": "measured",
+        "peak_rss_mb": "measured",
+        "os_threads": "measured",
+        "python_threads": "measured",
+        "handles_or_fds": "measured",
+        "cpu_seconds": "measured"
+      }
+    },
+    "end_resources": {
+      "status": "measured",
+      "current_rss_mb": 7.363,
+      "peak_rss_mb": 32.805,
+      "os_threads": 2,
+      "python_threads": 1,
+      "handles_or_fds": 189,
+      "cpu_seconds": 1397.6094,
+      "error_detail": null,
+      "metric_statuses": {
+        "current_rss_mb": "measured",
+        "peak_rss_mb": "measured",
+        "os_threads": "measured",
+        "python_threads": "measured",
+        "handles_or_fds": "measured",
+        "cpu_seconds": "measured"
+      }
+    },
+    "time_series": [
+      {
+        "elapsed_s": 10.0,
+        "attempted_operations": 3419500,
+        "expected_successes": 2735600,
+        "expected_rejections": 683900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.926,
+          "peak_rss_mb": 32.637,
+          "os_threads": 11,
+          "python_threads": 5,
+          "handles_or_fds": 203,
+          "cpu_seconds": 8.9531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 20.0,
+        "attempted_operations": 6622000,
+        "expected_successes": 5297600,
+        "expected_rejections": 1324400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.945,
+          "peak_rss_mb": 32.781,
+          "os_threads": 11,
+          "python_threads": 5,
+          "handles_or_fds": 203,
+          "cpu_seconds": 20.1094,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 30.0,
+        "attempted_operations": 10019500,
+        "expected_successes": 8015600,
+        "expected_rejections": 2003900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.949,
+          "peak_rss_mb": 32.805,
+          "os_threads": 10,
+          "python_threads": 5,
+          "handles_or_fds": 203,
+          "cpu_seconds": 29.3125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 40.0,
+        "attempted_operations": 13316000,
+        "expected_successes": 10652800,
+        "expected_rejections": 2663200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.953,
+          "peak_rss_mb": 32.805,
+          "os_threads": 10,
+          "python_threads": 5,
+          "handles_or_fds": 203,
+          "cpu_seconds": 38.6094,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 50.0,
+        "attempted_operations": 16522500,
+        "expected_successes": 13218000,
+        "expected_rejections": 3304500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.961,
+          "peak_rss_mb": 32.805,
+          "os_threads": 10,
+          "python_threads": 5,
+          "handles_or_fds": 203,
+          "cpu_seconds": 46.9844,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 60.0,
+        "attempted_operations": 20278000,
+        "expected_successes": 16222400,
+        "expected_rejections": 4055600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.922,
+          "peak_rss_mb": 32.805,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 201,
+          "cpu_seconds": 56.9219,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 70.0,
+        "attempted_operations": 23971000,
+        "expected_successes": 19176800,
+        "expected_rejections": 4794200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 31.941,
+          "peak_rss_mb": 32.805,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 201,
+          "cpu_seconds": 65.9375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 80.0,
+        "attempted_operations": 26855000,
+        "expected_successes": 21484000,
+        "expected_rejections": 5371000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 30.27,
+          "peak_rss_mb": 32.805,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 201,
+          "cpu_seconds": 71.8594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 90.0,
+        "attempted_operations": 29950000,
+        "expected_successes": 23960000,
+        "expected_rejections": 5990000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 23.145,
+          "peak_rss_mb": 32.805,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 201,
+          "cpu_seconds": 79.0938,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 100.0,
+        "attempted_operations": 32890500,
+        "expected_successes": 26312400,
+        "expected_rejections": 6578100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 22.438,
+          "peak_rss_mb": 32.805,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 201,
+          "cpu_seconds": 87.0,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 110.0,
+        "attempted_operations": 35823500,
+        "expected_successes": 28658800,
+        "expected_rejections": 7164700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 22.258,
+          "peak_rss_mb": 32.805,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 201,
+          "cpu_seconds": 94.4375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 120.0,
+        "attempted_operations": 38706000,
+        "expected_successes": 30964800,
+        "expected_rejections": 7741200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 22.301,
+          "peak_rss_mb": 32.805,
+          "os_threads": 8,
+          "python_threads": 5,
+          "handles_or_fds": 201,
+          "cpu_seconds": 101.375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 130.0,
+        "attempted_operations": 42423000,
+        "expected_successes": 33938400,
+        "expected_rejections": 8484600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 21.348,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 197,
+          "cpu_seconds": 110.5938,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 140.0,
+        "attempted_operations": 45626500,
+        "expected_successes": 36501200,
+        "expected_rejections": 9125300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 21.328,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 121.8438,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 150.0,
+        "attempted_operations": 47691500,
+        "expected_successes": 38153200,
+        "expected_rejections": 9538300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 21.34,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 136.2656,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 160.0,
+        "attempted_operations": 49601500,
+        "expected_successes": 39681200,
+        "expected_rejections": 9920300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.914,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 150.25,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 170.0,
+        "attempted_operations": 52165500,
+        "expected_successes": 41732400,
+        "expected_rejections": 10433100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 9.133,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 162.125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 180.0,
+        "attempted_operations": 55505500,
+        "expected_successes": 44404400,
+        "expected_rejections": 11101100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.285,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 171.2188,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 190.0,
+        "attempted_operations": 58452500,
+        "expected_successes": 46762000,
+        "expected_rejections": 11690500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.328,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 181.1094,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 200.0,
+        "attempted_operations": 61402000,
+        "expected_successes": 49121600,
+        "expected_rejections": 12280400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.348,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 192.8906,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 210.0,
+        "attempted_operations": 63334500,
+        "expected_successes": 50667600,
+        "expected_rejections": 12666900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.379,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 206.9531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 220.0,
+        "attempted_operations": 65238000,
+        "expected_successes": 52190400,
+        "expected_rejections": 13047600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.578,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 221.3125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 230.0,
+        "attempted_operations": 67549500,
+        "expected_successes": 54039600,
+        "expected_rejections": 13509900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.645,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 236.0,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 240.0,
+        "attempted_operations": 70126000,
+        "expected_successes": 56100800,
+        "expected_rejections": 14025200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.777,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 250.875,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 250.0,
+        "attempted_operations": 73446000,
+        "expected_successes": 58756800,
+        "expected_rejections": 14689200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.879,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 261.6406,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 260.0,
+        "attempted_operations": 77273500,
+        "expected_successes": 61818800,
+        "expected_rejections": 15454700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.91,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 270.3594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 270.0,
+        "attempted_operations": 81604500,
+        "expected_successes": 65283600,
+        "expected_rejections": 16320900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.766,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 279.5938,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 280.0,
+        "attempted_operations": 84844000,
+        "expected_successes": 67875200,
+        "expected_rejections": 16968800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.789,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 286.7344,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 290.0,
+        "attempted_operations": 87680000,
+        "expected_successes": 70144000,
+        "expected_rejections": 17536000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.809,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 292.7031,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 300.0,
+        "attempted_operations": 90634000,
+        "expected_successes": 72507200,
+        "expected_rejections": 18126800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 9.355,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 297.7812,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 310.0,
+        "attempted_operations": 92702500,
+        "expected_successes": 74162000,
+        "expected_rejections": 18540500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.0,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 301.9531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 320.0,
+        "attempted_operations": 94581000,
+        "expected_successes": 75664800,
+        "expected_rejections": 18916200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 5.883,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 306.2031,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 330.0,
+        "attempted_operations": 96955500,
+        "expected_successes": 77564400,
+        "expected_rejections": 19391100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 5.414,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 311.6875,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 340.0,
+        "attempted_operations": 98456000,
+        "expected_successes": 78764800,
+        "expected_rejections": 19691200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 4.977,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 315.1562,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 350.0,
+        "attempted_operations": 100286000,
+        "expected_successes": 80228800,
+        "expected_rejections": 20057200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 5.203,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 321.9375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 360.0,
+        "attempted_operations": 102889000,
+        "expected_successes": 82311200,
+        "expected_rejections": 20577800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.953,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 328.4062,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 370.0,
+        "attempted_operations": 105710000,
+        "expected_successes": 84568000,
+        "expected_rejections": 21142000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.973,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 336.2969,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 380.0,
+        "attempted_operations": 108752000,
+        "expected_successes": 87001600,
+        "expected_rejections": 21750400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.98,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 345.3594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 390.0,
+        "attempted_operations": 111393000,
+        "expected_successes": 89114400,
+        "expected_rejections": 22278600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.051,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 353.6719,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 400.0,
+        "attempted_operations": 114131000,
+        "expected_successes": 91304800,
+        "expected_rejections": 22826200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.125,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 362.4375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 410.0,
+        "attempted_operations": 116006500,
+        "expected_successes": 92805200,
+        "expected_rejections": 23201300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.156,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 375.0469,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 420.0,
+        "attempted_operations": 117455500,
+        "expected_successes": 93964400,
+        "expected_rejections": 23491100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.148,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 380.125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 430.0,
+        "attempted_operations": 118773500,
+        "expected_successes": 95018800,
+        "expected_rejections": 23754700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.402,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 384.0781,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 440.0,
+        "attempted_operations": 121432000,
+        "expected_successes": 97145600,
+        "expected_rejections": 24286400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.426,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 390.8594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 450.0,
+        "attempted_operations": 122922500,
+        "expected_successes": 98338000,
+        "expected_rejections": 24584500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.438,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 394.6562,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 460.0,
+        "attempted_operations": 124406500,
+        "expected_successes": 99525200,
+        "expected_rejections": 24881300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.383,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 402.2969,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 470.0,
+        "attempted_operations": 126997000,
+        "expected_successes": 101597600,
+        "expected_rejections": 25399400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.434,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 411.1406,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 480.0,
+        "attempted_operations": 129588000,
+        "expected_successes": 103670400,
+        "expected_rejections": 25917600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 3,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.484,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 419.7812,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 490.0,
+        "attempted_operations": 132968500,
+        "expected_successes": 106374800,
+        "expected_rejections": 26593700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 3,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.484,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 430.5625,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 500.0,
+        "attempted_operations": 135781500,
+        "expected_successes": 108625200,
+        "expected_rejections": 27156300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.512,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 439.125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 510.0,
+        "attempted_operations": 138643500,
+        "expected_successes": 110914800,
+        "expected_rejections": 27728700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 3,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.527,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 448.25,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 520.0,
+        "attempted_operations": 141083000,
+        "expected_successes": 112866400,
+        "expected_rejections": 28216600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.547,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 454.6719,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 530.0,
+        "attempted_operations": 143606500,
+        "expected_successes": 114885200,
+        "expected_rejections": 28721300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.574,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 461.9688,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 540.0,
+        "attempted_operations": 145244500,
+        "expected_successes": 116195600,
+        "expected_rejections": 29048900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.547,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 466.7188,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 550.0,
+        "attempted_operations": 146854000,
+        "expected_successes": 117483200,
+        "expected_rejections": 29370800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.559,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 471.2656,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 560.0,
+        "attempted_operations": 148974000,
+        "expected_successes": 119179200,
+        "expected_rejections": 29794800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.281,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 477.9062,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 570.0,
+        "attempted_operations": 151431000,
+        "expected_successes": 121144800,
+        "expected_rejections": 30286200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.297,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 485.125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 580.0,
+        "attempted_operations": 153424500,
+        "expected_successes": 122739600,
+        "expected_rejections": 30684900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.273,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 491.4219,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 590.0,
+        "attempted_operations": 156405000,
+        "expected_successes": 125124000,
+        "expected_rejections": 31281000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.27,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 499.0781,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 600.0,
+        "attempted_operations": 159144000,
+        "expected_successes": 127315200,
+        "expected_rejections": 31828800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.48,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 506.9688,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 610.0,
+        "attempted_operations": 161739500,
+        "expected_successes": 129391600,
+        "expected_rejections": 32347900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.324,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 516.7812,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 620.0,
+        "attempted_operations": 163854000,
+        "expected_successes": 131083200,
+        "expected_rejections": 32770800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.344,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 524.3594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 630.0,
+        "attempted_operations": 165761000,
+        "expected_successes": 132608800,
+        "expected_rejections": 33152200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.324,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 531.0781,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 640.0,
+        "attempted_operations": 168211500,
+        "expected_successes": 134569200,
+        "expected_rejections": 33642300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.305,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 538.375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 650.0,
+        "attempted_operations": 170544000,
+        "expected_successes": 136435200,
+        "expected_rejections": 34108800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.242,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 545.2656,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 660.0,
+        "attempted_operations": 172446500,
+        "expected_successes": 137957200,
+        "expected_rejections": 34489300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.348,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 550.0156,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 670.0,
+        "attempted_operations": 174559500,
+        "expected_successes": 139647600,
+        "expected_rejections": 34911900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.453,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 555.4062,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 680.0,
+        "attempted_operations": 176572500,
+        "expected_successes": 141258000,
+        "expected_rejections": 35314500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 3,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.473,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 560.9844,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 690.0,
+        "attempted_operations": 178675500,
+        "expected_successes": 142940400,
+        "expected_rejections": 35735100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.484,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 566.9531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 700.0,
+        "attempted_operations": 179907500,
+        "expected_successes": 143926000,
+        "expected_rejections": 35981500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.52,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 570.8281,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 710.0,
+        "attempted_operations": 181329500,
+        "expected_successes": 145063600,
+        "expected_rejections": 36265900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.445,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 576.1094,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 720.0,
+        "attempted_operations": 183166500,
+        "expected_successes": 146533200,
+        "expected_rejections": 36633300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.555,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 583.0938,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 730.0,
+        "attempted_operations": 184129000,
+        "expected_successes": 147303200,
+        "expected_rejections": 36825800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.582,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 586.8125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 740.0,
+        "attempted_operations": 185177000,
+        "expected_successes": 148141600,
+        "expected_rejections": 37035400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.602,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 589.5469,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 750.0,
+        "attempted_operations": 186351500,
+        "expected_successes": 149081200,
+        "expected_rejections": 37270300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.203,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 592.7344,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 760.0,
+        "attempted_operations": 187781000,
+        "expected_successes": 150224800,
+        "expected_rejections": 37556200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.215,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 596.6875,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 770.0,
+        "attempted_operations": 189080000,
+        "expected_successes": 151264000,
+        "expected_rejections": 37816000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.105,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 599.9375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 780.1,
+        "attempted_operations": 190615500,
+        "expected_successes": 152492400,
+        "expected_rejections": 38123100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.223,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 605.6875,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 790.0,
+        "attempted_operations": 192344000,
+        "expected_successes": 153875200,
+        "expected_rejections": 38468800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.238,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 611.4531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 800.0,
+        "attempted_operations": 194390500,
+        "expected_successes": 155512400,
+        "expected_rejections": 38878100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 9.949,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 617.7188,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 810.0,
+        "attempted_operations": 196347000,
+        "expected_successes": 157077600,
+        "expected_rejections": 39269400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 9.871,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 623.4688,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 820.0,
+        "attempted_operations": 198416500,
+        "expected_successes": 158733200,
+        "expected_rejections": 39683300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 9.871,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 628.7656,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 830.0,
+        "attempted_operations": 200827500,
+        "expected_successes": 160662000,
+        "expected_rejections": 40165500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 9.918,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 635.0469,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 840.0,
+        "attempted_operations": 203154500,
+        "expected_successes": 162523600,
+        "expected_rejections": 40630900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 10.004,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 642.2969,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 850.0,
+        "attempted_operations": 205403500,
+        "expected_successes": 164322800,
+        "expected_rejections": 41080700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 10.027,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 648.9219,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 860.0,
+        "attempted_operations": 207661000,
+        "expected_successes": 166128800,
+        "expected_rejections": 41532200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 10.031,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 656.7656,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 870.0,
+        "attempted_operations": 209601500,
+        "expected_successes": 167681200,
+        "expected_rejections": 41920300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 10.023,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 663.7344,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 880.0,
+        "attempted_operations": 210899000,
+        "expected_successes": 168719200,
+        "expected_rejections": 42179800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 10.039,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 667.4375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 890.0,
+        "attempted_operations": 211897500,
+        "expected_successes": 169518000,
+        "expected_rejections": 42379500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.875,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 669.9688,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 900.0,
+        "attempted_operations": 213126000,
+        "expected_successes": 170500800,
+        "expected_rejections": 42625200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.965,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 673.2969,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 910.0,
+        "attempted_operations": 214353000,
+        "expected_successes": 171482400,
+        "expected_rejections": 42870600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.988,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 676.3906,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 920.0,
+        "attempted_operations": 216008000,
+        "expected_successes": 172806400,
+        "expected_rejections": 43201600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.031,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 680.7969,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 930.0,
+        "attempted_operations": 218020000,
+        "expected_successes": 174416000,
+        "expected_rejections": 43604000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.059,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 685.7969,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 940.0,
+        "attempted_operations": 220045000,
+        "expected_successes": 176036000,
+        "expected_rejections": 44009000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.094,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 691.4219,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 950.0,
+        "attempted_operations": 221553500,
+        "expected_successes": 177242800,
+        "expected_rejections": 44310700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.102,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 695.3125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 960.0,
+        "attempted_operations": 222618500,
+        "expected_successes": 178094800,
+        "expected_rejections": 44523700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.16,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 697.6875,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 970.0,
+        "attempted_operations": 224352000,
+        "expected_successes": 179481600,
+        "expected_rejections": 44870400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.176,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 702.3281,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 980.0,
+        "attempted_operations": 226314000,
+        "expected_successes": 181051200,
+        "expected_rejections": 45262800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.191,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 707.5312,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 990.0,
+        "attempted_operations": 229331500,
+        "expected_successes": 183465200,
+        "expected_rejections": 45866300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.215,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 715.8594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1000.0,
+        "attempted_operations": 232110000,
+        "expected_successes": 185688000,
+        "expected_rejections": 46422000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 8.074,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 723.4531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1010.0,
+        "attempted_operations": 235049000,
+        "expected_successes": 188039200,
+        "expected_rejections": 47009800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.645,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 731.1719,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1020.0,
+        "attempted_operations": 237791500,
+        "expected_successes": 190233200,
+        "expected_rejections": 47558300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.586,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 738.9062,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1030.0,
+        "attempted_operations": 240336000,
+        "expected_successes": 192268800,
+        "expected_rejections": 48067200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.113,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 744.7656,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1040.0,
+        "attempted_operations": 242524000,
+        "expected_successes": 194019200,
+        "expected_rejections": 48504800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.129,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 749.8594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1050.0,
+        "attempted_operations": 244389500,
+        "expected_successes": 195511600,
+        "expected_rejections": 48877900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.047,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 753.9219,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1060.0,
+        "attempted_operations": 245987000,
+        "expected_successes": 196789600,
+        "expected_rejections": 49197400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.051,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 757.6719,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1070.0,
+        "attempted_operations": 247729500,
+        "expected_successes": 198183600,
+        "expected_rejections": 49545900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.996,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 761.6719,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1080.0,
+        "attempted_operations": 249506000,
+        "expected_successes": 199604800,
+        "expected_rejections": 49901200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.07,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 765.4531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1090.0,
+        "attempted_operations": 251447500,
+        "expected_successes": 201158000,
+        "expected_rejections": 50289500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.332,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 769.2812,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1100.0,
+        "attempted_operations": 253768500,
+        "expected_successes": 203014800,
+        "expected_rejections": 50753700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.344,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 774.3125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1110.0,
+        "attempted_operations": 256497000,
+        "expected_successes": 205197600,
+        "expected_rejections": 51299400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.395,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 780.3281,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1120.1,
+        "attempted_operations": 258602500,
+        "expected_successes": 206882000,
+        "expected_rejections": 51720500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 3,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.414,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 785.1719,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1130.0,
+        "attempted_operations": 261448000,
+        "expected_successes": 209158400,
+        "expected_rejections": 52289600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.434,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 792.4531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1140.0,
+        "attempted_operations": 263642500,
+        "expected_successes": 210914000,
+        "expected_rejections": 52728500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.5,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 798.2344,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1150.1,
+        "attempted_operations": 265415000,
+        "expected_successes": 212332000,
+        "expected_rejections": 53083000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.508,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 802.8594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1160.0,
+        "attempted_operations": 267299500,
+        "expected_successes": 213839600,
+        "expected_rejections": 53459900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.516,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 808.125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1170.0,
+        "attempted_operations": 269267500,
+        "expected_successes": 215414000,
+        "expected_rejections": 53853500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.562,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 813.75,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1180.0,
+        "attempted_operations": 271827000,
+        "expected_successes": 217461600,
+        "expected_rejections": 54365400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.0,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 820.2656,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1190.0,
+        "attempted_operations": 274745500,
+        "expected_successes": 219796400,
+        "expected_rejections": 54949100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.012,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 826.9062,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1200.0,
+        "attempted_operations": 278106000,
+        "expected_successes": 222484800,
+        "expected_rejections": 55621200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.996,
+          "peak_rss_mb": 32.805,
+          "os_threads": 7,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 834.3438,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1210.0,
+        "attempted_operations": 281536500,
+        "expected_successes": 225229200,
+        "expected_rejections": 56307300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.004,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 842.3594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1220.0,
+        "attempted_operations": 285284500,
+        "expected_successes": 228227600,
+        "expected_rejections": 57056900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.039,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 851.7344,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1230.0,
+        "attempted_operations": 289151500,
+        "expected_successes": 231321200,
+        "expected_rejections": 57830300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.047,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 862.0312,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1240.0,
+        "attempted_operations": 292986500,
+        "expected_successes": 234389200,
+        "expected_rejections": 58597300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.074,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 872.8438,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1250.0,
+        "attempted_operations": 296228000,
+        "expected_successes": 236982400,
+        "expected_rejections": 59245600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.098,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 885.0781,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1260.0,
+        "attempted_operations": 299179000,
+        "expected_successes": 239343200,
+        "expected_rejections": 59835800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.164,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 897.6406,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1270.0,
+        "attempted_operations": 302367000,
+        "expected_successes": 241893600,
+        "expected_rejections": 60473400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.184,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 909.6094,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1280.0,
+        "attempted_operations": 305724500,
+        "expected_successes": 244579600,
+        "expected_rejections": 61144900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.043,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 920.9688,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1290.0,
+        "attempted_operations": 308901500,
+        "expected_successes": 247121200,
+        "expected_rejections": 61780300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.895,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 933.2031,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1300.0,
+        "attempted_operations": 312020500,
+        "expected_successes": 249616400,
+        "expected_rejections": 62404100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.922,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 945.4375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1310.0,
+        "attempted_operations": 315582500,
+        "expected_successes": 252466000,
+        "expected_rejections": 63116500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.027,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 957.2812,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1320.0,
+        "attempted_operations": 318586000,
+        "expected_successes": 254868800,
+        "expected_rejections": 63717200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.977,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 970.3906,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1330.0,
+        "attempted_operations": 321768000,
+        "expected_successes": 257414400,
+        "expected_rejections": 64353600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.965,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 980.8438,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1340.0,
+        "attempted_operations": 324828500,
+        "expected_successes": 259862800,
+        "expected_rejections": 64965700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.977,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 991.8438,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1350.0,
+        "attempted_operations": 328018000,
+        "expected_successes": 262414400,
+        "expected_rejections": 65603600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.012,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1001.5781,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1360.0,
+        "attempted_operations": 331158500,
+        "expected_successes": 264926800,
+        "expected_rejections": 66231700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.996,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1013.1875,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1370.0,
+        "attempted_operations": 334094000,
+        "expected_successes": 267275200,
+        "expected_rejections": 66818800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.008,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1024.4688,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1380.0,
+        "attempted_operations": 337307500,
+        "expected_successes": 269846000,
+        "expected_rejections": 67461500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.098,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1033.4688,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1390.0,
+        "attempted_operations": 339691000,
+        "expected_successes": 271752800,
+        "expected_rejections": 67938200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.109,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1040.5469,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1400.0,
+        "attempted_operations": 342712500,
+        "expected_successes": 274170000,
+        "expected_rejections": 68542500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.957,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1050.3594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1410.0,
+        "attempted_operations": 345777000,
+        "expected_successes": 276621600,
+        "expected_rejections": 69155400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.992,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1057.9531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1420.0,
+        "attempted_operations": 349183500,
+        "expected_successes": 279346800,
+        "expected_rejections": 69836700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.969,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1067.3594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1430.0,
+        "attempted_operations": 351973500,
+        "expected_successes": 281578800,
+        "expected_rejections": 70394700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.926,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1077.5312,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1440.0,
+        "attempted_operations": 355274000,
+        "expected_successes": 284219200,
+        "expected_rejections": 71054800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.93,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1087.7656,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1450.0,
+        "attempted_operations": 358876500,
+        "expected_successes": 287101200,
+        "expected_rejections": 71775300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.605,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1097.4688,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1460.0,
+        "attempted_operations": 362429500,
+        "expected_successes": 289943600,
+        "expected_rejections": 72485900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.621,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1106.5625,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1470.0,
+        "attempted_operations": 365229500,
+        "expected_successes": 292183600,
+        "expected_rejections": 73045900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.613,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1112.7344,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1480.0,
+        "attempted_operations": 367983000,
+        "expected_successes": 294386400,
+        "expected_rejections": 73596600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 5.43,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1118.4219,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1490.0,
+        "attempted_operations": 370313000,
+        "expected_successes": 296250400,
+        "expected_rejections": 74062600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 5.355,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1123.7969,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1500.0,
+        "attempted_operations": 373143500,
+        "expected_successes": 298514800,
+        "expected_rejections": 74628700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.879,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1129.8125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1510.0,
+        "attempted_operations": 375702000,
+        "expected_successes": 300561600,
+        "expected_rejections": 75140400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.887,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1135.9531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1520.0,
+        "attempted_operations": 379628500,
+        "expected_successes": 303702800,
+        "expected_rejections": 75925700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.934,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1144.3594,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1530.0,
+        "attempted_operations": 383152000,
+        "expected_successes": 306521600,
+        "expected_rejections": 76630400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.953,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1151.625,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1540.0,
+        "attempted_operations": 384270500,
+        "expected_successes": 307416400,
+        "expected_rejections": 76854100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 4.801,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1154.625,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1550.0,
+        "attempted_operations": 384904500,
+        "expected_successes": 307923600,
+        "expected_rejections": 76980900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 4.836,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1156.0938,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1560.0,
+        "attempted_operations": 386054000,
+        "expected_successes": 308843200,
+        "expected_rejections": 77210800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.492,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1158.2188,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1570.0,
+        "attempted_operations": 387393500,
+        "expected_successes": 309914800,
+        "expected_rejections": 77478700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.5,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1160.75,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1580.0,
+        "attempted_operations": 388771000,
+        "expected_successes": 311016800,
+        "expected_rejections": 77754200,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.527,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1163.6406,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1590.0,
+        "attempted_operations": 391185500,
+        "expected_successes": 312948400,
+        "expected_rejections": 78237100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.547,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1169.4688,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1600.0,
+        "attempted_operations": 395015000,
+        "expected_successes": 316012000,
+        "expected_rejections": 79003000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.582,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1179.1875,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1610.0,
+        "attempted_operations": 398554500,
+        "expected_successes": 318843600,
+        "expected_rejections": 79710900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.621,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1189.4062,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1620.0,
+        "attempted_operations": 401147500,
+        "expected_successes": 320918000,
+        "expected_rejections": 80229500,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.727,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1201.1719,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1630.0,
+        "attempted_operations": 403922000,
+        "expected_successes": 323137600,
+        "expected_rejections": 80784400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.746,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1212.1406,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1640.0,
+        "attempted_operations": 407239000,
+        "expected_successes": 325791200,
+        "expected_rejections": 81447800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.754,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1219.7656,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1650.0,
+        "attempted_operations": 410409500,
+        "expected_successes": 328327600,
+        "expected_rejections": 82081900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.676,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1229.7188,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1660.0,
+        "attempted_operations": 414533500,
+        "expected_successes": 331626800,
+        "expected_rejections": 82906700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.621,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1241.3125,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1670.0,
+        "attempted_operations": 417625500,
+        "expected_successes": 334100400,
+        "expected_rejections": 83525100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 4.773,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1249.9531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1680.0,
+        "attempted_operations": 421394500,
+        "expected_successes": 337115600,
+        "expected_rejections": 84278900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.48,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1260.9375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1690.0,
+        "attempted_operations": 425075000,
+        "expected_successes": 340060000,
+        "expected_rejections": 85015000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.5,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1272.4219,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1700.0,
+        "attempted_operations": 428449500,
+        "expected_successes": 342759600,
+        "expected_rejections": 85689900,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.527,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1283.4062,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1710.0,
+        "attempted_operations": 432547000,
+        "expected_successes": 346037600,
+        "expected_rejections": 86509400,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.57,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1294.375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1720.0,
+        "attempted_operations": 436673500,
+        "expected_successes": 349338800,
+        "expected_rejections": 87334700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 2,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.59,
+          "peak_rss_mb": 32.805,
+          "os_threads": 5,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1305.1719,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1730.0,
+        "attempted_operations": 440503000,
+        "expected_successes": 352402400,
+        "expected_rejections": 88100600,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.852,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1316.4219,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1740.0,
+        "attempted_operations": 443868500,
+        "expected_successes": 355094800,
+        "expected_rejections": 88773700,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.957,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1329.7969,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1750.0,
+        "attempted_operations": 446920000,
+        "expected_successes": 357536000,
+        "expected_rejections": 89384000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 6.988,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1342.4531,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1760.0,
+        "attempted_operations": 450105000,
+        "expected_successes": 360084000,
+        "expected_rejections": 90021000,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.242,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1355.0156,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1770.0,
+        "attempted_operations": 453506500,
+        "expected_successes": 362805200,
+        "expected_rejections": 90701300,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.277,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1368.0625,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1780.0,
+        "attempted_operations": 457444000,
+        "expected_successes": 365955200,
+        "expected_rejections": 91488800,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 1,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.285,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1379.9219,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      },
+      {
+        "elapsed_s": 1790.0,
+        "attempted_operations": 461160500,
+        "expected_successes": 368928400,
+        "expected_rejections": 92232100,
+        "unexpected_failures": 0,
+        "admission_active_reservations": 0,
+        "registry_descriptor_count": 16,
+        "resources": {
+          "status": "measured",
+          "current_rss_mb": 7.309,
+          "peak_rss_mb": 32.805,
+          "os_threads": 6,
+          "python_threads": 5,
+          "handles_or_fds": 193,
+          "cpu_seconds": 1389.375,
+          "error_detail": null,
+          "metric_statuses": {
+            "current_rss_mb": "measured",
+            "peak_rss_mb": "measured",
+            "os_threads": "measured",
+            "python_threads": "measured",
+            "handles_or_fds": "measured",
+            "cpu_seconds": "measured"
+          }
+        }
+      }
+    ]
+  },
+  "qualification_status": "PASS",
+  "qualification_failures": [],
+  "qualification_partial_reasons": []
+}
