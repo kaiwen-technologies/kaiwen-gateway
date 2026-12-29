@@ -519,8 +519,11 @@ async fn run_tls_pq_endurance(duration_secs: u64) -> Value {
                                 tokio::time::timeout(OP_TIMEOUT, tls.read_exact(&mut buf)).await,
                                 Ok(Ok(_))
                             ) {
-                                let _ = tokio::time::timeout(OP_TIMEOUT, tls.write_all(b"PONG"))
-                                    .await;
+                                let _ = tokio::time::timeout(OP_TIMEOUT, async {
+                                    tls.write_all(b"PONG").await?;
+                                    tls.flush().await
+                                })
+                                .await;
                             }
                             let _ = tokio::time::timeout(OP_TIMEOUT, tls.shutdown()).await;
                         }
@@ -567,6 +570,7 @@ async fn run_tls_pq_endurance(duration_secs: u64) -> Value {
                         let mut resp = [0_u8; 4];
                         let ok_io = tokio::time::timeout(OP_TIMEOUT, async {
                             tls.write_all(b"PING").await?;
+                            tls.flush().await?;
                             tls.read_exact(&mut resp).await?;
                             Ok::<(), std::io::Error>(())
                         })
