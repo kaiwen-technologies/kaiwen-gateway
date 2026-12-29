@@ -435,6 +435,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "kaiwen-events"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "kaiwen-core",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "kaiwen-python"
 version = "0.1.0-alpha.0"
 dependencies = [
