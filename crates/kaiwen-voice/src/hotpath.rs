@@ -14,10 +14,11 @@ use crate::domain::{AudioFrame, VoiceError};
 pub enum OutboundEnqueueOutcome {
     /// Frame belonged to the active turn (or unturned) and was queued for playback.
     Enqueued,
-    /// Frame belonged to a superseded pre-barge-in turn and was fenced (dropped safely).
+    /// Frame belonged to a superseded pre-barge-in turn (or was untagged after barge-in)
+    /// and was fenced (dropped safely).
     DroppedStaleTurn {
-        /// Superseded turn ID on the dropped frame.
-        stale_turn_id: u64,
+        /// Superseded turn ID on the dropped frame (`None` for untagged frames post-barge-in).
+        stale_turn_id: Option<u64>,
         /// Current active turn ID.
         active_turn_id: u64,
     },
@@ -69,7 +70,7 @@ pub struct BoundedMediaQueue {
     capacity: usize,
     queue: VecDeque<AudioFrame>,
     queued_bytes: usize,
-    next_expected_seq: Option<u64>,
+    last_sequence: Option<u64>,
     strict_sequence: bool,
 }
 
@@ -88,7 +89,7 @@ impl BoundedMediaQueue {
             capacity,
             queue: VecDeque::with_capacity(capacity),
             queued_bytes: 0,
-            next_expected_seq: None,
+            last_sequence: None,
             strict_sequence,
         })
     }
@@ -100,10 +101,10 @@ impl BoundedMediaQueue {
     /// Returns [`VoiceError::OutOfOrderAudioFrame`] or [`VoiceError::MediaBackpressureOverflow`].
     pub fn push(&mut self, frame: AudioFrame) -> Result<(), VoiceError> {
         if self.strict_sequence {
-            if let Some(expected) = self.next_expected_seq {
-                if frame.sequence() < expected {
+            if let Some(last) = self.last_sequence {
+                if frame.sequence() <= last {
                     return Err(VoiceError::OutOfOrderAudioFrame {
-                        expected,
+                        expected: last.saturating_add(1),
                         actual: frame.sequence(),
                     });
                 }
@@ -114,7 +115,7 @@ impl BoundedMediaQueue {
                 capacity: self.capacity,
             });
         }
-        self.next_expected_seq = Some(frame.sequence().saturating_add(1));
+        self.last_sequence = Some(frame.sequence());
         self.queued_bytes = self.queued_bytes.saturating_add(frame.payload().len());
         self.queue.push_back(frame);
         Ok(())
@@ -127,14 +128,17 @@ impl BoundedMediaQueue {
         Some(frame)
     }
 
-    /// Purge all queued frames whose `turn_id` is strictly less than `active_turn_id`.
+    /// Purge all queued frames whose `turn_id` is strictly less than `active_turn_id`,
+    /// or untagged (`turn_id == None`) once `active_turn_id > 0` (matching Python `bridge.py`).
     /// Returns `(purged_frames, purged_bytes)`.
     pub fn purge_stale_turns(&mut self, active_turn_id: u64) -> (usize, usize) {
         let mut kept = VecDeque::with_capacity(self.queue.len());
         let mut purged_frames = 0_usize;
         let mut purged_bytes = 0_usize;
         while let Some(frame) = self.queue.pop_front() {
-            if frame.turn_id().is_some_and(|tid| tid < active_turn_id) {
+            let is_stale =
+                active_turn_id > 0 && frame.turn_id().is_none_or(|tid| tid < active_turn_id);
+            if is_stale {
                 purged_frames += 1;
                 purged_bytes = purged_bytes.saturating_add(frame.payload().len());
             } else {
@@ -263,20 +267,28 @@ impl VoiceHotPathSession {
         if self.closed {
             return Err(VoiceError::SessionClosed);
         }
-        if let Some(tid) = frame.turn_id() {
-            if tid < self.active_turn_id {
+        match frame.turn_id() {
+            Some(tid) if tid < self.active_turn_id => {
                 self.stale_turn_frames_dropped = self.stale_turn_frames_dropped.saturating_add(1);
                 return Ok(OutboundEnqueueOutcome::DroppedStaleTurn {
-                    stale_turn_id: tid,
+                    stale_turn_id: Some(tid),
                     active_turn_id: self.active_turn_id,
                 });
             }
-            if tid > self.active_turn_id {
+            Some(tid) if tid > self.active_turn_id => {
                 return Err(VoiceError::FutureTurnAudioFrame {
                     active_turn_id: self.active_turn_id,
                     frame_turn_id: tid,
                 });
             }
+            None if self.active_turn_id > 0 => {
+                self.stale_turn_frames_dropped = self.stale_turn_frames_dropped.saturating_add(1);
+                return Ok(OutboundEnqueueOutcome::DroppedStaleTurn {
+                    stale_turn_id: None,
+                    active_turn_id: self.active_turn_id,
+                });
+            }
+            _ => {}
         }
         let n = frame.payload().len() as u64;
         self.outbound.push(frame)?;

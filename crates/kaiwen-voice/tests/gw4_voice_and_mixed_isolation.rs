@@ -106,7 +106,7 @@ fn barge_in_purges_stale_turn_frames_fences_late_frames_and_rejects_future_turns
     assert_eq!(
         sess.push_outbound(stale_f).expect("fenced"),
         OutboundEnqueueOutcome::DroppedStaleTurn {
-            stale_turn_id: 0,
+            stale_turn_id: Some(0),
             active_turn_id: 1
         }
     );
@@ -187,4 +187,92 @@ fn bounded_backpressure_and_mixed_voice_events_isolation() {
     assert_eq!(voice.pop_inbound().expect("f1").sequence(), 1);
     assert_eq!(voice.metrics().queued_bytes, 0);
     broker.shutdown().expect("shutdown");
+}
+
+#[test]
+fn wp87_p1_untagged_barge_in_fencing_and_p2_negative_bounds() {
+    // P1: Untagged (turn_id: None) outbound frames queued before barge-in are purged,
+    // and untagged outbound frames pushed after barge-in are fenced.
+    let mut sess = VoiceHotPathSession::new(
+        TenantId::new("tenant-untagged").expect("t"),
+        CallId::new("call-untagged").expect("c"),
+        4,
+        true,
+    )
+    .expect("sess");
+
+    let untagged_pre =
+        AudioFrame::new_pcm16le_20ms_16khz(vec![0x99; PCM16LE_20MS_16KHZ_BYTES], 0, 0.0, None)
+            .expect("pre");
+    assert_eq!(
+        sess.push_outbound(untagged_pre).expect("push pre"),
+        OutboundEnqueueOutcome::Enqueued
+    );
+    // Session Debug also redacts queued raw audio bytes (SEC-006)
+    let sess_dbg = format!("{sess:?}");
+    assert!(sess_dbg.contains("<redacted 640 bytes>"));
+    assert!(!sess_dbg.contains("153")); // 0x99 = 153
+
+    let report = sess.trigger_barge_in().expect("barge-in");
+    assert_eq!(report.purged_outbound_frames, 1);
+    assert_eq!(report.purged_outbound_bytes, PCM16LE_20MS_16KHZ_BYTES);
+    assert_eq!(sess.metrics().outbound_queue_depth, 0);
+
+    let untagged_post =
+        AudioFrame::new_pcm16le_20ms_16khz(vec![0x88; PCM16LE_20MS_16KHZ_BYTES], 1, 20.0, None)
+            .expect("post");
+    assert_eq!(
+        sess.push_outbound(untagged_post).expect("fenced"),
+        OutboundEnqueueOutcome::DroppedStaleTurn {
+            stale_turn_id: None,
+            active_turn_id: 1,
+        }
+    );
+    assert_eq!(sess.metrics().stale_turn_frames_dropped, 1);
+
+    // P2: strict_sequence rejects out-of-order and u64::MAX duplicate
+    let mut seq_sess = VoiceHotPathSession::new(
+        TenantId::new("tenant-seq").expect("t"),
+        CallId::new("call-seq").expect("c"),
+        4,
+        true,
+    )
+    .expect("seq_sess");
+    seq_sess
+        .push_inbound(
+            AudioFrame::new_pcm16le_20ms_16khz(
+                vec![0x11; PCM16LE_20MS_16KHZ_BYTES],
+                u64::MAX,
+                0.0,
+                None,
+            )
+            .expect("max"),
+        )
+        .expect("ok max");
+    assert!(matches!(
+        seq_sess.push_inbound(
+            AudioFrame::new_pcm16le_20ms_16khz(
+                vec![0x11; PCM16LE_20MS_16KHZ_BYTES],
+                u64::MAX,
+                20.0,
+                None,
+            )
+            .expect("dup max"),
+        ),
+        Err(VoiceError::OutOfOrderAudioFrame { .. })
+    ));
+
+    // P2: Invalid bounds (capacity=0, empty payload, bad rate/channels, NaN/negative timestamp)
+    assert!(VoiceHotPathSession::new(
+        TenantId::new("tenant-bad").expect("t"),
+        CallId::new("call-bad").expect("c"),
+        0,
+        false
+    )
+    .is_err());
+    assert!(AudioFrame::new(vec![], AudioFormat::Pcm16Le, 16_000, 1, 0, 0.0, None).is_err());
+    assert!(AudioFrame::new(vec![1], AudioFormat::Pcm16Le, 4_000, 1, 0, 0.0, None).is_err());
+    assert!(AudioFrame::new(vec![1], AudioFormat::Pcm16Le, 16_000, 0, 0, 0.0, None).is_err());
+    assert!(AudioFrame::new(vec![1], AudioFormat::Pcm16Le, 16_000, 1, 0, f64::NAN, None).is_err());
+    assert!(AudioFrame::new(vec![1], AudioFormat::Pcm16Le, 16_000, 1, 0, -1.0, None).is_err());
 }
