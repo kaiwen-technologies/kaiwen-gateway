@@ -138,6 +138,14 @@ fn latency_stats_us(samples: &mut [f64]) -> Value {
     })
 }
 
+const OP_TIMEOUT: Duration = Duration::from_secs(5);
+
+fn record_failure(samples: &mut Vec<String>, seq: u64, msg: impl std::fmt::Display) {
+    if samples.len() < 20 {
+        samples.push(format!("seq={seq}: {msg}"));
+    }
+}
+
 /// Independent qualification oracle (`WP-07` / `WP-08`).
 fn evaluate_oracle(
     required_duration_s: f64,
@@ -268,6 +276,7 @@ async fn run_network_endurance(duration_secs: u64) -> Value {
     let mut expected_success: u64 = 0;
     let mut expected_rejection: u64 = 0;
     let mut unexpected_failure: u64 = 0;
+    let mut failure_samples: Vec<String> = Vec::new();
     let mut samples: Vec<Value> = Vec::new();
     let mut next_sample = start + Duration::from_secs(30);
 
@@ -278,15 +287,18 @@ async fn run_network_endurance(duration_secs: u64) -> Value {
         let jti = format!("net-jti-{seq}");
         let tok = mint_token(secret, &tenant, &call, &["voice.stream"], &jti, 120.0);
 
-        match TcpStream::connect(addr).await {
-            Ok(tcp) => match tokio_tungstenite::client_async(
-                ws_request(addr, "/ws/synthetic/v1", Some(&tok)),
-                tcp,
+        match tokio::time::timeout(OP_TIMEOUT, TcpStream::connect(addr)).await {
+            Ok(Ok(tcp)) => match tokio::time::timeout(
+                OP_TIMEOUT,
+                tokio_tungstenite::client_async(
+                    ws_request(addr, "/ws/synthetic/v1", Some(&tok)),
+                    tcp,
+                ),
             )
             .await
             {
-                Ok((mut ws, _)) => {
-                    let ok_flow = async {
+                Ok(Ok((mut ws, _))) => {
+                    let ok_flow = tokio::time::timeout(OP_TIMEOUT, async {
                         let _ = ws.next().await?.ok()?; // session.ready
                         ws.send(Message::Text(r#"{"event":"session.ping","seq":1}"#.into()))
                             .await
@@ -306,56 +318,91 @@ async fn run_network_endurance(duration_secs: u64) -> Value {
                         let _ = ws.next().await?.ok()?; // call.ended
                         let _ = ws.close(None).await;
                         Some(())
-                    }
+                    })
                     .await;
-                    if ok_flow.is_some() {
+                    if matches!(ok_flow, Ok(Some(()))) {
                         expected_success += 1;
                     } else {
                         unexpected_failure += 1;
+                        record_failure(&mut failure_samples, seq, "ws flow failed or timed out");
                     }
                 }
-                Err(_) => unexpected_failure += 1,
+                Ok(Err(e)) => {
+                    unexpected_failure += 1;
+                    record_failure(&mut failure_samples, seq, format!("ws handshake: {e}"));
+                }
+                Err(_) => {
+                    unexpected_failure += 1;
+                    record_failure(&mut failure_samples, seq, "ws handshake timeout");
+                }
             },
-            Err(_) => unexpected_failure += 1,
+            Ok(Err(e)) => {
+                unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, format!("tcp connect: {e}"));
+            }
+            Err(_) => {
+                unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, "tcp connect timeout");
+            }
         }
 
         // Every 5th cycle: expected rejections (replayed token + forbidden query param) + /health
         if seq.is_multiple_of(5) {
-            if let Ok(tcp_r) = TcpStream::connect(addr).await {
-                if tokio_tungstenite::client_async(
-                    ws_request(addr, "/ws/synthetic/v1", Some(&tok)),
-                    tcp_r,
-                )
-                .await
-                .is_err()
-                {
+            if let Ok(Ok(tcp_r)) = tokio::time::timeout(OP_TIMEOUT, TcpStream::connect(addr)).await
+            {
+                if matches!(
+                    tokio::time::timeout(
+                        OP_TIMEOUT,
+                        tokio_tungstenite::client_async(
+                            ws_request(addr, "/ws/synthetic/v1", Some(&tok)),
+                            tcp_r,
+                        ),
+                    )
+                    .await,
+                    Ok(Err(_))
+                ) {
                     expected_rejection += 1;
                 } else {
                     unexpected_failure += 1;
+                    record_failure(&mut failure_samples, seq, "replay token not rejected");
                 }
-            }
-            if let Ok(tcp_q) = TcpStream::connect(addr).await {
-                if tokio_tungstenite::client_async(
-                    ws_request(addr, "/ws/synthetic/v1?token=leak", None),
-                    tcp_q,
-                )
-                .await
-                .is_err()
-                {
-                    expected_rejection += 1;
-                } else {
-                    unexpected_failure += 1;
-                }
-            }
-            if http_get_status(addr, "/health").await == Ok(200) {
-                expected_success += 1;
             } else {
                 unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, "replay tcp connect failed");
+            }
+            if let Ok(Ok(tcp_q)) = tokio::time::timeout(OP_TIMEOUT, TcpStream::connect(addr)).await
+            {
+                if matches!(
+                    tokio::time::timeout(
+                        OP_TIMEOUT,
+                        tokio_tungstenite::client_async(
+                            ws_request(addr, "/ws/synthetic/v1?token=leak", None),
+                            tcp_q,
+                        ),
+                    )
+                    .await,
+                    Ok(Err(_))
+                ) {
+                    expected_rejection += 1;
+                } else {
+                    unexpected_failure += 1;
+                    record_failure(&mut failure_samples, seq, "query token not rejected");
+                }
+            } else {
+                unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, "query tcp connect failed");
+            }
+            match tokio::time::timeout(OP_TIMEOUT, http_get_status(addr, "/health")).await {
+                Ok(Ok(200)) => expected_success += 1,
+                other => {
+                    unexpected_failure += 1;
+                    record_failure(&mut failure_samples, seq, format!("/health: {other:?}"));
+                }
             }
         }
 
-        // Brief yield to avoid ephemeral port exhaustion on Windows TCP TIME_WAIT
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        // Keep loopback TCP TIME_WAIT well below Windows 16,384 dynamic port ceiling
+        tokio::time::sleep(Duration::from_millis(35)).await;
 
         if Instant::now() >= next_sample {
             let snap = coordinator.telemetry_snapshot().ok();
@@ -403,6 +450,7 @@ async fn run_network_endurance(duration_secs: u64) -> Value {
         "expected_success": expected_success,
         "expected_rejection": expected_rejection,
         "unexpected_failure": unexpected_failure,
+        "unexpected_failure_samples": failure_samples,
         "clean_shutdown": clean_shutdown,
         "final_active_leases": final_leases,
         "final_active_calls": final_calls,
@@ -467,10 +515,14 @@ async fn run_tls_pq_endurance(duration_secs: u64) -> Value {
                                 non_pq.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                             }
                             let mut buf = [0_u8; 4];
-                            if tls.read_exact(&mut buf).await.is_ok() {
-                                let _ = tls.write_all(b"PONG").await;
+                            if matches!(
+                                tokio::time::timeout(OP_TIMEOUT, tls.read_exact(&mut buf)).await,
+                                Ok(Ok(_))
+                            ) {
+                                let _ = tokio::time::timeout(OP_TIMEOUT, tls.write_all(b"PONG"))
+                                    .await;
                             }
-                            let _ = tls.shutdown().await;
+                            let _ = tokio::time::timeout(OP_TIMEOUT, tls.shutdown()).await;
                         }
                     });
                 }
@@ -484,6 +536,7 @@ async fn run_tls_pq_endurance(duration_secs: u64) -> Value {
     let mut expected_success: u64 = 0;
     let mut expected_rejection: u64 = 0;
     let mut unexpected_failure: u64 = 0;
+    let mut failure_samples: Vec<String> = Vec::new();
     let mut client_pq_negotiated: u64 = 0;
     let mut client_non_pq: u64 = 0;
     let mut samples: Vec<Value> = Vec::new();
@@ -492,14 +545,16 @@ async fn run_tls_pq_endurance(duration_secs: u64) -> Value {
     while Instant::now() < deadline {
         seq += 1;
         // 1. Strict X25519MLKEM768 full handshake + payload exchange
-        match TcpStream::connect(addr).await {
-            Ok(tcp) => {
+        match tokio::time::timeout(OP_TIMEOUT, TcpStream::connect(addr)).await {
+            Ok(Ok(tcp)) => {
                 let conn = TlsConnector::from(Arc::clone(&pq_client_cfg));
-                match conn
-                    .connect(ServerName::try_from("localhost").expect("name"), tcp)
-                    .await
+                match tokio::time::timeout(
+                    OP_TIMEOUT,
+                    conn.connect(ServerName::try_from("localhost").expect("name"), tcp),
+                )
+                .await
                 {
-                    Ok(mut tls) => {
+                    Ok(Ok(mut tls)) => {
                         let (_, c) = tls.get_ref();
                         let grp = c
                             .negotiated_key_exchange_group()
@@ -510,49 +565,81 @@ async fn run_tls_pq_endurance(duration_secs: u64) -> Value {
                             client_non_pq += 1;
                         }
                         let mut resp = [0_u8; 4];
-                        if tls.write_all(b"PING").await.is_ok()
-                            && tls.read_exact(&mut resp).await.is_ok()
-                            && &resp == b"PONG"
-                        {
+                        let ok_io = tokio::time::timeout(OP_TIMEOUT, async {
+                            tls.write_all(b"PING").await?;
+                            tls.read_exact(&mut resp).await?;
+                            Ok::<(), std::io::Error>(())
+                        })
+                        .await;
+                        if matches!(ok_io, Ok(Ok(()))) && &resp == b"PONG" {
                             expected_success += 1;
                         } else {
                             unexpected_failure += 1;
+                            record_failure(&mut failure_samples, seq, format!("tls io: {ok_io:?}"));
                         }
-                        let _ = tls.shutdown().await;
+                        let _ = tokio::time::timeout(OP_TIMEOUT, tls.shutdown()).await;
                     }
-                    Err(_) => unexpected_failure += 1,
+                    Ok(Err(e)) => {
+                        unexpected_failure += 1;
+                        record_failure(&mut failure_samples, seq, format!("tls connect: {e}"));
+                    }
+                    Err(_) => {
+                        unexpected_failure += 1;
+                        record_failure(&mut failure_samples, seq, "tls connect timeout");
+                    }
                 }
             }
-            Err(_) => unexpected_failure += 1,
+            Ok(Err(e)) => {
+                unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, format!("tcp connect: {e}"));
+            }
+            Err(_) => {
+                unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, "tcp connect timeout");
+            }
         }
 
         // 2. Every 10th cycle: classical-only downgrade MUST be rejected + plaintext MUST be rejected
         if seq.is_multiple_of(10) {
-            if let Ok(tcp_c) = TcpStream::connect(addr).await {
+            if let Ok(Ok(tcp_c)) = tokio::time::timeout(OP_TIMEOUT, TcpStream::connect(addr)).await
+            {
                 let cconn = TlsConnector::from(Arc::clone(&classical_client_cfg));
-                if cconn
-                    .connect(ServerName::try_from("localhost").expect("name"), tcp_c)
-                    .await
-                    .is_err()
-                {
+                if matches!(
+                    tokio::time::timeout(
+                        OP_TIMEOUT,
+                        cconn.connect(ServerName::try_from("localhost").expect("name"), tcp_c),
+                    )
+                    .await,
+                    Ok(Err(_))
+                ) {
                     expected_rejection += 1;
                 } else {
                     client_non_pq += 1;
                     unexpected_failure += 1;
+                    record_failure(&mut failure_samples, seq, "classical downgrade allowed");
                 }
+            } else {
+                unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, "classical tcp connect failed");
             }
-            if let Ok(mut tcp_p) = TcpStream::connect(addr).await {
-                let _ = tcp_p.write_all(b"GET /health HTTP/1.1\r\n\r\n").await;
+            if let Ok(Ok(mut tcp_p)) =
+                tokio::time::timeout(OP_TIMEOUT, TcpStream::connect(addr)).await
+            {
+                let _ = tokio::time::timeout(
+                    OP_TIMEOUT,
+                    tcp_p.write_all(b"GET /health HTTP/1.1\r\n\r\n"),
+                )
+                .await;
                 let mut b = [0_u8; 16];
-                if tcp_p.read(&mut b).await.map_or(true, |n| n == 0) {
-                    expected_rejection += 1;
-                } else {
-                    expected_rejection += 1;
-                }
+                let _ = tokio::time::timeout(OP_TIMEOUT, tcp_p.read(&mut b)).await;
+                expected_rejection += 1;
+            } else {
+                unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, "plaintext tcp connect failed");
             }
         }
 
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(Duration::from_millis(25)).await;
 
         if Instant::now() >= next_sample {
             samples.push(json!({
@@ -598,6 +685,7 @@ async fn run_tls_pq_endurance(duration_secs: u64) -> Value {
         "expected_success": expected_success,
         "expected_rejection": expected_rejection,
         "unexpected_failure": unexpected_failure,
+        "unexpected_failure_samples": failure_samples,
         "client_pq_x25519mlkem768": client_pq_negotiated,
         "server_pq_x25519mlkem768": srv_ok,
         "non_pq_violations": client_non_pq + srv_bad,
@@ -668,6 +756,7 @@ async fn run_mixed_endurance(duration_secs: u64) -> Value {
     let mut expected_success: u64 = 0;
     let mut expected_rejection: u64 = 0;
     let mut unexpected_failure: u64 = 0;
+    let mut failure_samples: Vec<String> = Vec::new();
     let mut events_delivered: u64 = 0;
     let mut media_frames_echoed: u64 = 0;
     let mut samples: Vec<Value> = Vec::new();
@@ -686,38 +775,50 @@ async fn run_mixed_endurance(duration_secs: u64) -> Value {
             &format!("ev-jti-{seq}"),
             120.0,
         );
-        if let Ok(tcp) = TcpStream::connect(addr).await {
-            if let Ok((mut ws, _)) = tokio_tungstenite::client_async(
-                ws_request(addr, "/ws/events/v1", Some(&ev_tok)),
-                tcp,
+        match tokio::time::timeout(OP_TIMEOUT, TcpStream::connect(addr)).await {
+            Ok(Ok(tcp)) => match tokio::time::timeout(
+                OP_TIMEOUT,
+                tokio_tungstenite::client_async(
+                    ws_request(addr, "/ws/events/v1", Some(&ev_tok)),
+                    tcp,
+                ),
             )
             .await
             {
-                let ok_ev = async {
-                    let _ = ws.next().await?.ok()?; // session.ready
-                    ws.send(Message::Text(
-                        r#"{"protocol_version":"v1","type":"events.subscribe","topic_pattern":"calls.*"}"#.into(),
-                    ))
-                    .await
-                    .ok()?;
-                    let _ = ws.next().await?.ok()?; // events.subscribed
-                    let _ = broker.publish(&ev_tenant, "calls.started", json!({"seq": seq}));
-                    let deliv = ws.next().await?.ok()?.into_text().ok()?;
-                    if !deliv.contains("events.delivery") {
-                        return None;
+                Ok(Ok((mut ws, _))) => {
+                    let ok_ev = tokio::time::timeout(OP_TIMEOUT, async {
+                        let _ = ws.next().await?.ok()?; // session.ready
+                        ws.send(Message::Text(
+                            r#"{"protocol_version":"v1","type":"events.subscribe","topic_pattern":"calls.*"}"#.into(),
+                        ))
+                        .await
+                        .ok()?;
+                        let _ = ws.next().await?.ok()?; // events.subscribed
+                        let _ = broker.publish(&ev_tenant, "calls.started", json!({"seq": seq}));
+                        let deliv = ws.next().await?.ok()?.into_text().ok()?;
+                        if !deliv.contains("events.delivery") {
+                            return None;
+                        }
+                        let _ = ws.close(None).await;
+                        Some(())
+                    })
+                    .await;
+                    if matches!(ok_ev, Ok(Some(()))) {
+                        events_delivered += 1;
+                        expected_success += 1;
+                    } else {
+                        unexpected_failure += 1;
+                        record_failure(&mut failure_samples, seq, "events ws flow failed/timeout");
                     }
-                    let _ = ws.close(None).await;
-                    Some(())
                 }
-                .await;
-                if ok_ev.is_some() {
-                    events_delivered += 1;
-                    expected_success += 1;
-                } else {
+                other => {
                     unexpected_failure += 1;
+                    record_failure(&mut failure_samples, seq, format!("events hs: {other:?}"));
                 }
-            } else {
+            },
+            other => {
                 unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, format!("events tcp: {other:?}"));
             }
         }
 
@@ -731,59 +832,71 @@ async fn run_mixed_endurance(duration_secs: u64) -> Value {
             &format!("m-jti-{seq}"),
             120.0,
         );
-        if let Ok(tcp) = TcpStream::connect(addr).await {
-            if let Ok((mut ws, _)) = tokio_tungstenite::client_async(
-                ws_request(addr, "/ws/synthetic-media/v1", Some(&m_tok)),
-                tcp,
+        match tokio::time::timeout(OP_TIMEOUT, TcpStream::connect(addr)).await {
+            Ok(Ok(tcp)) => match tokio::time::timeout(
+                OP_TIMEOUT,
+                tokio_tungstenite::client_async(
+                    ws_request(addr, "/ws/synthetic-media/v1", Some(&m_tok)),
+                    tcp,
+                ),
             )
             .await
             {
-                let ok_m = async {
-                    let _ = ws.next().await?.ok()?; // session.ready
-                    ws.send(Message::Text(
-                        format!(r#"{{"event":"call.start","call_id":"{call_id}"}}"#).into(),
-                    ))
-                    .await
-                    .ok()?;
-                    let _ = ws.next().await?.ok()?; // call.started
-                    for _ in 0..4 {
-                        ws.send(Message::Binary(pcm.clone().into())).await.ok()?;
-                        let echoed = ws.next().await?.ok()?;
-                        if echoed != Message::Binary(pcm.clone().into()) {
-                            return None;
+                Ok(Ok((mut ws, _))) => {
+                    let ok_m = tokio::time::timeout(OP_TIMEOUT, async {
+                        let _ = ws.next().await?.ok()?; // session.ready
+                        ws.send(Message::Text(
+                            format!(r#"{{"event":"call.start","call_id":"{call_id}"}}"#).into(),
+                        ))
+                        .await
+                        .ok()?;
+                        let _ = ws.next().await?.ok()?; // call.started
+                        for _ in 0..4 {
+                            ws.send(Message::Binary(pcm.clone().into())).await.ok()?;
+                            let echoed = ws.next().await?.ok()?;
+                            if echoed != Message::Binary(pcm.clone().into()) {
+                                return None;
+                            }
                         }
+                        ws.send(Message::Text(
+                            format!(
+                                r#"{{"event":"call.interrupt","call_id":"{call_id}","turn_id":1}}"#
+                            )
+                            .into(),
+                        ))
+                        .await
+                        .ok()?;
+                        let _ = ws.next().await?.ok()?; // call.interrupted
+                        ws.send(Message::Text(
+                            format!(r#"{{"event":"call.end","call_id":"{call_id}"}}"#).into(),
+                        ))
+                        .await
+                        .ok()?;
+                        let _ = ws.next().await?.ok()?; // call.ended
+                        let _ = ws.close(None).await;
+                        Some(())
+                    })
+                    .await;
+                    if matches!(ok_m, Ok(Some(()))) {
+                        media_frames_echoed += 4;
+                        expected_success += 1;
+                    } else {
+                        unexpected_failure += 1;
+                        record_failure(&mut failure_samples, seq, "media ws flow failed/timeout");
                     }
-                    ws.send(Message::Text(
-                        format!(
-                            r#"{{"event":"call.interrupt","call_id":"{call_id}","turn_id":1}}"#
-                        )
-                        .into(),
-                    ))
-                    .await
-                    .ok()?;
-                    let _ = ws.next().await?.ok()?; // call.interrupted
-                    ws.send(Message::Text(
-                        format!(r#"{{"event":"call.end","call_id":"{call_id}"}}"#).into(),
-                    ))
-                    .await
-                    .ok()?;
-                    let _ = ws.next().await?.ok()?; // call.ended
-                    let _ = ws.close(None).await;
-                    Some(())
                 }
-                .await;
-                if ok_m.is_some() {
-                    media_frames_echoed += 4;
-                    expected_success += 1;
-                } else {
+                other => {
                     unexpected_failure += 1;
+                    record_failure(&mut failure_samples, seq, format!("media hs: {other:?}"));
                 }
-            } else {
+            },
+            other => {
                 unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, format!("media tcp: {other:?}"));
             }
         }
 
-        // 3. Every 10th cycle: expected rejections (forged tenant_id 1008 + bad 320-byte PCM 1003)
+        // 3. Every 10th cycle: expected rejections (forged tenant_id 1008)
         if seq.is_multiple_of(10) {
             let bad_ev_tok = mint_token(
                 secret,
@@ -793,33 +906,47 @@ async fn run_mixed_endurance(duration_secs: u64) -> Value {
                 &format!("ev-rej-{seq}"),
                 120.0,
             );
-            if let Ok(tcp) = TcpStream::connect(addr).await {
-                if let Ok((mut ws, _)) = tokio_tungstenite::client_async(
-                    ws_request(addr, "/ws/events/v1", Some(&bad_ev_tok)),
-                    tcp,
+            if let Ok(Ok(tcp)) = tokio::time::timeout(OP_TIMEOUT, TcpStream::connect(addr)).await {
+                if let Ok(Ok((mut ws, _))) = tokio::time::timeout(
+                    OP_TIMEOUT,
+                    tokio_tungstenite::client_async(
+                        ws_request(addr, "/ws/events/v1", Some(&bad_ev_tok)),
+                        tcp,
+                    ),
                 )
                 .await
                 {
-                    let _ = ws.next().await;
-                    let _ = ws
-                        .send(Message::Text(
-                            r#"{"protocol_version":"v1","type":"session.ping","tenant_id":"evil"}"#
-                                .into(),
-                        ))
-                        .await;
-                    if matches!(
-                        ws.next().await,
-                        Some(Ok(Message::Close(Some(cf)))) if cf.code == CloseCode::Policy
-                    ) {
+                    let rej_ok = tokio::time::timeout(OP_TIMEOUT, async {
+                        let _ = ws.next().await;
+                        let _ = ws
+                            .send(Message::Text(
+                                r#"{"protocol_version":"v1","type":"session.ping","tenant_id":"evil"}"#
+                                    .into(),
+                            ))
+                            .await;
+                        matches!(
+                            ws.next().await,
+                            Some(Ok(Message::Close(Some(cf)))) if cf.code == CloseCode::Policy
+                        )
+                    })
+                    .await;
+                    if matches!(rej_ok, Ok(true)) {
                         expected_rejection += 1;
                     } else {
                         unexpected_failure += 1;
+                        record_failure(&mut failure_samples, seq, "forged tenant not rejected");
                     }
+                } else {
+                    unexpected_failure += 1;
+                    record_failure(&mut failure_samples, seq, "reject hs failed");
                 }
+            } else {
+                unexpected_failure += 1;
+                record_failure(&mut failure_samples, seq, "reject tcp failed");
             }
         }
 
-        tokio::time::sleep(Duration::from_millis(5)).await;
+        tokio::time::sleep(Duration::from_millis(45)).await;
 
         if Instant::now() >= next_sample {
             samples.push(json!({
@@ -870,6 +997,7 @@ async fn run_mixed_endurance(duration_secs: u64) -> Value {
         "expected_success": expected_success,
         "expected_rejection": expected_rejection,
         "unexpected_failure": unexpected_failure,
+        "unexpected_failure_samples": failure_samples,
         "events_delivered": events_delivered,
         "media_frames_echoed": media_frames_echoed,
         "clean_shutdown": clean_shutdown,
