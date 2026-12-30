@@ -6,6 +6,7 @@ members = [
     "crates/kaiwen-server",
     "crates/kaiwen-python",
     "crates/kaiwen-events",
+    "crates/kaiwen-voice",
 ]
 
 [workspace.package]
