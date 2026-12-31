@@ -1,0 +1,16 @@
+[package]
+name = "kaiwen-providers"
+version = "0.1.0-alpha.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Frozen GW6 AI provider transport gateway (G13) and Agent streaming/tool-proposal boundary (G14) with zero new external crates"
+
+[lints]
+workspace = true
+
+[dependencies]
+kaiwen-core = { path = "../kaiwen-core", version = "=0.1.0-alpha.0" }
+serde = { version = "1.0.230", features = ["derive"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
