@@ -12,7 +12,8 @@ use crate::domain::{AudioFrame, VoiceError};
 /// Outcome of submitting an outbound audio frame to a turn-fenced voice bridge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OutboundEnqueueOutcome {
-    /// Frame belonged to the active turn (or unturned) and was queued for playback.
+    /// Frame belonged to the active turn (or was untagged while `active_turn_id == 0`)
+    /// and was queued for playback.
     Enqueued,
     /// Frame belonged to a superseded pre-barge-in turn (or was untagged after barge-in)
     /// and was fenced (dropped safely).
@@ -156,6 +157,12 @@ impl BoundedMediaQueue {
         self.queued_bytes = 0;
     }
 
+    /// Configured frame capacity.
+    #[must_use]
+    pub const fn capacity(&self) -> usize {
+        self.capacity
+    }
+
     /// Number of frames currently queued.
     #[must_use]
     pub fn len(&self) -> usize {
@@ -194,7 +201,7 @@ pub struct VoiceHotPathSession {
 }
 
 impl VoiceHotPathSession {
-    /// Construct a new isolated per-call [`VoiceHotPathSession`].
+    /// Construct a new isolated per-call [`VoiceHotPathSession`] starting at `active_turn_id = 0`.
     ///
     /// # Errors
     /// Returns [`VoiceError::InvalidAudioFrame`] if `queue_capacity == 0`.
@@ -204,12 +211,27 @@ impl VoiceHotPathSession {
         queue_capacity: usize,
         strict_sequence: bool,
     ) -> Result<Self, VoiceError> {
+        Self::with_initial_turn_id(tenant_id, call_id, queue_capacity, strict_sequence, 0)
+    }
+
+    /// Construct a new isolated per-call [`VoiceHotPathSession`] with an explicit initial
+    /// `active_turn_id` (e.g., `1` for parity with Python `VoiceBridgeSession`).
+    ///
+    /// # Errors
+    /// Returns [`VoiceError::InvalidAudioFrame`] if `queue_capacity == 0`.
+    pub fn with_initial_turn_id(
+        tenant_id: TenantId,
+        call_id: CallId,
+        queue_capacity: usize,
+        strict_sequence: bool,
+        initial_turn_id: u64,
+    ) -> Result<Self, VoiceError> {
         Ok(Self {
             tenant_id,
             call_id,
             inbound: BoundedMediaQueue::new(queue_capacity, strict_sequence)?,
             outbound: BoundedMediaQueue::new(queue_capacity, strict_sequence)?,
-            active_turn_id: 0,
+            active_turn_id: initial_turn_id,
             closed: false,
             inbound_frames_enqueued: 0,
             inbound_bytes_enqueued: 0,
@@ -256,7 +278,8 @@ impl VoiceHotPathSession {
     /// Enqueue an outbound AI -> telephony audio frame with strict monotonic turn fencing:
     /// - `turn_id < active_turn_id`: safely dropped as stale (`OutboundEnqueueOutcome::DroppedStaleTurn`).
     /// - `turn_id > active_turn_id`: rejected with [`VoiceError::FutureTurnAudioFrame`].
-    /// - `turn_id == Some(active_turn_id)` or `None`: enqueued onto bounded outbound queue.
+    /// - `turn_id == Some(active_turn_id)` or (`None` while `active_turn_id == 0`): enqueued onto bounded outbound queue.
+    /// - `None` while `active_turn_id > 0`: fenced and dropped as stale.
     ///
     /// # Errors
     /// Returns [`VoiceError`] on closed session, future turn ID, out-of-order frame, or overflow.

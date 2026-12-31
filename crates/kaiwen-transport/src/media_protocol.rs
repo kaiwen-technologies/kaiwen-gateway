@@ -8,8 +8,8 @@
 //!   `call.start`, `call.interrupt` (strict schema + turn fencing + stale-turn idempotency +
 //!   future-turn `1008`), and `call.end` (`call.ended` emitted only on clean drain; `1011` on failure).
 
-use std::collections::VecDeque;
-
+use kaiwen_voice::domain::{AudioFrame, PCM16LE_20MS_16KHZ_BYTES};
+use kaiwen_voice::hotpath::BoundedMediaQueue;
 use serde_json::{json, Value};
 
 /// Frozen synthetic-media WebSocket path.
@@ -17,7 +17,8 @@ pub const SYNTHETIC_MEDIA_WS_PATH: &str = "/ws/synthetic-media/v1";
 /// Frozen synthetic-media protocol version.
 pub const MEDIA_PROTOCOL_VERSION: &str = "v1";
 /// Exact binary PCM16LE audio frame size (`16,000 Hz * 1 ch * 2 bytes * 0.020 s = 640` bytes).
-pub const PCM16LE_FRAME_BYTES: usize = 640;
+/// Sourced directly from `kaiwen_voice::domain::PCM16LE_20MS_16KHZ_BYTES` (single source of truth).
+pub const PCM16LE_FRAME_BYTES: usize = PCM16LE_20MS_16KHZ_BYTES;
 /// Maximum control text frame size in UTF-8 bytes (`64 KiB`).
 pub const MAX_MEDIA_CONTROL_FRAME_BYTES: usize = 65_536;
 /// Bounded inbound audio frame queue capacity (`8` frames, matches `asyncio.Queue(maxsize=8)`).
@@ -88,7 +89,8 @@ fn is_valid_request_id(s: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// Per-connection `/ws/synthetic-media/v1` state machine.
+/// Per-connection `/ws/synthetic-media/v1` state machine backed directly by
+/// `kaiwen_voice::hotpath::BoundedMediaQueue` (eliminating duplicate audio queue ownership).
 pub struct SyntheticMediaSessionStateMachine {
     connection_id: String,
     tenant_id: String,
@@ -97,7 +99,7 @@ pub struct SyntheticMediaSessionStateMachine {
     phase: MediaCallPhase,
     current_turn_id: u64,
     inbound_seq: u64,
-    inbound_queue: VecDeque<InboundAudioFrame>,
+    inbound_queue: BoundedMediaQueue,
 }
 
 impl SyntheticMediaSessionStateMachine {
@@ -119,7 +121,8 @@ impl SyntheticMediaSessionStateMachine {
             phase: MediaCallPhase::Ready,
             current_turn_id: 1,
             inbound_seq: 0,
-            inbound_queue: VecDeque::with_capacity(MEDIA_INBOUND_QUEUE_CAPACITY),
+            inbound_queue: BoundedMediaQueue::new(MEDIA_INBOUND_QUEUE_CAPACITY, true)
+                .unwrap_or_else(|_| unreachable!("MEDIA_INBOUND_QUEUE_CAPACITY is non-zero")),
         }
     }
 
@@ -143,7 +146,13 @@ impl SyntheticMediaSessionStateMachine {
 
     /// Pop the next queued inbound PCM16LE audio frame for downstream bridge consumption.
     pub fn pop_inbound_audio(&mut self) -> Option<InboundAudioFrame> {
-        self.inbound_queue.pop_front()
+        let frame = self.inbound_queue.pop()?;
+        Some(InboundAudioFrame {
+            sequence: frame.sequence(),
+            timestamp_ms: frame.timestamp_ms(),
+            turn_id: frame.turn_id().unwrap_or(self.current_turn_id),
+            payload: frame.payload().to_vec(),
+        })
     }
 
     /// Build the mandatory initial `session.ready` server frame.
@@ -190,15 +199,23 @@ impl SyntheticMediaSessionStateMachine {
         }
 
         let seq = self.inbound_seq;
-        self.inbound_seq = self.inbound_seq.saturating_add(1);
         #[allow(clippy::cast_precision_loss)]
         let timestamp_ms = (seq as f64) * 20.0;
-        self.inbound_queue.push_back(InboundAudioFrame {
-            sequence: seq,
+        let Ok(frame) = AudioFrame::new_pcm16le_20ms_16khz(
+            payload.to_vec(),
+            seq,
             timestamp_ms,
-            turn_id: self.current_turn_id,
-            payload: payload.to_vec(),
-        });
+            Some(self.current_turn_id),
+        ) else {
+            return MediaAction::Close {
+                code: 1003,
+                reason: "InvalidAudioFrameSizeError: expected exact 640-byte PCM16LE frame",
+            };
+        };
+        if self.inbound_queue.push(frame).is_err() {
+            return MediaAction::BackpressureFull;
+        }
+        self.inbound_seq = self.inbound_seq.saturating_add(1);
 
         MediaAction::AudioQueued {
             queue_depth: self.inbound_queue.len(),
@@ -445,10 +462,9 @@ impl SyntheticMediaSessionStateMachine {
             // Stale turn: idempotent response without advancing turn or claiming cancellation
             (0_usize, self.current_turn_id, true)
         } else {
-            let before = self.inbound_queue.len();
-            self.inbound_queue.retain(|f| f.turn_id > turn_id);
-            let discarded = before.saturating_sub(self.inbound_queue.len());
-            self.current_turn_id = self.current_turn_id.saturating_add(1);
+            let next_turn = self.current_turn_id.saturating_add(1);
+            let (discarded, _) = self.inbound_queue.purge_stale_turns(next_turn);
+            self.current_turn_id = next_turn;
             (discarded, self.current_turn_id, false)
         };
 

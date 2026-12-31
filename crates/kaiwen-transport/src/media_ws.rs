@@ -436,10 +436,10 @@ where
         return TerminalReason::Normal;
     }
 
-    loop {
-        let idle = tokio::time::sleep(idle_timeout);
-        tokio::pin!(idle);
+    let idle = tokio::time::sleep(idle_timeout);
+    tokio::pin!(idle);
 
+    loop {
         tokio::select! {
             () = shutdown_flag.wait() => {
                 let _ = send_close(ws, 1000, "Server shutting down").await;
@@ -453,6 +453,7 @@ where
                 let Some(Ok(msg)) = frame_opt else {
                     return TerminalReason::Normal;
                 };
+                idle.as_mut().reset(tokio::time::Instant::now() + idle_timeout);
                 match msg {
                     Message::Binary(bin) => {
                         match sm.handle_binary_frame(&bin) {
