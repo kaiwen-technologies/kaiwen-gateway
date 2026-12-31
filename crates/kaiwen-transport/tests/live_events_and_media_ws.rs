@@ -132,7 +132,7 @@ async fn live_events_ws_enforces_auth_tenant_isolation_close_codes_and_clean_dra
         secret,
         "tenant-a",
         "user-a",
-        &["events.subscribe"],
+        &["events:subscribe:wildcard"],
         "jti-ev-a1",
     );
     let (mut ws_a, _) = tokio_tungstenite::client_async(
@@ -177,7 +177,7 @@ async fn live_events_ws_enforces_auth_tenant_isolation_close_codes_and_clean_dra
         secret,
         "tenant-b",
         "user-b",
-        &["events.subscribe"],
+        &["events:subscribe:wildcard"],
         "jti-ev-b1",
     );
     let (mut ws_b, _) = tokio_tungstenite::client_async(
@@ -444,4 +444,291 @@ async fn live_synthetic_media_ws_enforces_pcm16le_exclusivity_turn_fencing_and_c
         "expected Clean shutdown, got {outcome:?}"
     );
     assert_eq!(active_calls.len().unwrap_or(1), 0);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)]
+async fn live_events_ws_enforces_mandatory_recipient_isolation_and_colon_scopes() {
+    use kaiwen_core::identity::{PrincipalId, TenantId, VerifiedPrincipalContext};
+    use kaiwen_events::broker::EventTopicAuthorizerPort;
+    use kaiwen_events::error::EventsError;
+    use kaiwen_events::notifications::derive_recipient_topic;
+    use kaiwen_transport::events_protocol::{EventsSessionStateMachine, GlobalEventsQueueBudget};
+
+    struct AllowAllHostAuthorizer;
+    impl EventTopicAuthorizerPort for AllowAllHostAuthorizer {
+        fn authorize_subscribe(
+            &self,
+            _context: &VerifiedPrincipalContext,
+            _topic_pattern: &str,
+        ) -> Result<(), EventsError> {
+            Ok(())
+        }
+    }
+
+    let secret = b"live-events-notif-isolation-key-32bytes!";
+    let cfg = CoreConfig::new(
+        "live-events-authz",
+        16,
+        8,
+        IngressMode::Disabled,
+        EventsIngressMode::Disabled,
+    )
+    .expect("cfg");
+    let coordinator = Arc::new(InstanceDrainCoordinator::from_config(
+        &cfg,
+        DrainPolicy::from_seconds(0.2, 1.0).expect("dp"),
+        LifecyclePolicy::from_seconds(1.0, 0.5).expect("lp"),
+    ));
+    let verifier = Arc::new(
+        SyntheticTokenVerifier::new(
+            secret,
+            Some(Arc::new(ReplayCache::with_default_capacity())),
+            Arc::new(SystemClock),
+        )
+        .expect("verifier"),
+    );
+    let broker = InMemoryEventsBroker::default();
+    let events_ingress = Arc::new(EventsWebSocketIngress::with_topic_authorizer(
+        verifier,
+        broker.clone(),
+        Some(Arc::new(AllowAllHostAuthorizer)),
+    ));
+    let state = Arc::new(
+        GatewayHttpState::new(cfg, Arc::clone(&coordinator))
+            .with_events_ws_ingress(Arc::clone(&events_ingress)),
+    );
+
+    let server = LoopbackHttpServer::bind(
+        LoopbackBindTarget::parse_allow_ephemeral("127.0.0.1", 0).expect("target"),
+        state,
+    )
+    .await
+    .expect("bind");
+    let addr = server.local_addr();
+    let shutdown = ShutdownHandle::new();
+    let srv_shut = shutdown.clone();
+    let srv_task = tokio::spawn(async move { server.serve_until_shutdown(srv_shut).await });
+    tokio::time::sleep(Duration::from_millis(20)).await;
+
+    // 1. Legacy dot-delimited "events.subscribe" MUST be rejected at upgrade (HTTP 403)
+    let dot_tok = mint_token(
+        secret,
+        "tenant-a",
+        "user-1",
+        &["events.subscribe"],
+        "jti-dot",
+    );
+    assert!(tokio_tungstenite::client_async(
+        ws_request(addr, "/ws/events/v1", Some(&dot_tok)),
+        TcpStream::connect(addr).await.expect("tcp"),
+    )
+    .await
+    .is_err());
+
+    let tenant_a = TenantId::new("tenant-a").expect("ta");
+    let self_topic = derive_recipient_topic(&tenant_a, &PrincipalId::new("user-1").expect("u1"));
+    let other_topic = derive_recipient_topic(&tenant_a, &PrincipalId::new("user-2").expect("u2"));
+
+    // 2. Principal with events:subscribe + permissive host authorizer
+    let u1_tok = mint_token(
+        secret,
+        "tenant-a",
+        "user-1",
+        &["events:subscribe"],
+        "jti-u1-exact",
+    );
+    let (mut ws1, _) = tokio_tungstenite::client_async(
+        ws_request(addr, "/ws/events/v1", Some(&u1_tok)),
+        TcpStream::connect(addr).await.expect("tcp1"),
+    )
+    .await
+    .expect("ws1");
+    let _ = ws1.next().await; // session.ready
+
+    // Exact non-protected topic allowed
+    ws1.send(Message::Text(
+        r#"{"protocol_version":"v1","type":"events.subscribe","topic_pattern":"calls.started"}"#
+            .into(),
+    ))
+    .await
+    .expect("send");
+    let r: Value = serde_json::from_str(
+        &ws1.next()
+            .await
+            .expect("r")
+            .expect("ok")
+            .into_text()
+            .expect("t"),
+    )
+    .expect("j");
+    assert_eq!(r["type"], "events.subscribed");
+
+    // Wildcard denied without wildcard scope
+    ws1.send(Message::Text(
+        r#"{"protocol_version":"v1","type":"events.subscribe","topic_pattern":"calls.*"}"#.into(),
+    ))
+    .await
+    .expect("send");
+    let r: Value = serde_json::from_str(
+        &ws1.next()
+            .await
+            .expect("r")
+            .expect("ok")
+            .into_text()
+            .expect("t"),
+    )
+    .expect("j");
+    assert_eq!(r["type"], "events.error");
+    assert_eq!(r["code"], "FORBIDDEN_SUBSCRIPTION");
+
+    // Self notification topic allowed
+    ws1.send(Message::Text(
+        format!(r#"{{"protocol_version":"v1","type":"events.subscribe","topic_pattern":"{self_topic}"}}"#).into(),
+    ))
+    .await
+    .expect("send");
+    let r: Value = serde_json::from_str(
+        &ws1.next()
+            .await
+            .expect("r")
+            .expect("ok")
+            .into_text()
+            .expect("t"),
+    )
+    .expect("j");
+    assert_eq!(r["type"], "events.subscribed");
+
+    // Cross-recipient & wildcard notification topics DENIED despite permissive host authorizer
+    for forbidden in [other_topic.as_str(), "notifications.r.*", "notifications.*"] {
+        ws1.send(Message::Text(
+            format!(r#"{{"protocol_version":"v1","type":"events.subscribe","topic_pattern":"{forbidden}"}}"#).into(),
+        ))
+        .await
+        .expect("send");
+        let r: Value = serde_json::from_str(
+            &ws1.next()
+                .await
+                .expect("r")
+                .expect("ok")
+                .into_text()
+                .expect("t"),
+        )
+        .expect("j");
+        assert_eq!(r["type"], "events.error", "expected denial for {forbidden}");
+    }
+    let _ = ws1.close(None).await;
+    drop(ws1);
+
+    // 3. Even with events:subscribe:wildcard, cross-recipient notifications MUST stay denied
+    let wc_tok = mint_token(
+        secret,
+        "tenant-a",
+        "user-1",
+        &["events:subscribe:wildcard"],
+        "jti-u1-wc",
+    );
+    let (mut ws2, _) = tokio_tungstenite::client_async(
+        ws_request(addr, "/ws/events/v1", Some(&wc_tok)),
+        TcpStream::connect(addr).await.expect("tcp2"),
+    )
+    .await
+    .expect("ws2");
+    let _ = ws2.next().await; // session.ready
+    ws2.send(Message::Text(
+        format!(r#"{{"protocol_version":"v1","type":"events.subscribe","topic_pattern":"{other_topic}"}}"#).into(),
+    ))
+    .await
+    .expect("send");
+    let r: Value = serde_json::from_str(
+        &ws2.next()
+            .await
+            .expect("r")
+            .expect("ok")
+            .into_text()
+            .expect("t"),
+    )
+    .expect("j");
+    assert_eq!(r["type"], "events.error");
+    assert_eq!(r["code"], "FORBIDDEN_SUBSCRIPTION");
+    ws2.send(Message::Text(
+        r#"{"protocol_version":"v1","type":"events.subscribe","topic_pattern":"notifications.r.*"}"#.into(),
+    ))
+    .await
+    .expect("send");
+    let r: Value = serde_json::from_str(
+        &ws2.next()
+            .await
+            .expect("r")
+            .expect("ok")
+            .into_text()
+            .expect("t"),
+    )
+    .expect("j");
+    assert_eq!(r["type"], "events.error");
+    assert_eq!(r["code"], "FORBIDDEN_SUBSCRIPTION");
+    let _ = ws2.close(None).await;
+    drop(ws2);
+
+    // 4. Tenant notification admin scope MAY subscribe to notifications.r.*
+    let adm_tok = mint_token(
+        secret,
+        "tenant-a",
+        "notifier-svc",
+        &["notifications:subscribe:tenant"],
+        "jti-adm",
+    );
+    let (mut ws3, _) = tokio_tungstenite::client_async(
+        ws_request(addr, "/ws/events/v1", Some(&adm_tok)),
+        TcpStream::connect(addr).await.expect("tcp3"),
+    )
+    .await
+    .expect("ws3");
+    let _ = ws3.next().await; // session.ready
+    ws3.send(Message::Text(
+        r#"{"protocol_version":"v1","type":"events.subscribe","topic_pattern":"notifications.r.*"}"#.into(),
+    ))
+    .await
+    .expect("send");
+    let r: Value = serde_json::from_str(
+        &ws3.next()
+            .await
+            .expect("r")
+            .expect("ok")
+            .into_text()
+            .expect("t"),
+    )
+    .expect("j");
+    assert_eq!(r["type"], "events.subscribed");
+    let _ = ws3.close(None).await;
+    drop(ws3);
+
+    // 5. WP-17 global byte-budget exhaustion drops incoming delivery (non-fatal) instead of closing
+    let tiny_budget = Arc::new(GlobalEventsQueueBudget::new(10));
+    let mut sm = EventsSessionStateMachine::new(
+        "c-gb",
+        "tenant-b",
+        "u-b",
+        vec!["events:subscribe:wildcard".to_owned()],
+        1.0,
+        tiny_budget,
+    );
+    let _ = sm.handle_client_frame(
+        br#"{"protocol_version":"v1","type":"events.subscribe","topic_pattern":"calls.*"}"#,
+        1.0,
+        |_, _, _| true,
+    );
+    let res = sm.enqueue_delivery("tenant-b", "calls.started", &json!({"ok": true}));
+    match res {
+        Ok(Some(err_json)) => {
+            let v: Value = serde_json::from_str(&err_json).expect("j");
+            assert_eq!(v["code"], "BACKPRESSURE_DROPPED");
+        }
+        other => panic!("expected non-fatal BACKPRESSURE_DROPPED, got {other:?}"),
+    }
+
+    shutdown.trigger();
+    let outcome = srv_task.await.expect("join").expect("serve ok");
+    assert!(matches!(outcome, ShutdownOutcome::Clean { .. }));
+    assert_eq!(events_ingress.broker().active_tenant_channels(), 0);
 }

@@ -775,7 +775,7 @@ async fn run_mixed_endurance(duration_secs: u64) -> Value {
             secret,
             &ev_tenant,
             "user-1",
-            &["events.subscribe"],
+            &["events:subscribe:wildcard"],
             &format!("ev-jti-{seq}"),
             120.0,
         );
@@ -906,7 +906,7 @@ async fn run_mixed_endurance(duration_secs: u64) -> Value {
                 secret,
                 "ev-reject",
                 "u1",
-                &["events.subscribe"],
+                &["events:subscribe"],
                 &format!("ev-rej-{seq}"),
                 120.0,
             );
@@ -1166,7 +1166,7 @@ async fn run_benchmarks() -> Value {
         secret,
         "t-evb",
         "u-b",
-        &["events.subscribe"],
+        &["events:subscribe:wildcard"],
         "b-ev-1",
         120.0,
     );

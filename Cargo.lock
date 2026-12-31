@@ -482,6 +482,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "kaiwen-core",
+ "kaiwen-events",
  "rcgen",
  "rustls",
  "rustls-pki-types",
