@@ -10,12 +10,15 @@
 //!   `call_id`, `turn_id`, `tool_name`, and `arguments_json` (host-trusted value decision, not a
 //!   cryptographically signed capability token).
 //!
-//! ## Session Ownership & Replay Scope (`WP-121`)
-//! [`AgentBridgeSession::new`] accepts no owning `TenantId` and exposes no tenant-ownership
-//! mutation API, so the session is **multi-tenant-capable at the API level**. Replay prevention
-//! therefore keys consumed proposals by the composite tuple `(tenant_id, call_id, proposal_id)`
-//! scoped to the active `turn_id`. One tenant or call cannot consume or collide with another's
-//! `proposal_id`.
+//! ## Session Ownership & Replay Scope (`WP-121`, `WP-129`)
+//! [`AgentBridgeSession::new`] requires an immutable owning [`TenantId`] at construction and
+//! exposes no ownership mutation API. Every [`AgentBridgeSession::validate_tool_dispatch`] call
+//! verifies `proposal.tenant_id == self.owner_tenant_id` **before** acquiring `turn_state` or
+//! `audit_log`; cross-tenant proposals fail closed with [`ProviderError::TenantMismatch`] without
+//! mutating turn state, replay capacity, or audit entries (preventing cross-tenant `DoS` and audit
+//! eviction). As defense-in-depth, replay prevention retains the composite key
+//! `(tenant_id, call_id, proposal_id)` scoped to the active `turn_id` so the same `proposal_id`
+//! across distinct calls within the owning tenant remains isolated.
 //!
 //! ## In-Memory Bounded Audit Limitation (`WP-122`)
 //! [`BridgeAuditEntry`] records are stored strictly in a bounded in-memory ring buffer
@@ -254,21 +257,31 @@ struct AuditLogState {
     evicted_count: u64,
 }
 
-/// Turn-scoped, multi-tenant-safe Agent streaming bridge enforcing proposal-vs-authorization
-/// separation (`G14`, `WP-120`–`WP-122`).
+/// Turn-scoped, **single-tenant-owned** Agent streaming bridge enforcing proposal-vs-authorization
+/// separation (`G14`, `WP-120`–`WP-122`, `WP-129`).
+///
+/// Immutable [`TenantId`] ownership prevents cross-tenant replay interference, consumed-set
+/// starvation, turn lockstep, and audit-buffer eviction. Cross-tenant proposals are rejected
+/// before locking `turn_state` or `audit_log`.
 ///
 /// Lock order is strictly `turn_state -> audit_log`.
 pub struct AgentBridgeSession {
+    owner_tenant_id: TenantId,
     turn_state: Mutex<BridgeTurnState>,
     egress_filter: DataEgressFilter,
     audit_log: Mutex<AuditLogState>,
 }
 
 impl AgentBridgeSession {
-    /// Create a new bridge session starting at `initial_turn_id`.
+    /// Create a new single-tenant bridge session immutably bound to `owner_tenant_id`.
     #[must_use]
-    pub fn new(initial_turn_id: u64, egress_filter: DataEgressFilter) -> Self {
+    pub fn new(
+        owner_tenant_id: TenantId,
+        initial_turn_id: u64,
+        egress_filter: DataEgressFilter,
+    ) -> Self {
         Self {
+            owner_tenant_id,
             turn_state: Mutex::new(BridgeTurnState {
                 active_turn_id: initial_turn_id,
                 consumed_proposals: BTreeSet::new(),
@@ -279,6 +292,12 @@ impl AgentBridgeSession {
                 evicted_count: 0,
             }),
         }
+    }
+
+    /// Return the immutable owning [`TenantId`] for this bridge session.
+    #[must_use]
+    pub const fn tenant_id(&self) -> &TenantId {
+        &self.owner_tenant_id
     }
 
     /// Return the current active turn ID without mutating state.
@@ -348,6 +367,11 @@ impl AgentBridgeSession {
         proposal: &ToolProposal,
         decision: Option<&ToolAuthorizationDecision>,
     ) -> Result<AgUiEventFrame, ProviderError> {
+        // Enforce immutable single-tenant ownership BEFORE touching turn_state or audit_log
+        // so cross-tenant callers cannot consume quota, alter turns, or evict audit records.
+        if proposal.tenant_id != self.owner_tenant_id {
+            return Err(ProviderError::TenantMismatch);
+        }
         if !is_valid_bridge_id(&proposal.proposal_id) || !is_valid_bridge_id(&proposal.tool_name) {
             return Err(ProviderError::InvalidConfig {
                 reason: "proposal_id and tool_name must be 1..=128 printable ASCII bytes",
@@ -590,6 +614,7 @@ mod tests {
     #[test]
     fn poisoned_audit_lock_does_not_mark_proposal_consumed() {
         let bridge = Arc::new(AgentBridgeSession::new(
+            TenantId::new("tenant-a").unwrap(),
             1,
             DataEgressFilter::new(1024, vec![]),
         ));
@@ -640,6 +665,7 @@ mod tests {
     #[test]
     fn poisoned_turn_lock_fails_closed() {
         let bridge = Arc::new(AgentBridgeSession::new(
+            TenantId::new("tenant-a").unwrap(),
             1,
             DataEgressFilter::new(1024, vec![]),
         ));

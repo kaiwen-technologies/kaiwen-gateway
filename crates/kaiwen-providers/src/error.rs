@@ -48,6 +48,8 @@ pub enum ProviderError {
     },
     /// Active turn counter is at `u64::MAX` and cannot advance without replay risk.
     TurnCounterExhausted,
+    /// Proposal tenant does not match the owning single-tenant session.
+    TenantMismatch,
     /// Internal synchronization lock was poisoned (fail-closed).
     InternalStatePoisoned,
 }
@@ -78,6 +80,12 @@ impl fmt::Display for ProviderError {
             Self::ProxyPolicyDenied { reason } => write!(f, "proxy policy denied: {reason}"),
             Self::TurnCounterExhausted => {
                 write!(f, "active turn counter exhausted at u64::MAX")
+            }
+            Self::TenantMismatch => {
+                write!(
+                    f,
+                    "proposal tenant does not match owning bridge session tenant"
+                )
             }
             Self::InternalStatePoisoned => write!(f, "provider internal state lock poisoned"),
         }

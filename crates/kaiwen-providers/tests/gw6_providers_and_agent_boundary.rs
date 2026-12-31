@@ -300,11 +300,16 @@ fn wp115_wp124_strict_url_and_endpoint_id_validation() {
     }
 }
 
+fn make_bridge(tenant: &str, initial_turn_id: u64, filter: DataEgressFilter) -> AgentBridgeSession {
+    AgentBridgeSession::new(TenantId::new(tenant).unwrap(), initial_turn_id, filter)
+}
+
 #[test]
 fn g14_proposal_binding_replay_prevention_stale_turn_egress_and_audit() {
     let filter = DataEgressFilter::new(1024, vec!["sk-secret-".to_owned()]);
     assert!(!format!("{filter:?}").contains("sk-secret-"));
-    let bridge = AgentBridgeSession::new(1, filter);
+    let bridge = make_bridge("tenant-a", 1, filter);
+    assert_eq!(bridge.tenant_id().as_str(), "tenant-a");
 
     let prop = make_proposal("p-1", 1, "lookup_order", r#"{"order_id":"ORD-9"}"#);
 
@@ -328,10 +333,18 @@ fn g14_proposal_binding_replay_prevention_stale_turn_egress_and_audit() {
 
     // 3. Cross-tenant, cross-call, tool_name, arguments_json, and bad authorizer substitutions rejected
     let ok_dec = approve_for(&prop, "host-policy");
+    // Cross-tenant proposal rejected immediately with TenantMismatch (WP-129)
     let mut swapped_tenant = prop.clone();
     swapped_tenant.tenant_id = TenantId::new("tenant-b").unwrap();
+    assert_eq!(
+        bridge.validate_tool_dispatch(&swapped_tenant, Some(&ok_dec)),
+        Err(ProviderError::TenantMismatch)
+    );
+    // Cross-tenant Approved decision targeting owning-tenant proposal is also denied
+    let mut forged_dec_tenant = prop.clone();
+    forged_dec_tenant.tenant_id = TenantId::new("tenant-b").unwrap();
     assert!(bridge
-        .validate_tool_dispatch(&swapped_tenant, Some(&ok_dec))
+        .validate_tool_dispatch(&prop, Some(&approve_for(&forged_dec_tenant, "host-policy")))
         .is_err());
 
     let mut swapped_call = prop.clone();
@@ -420,7 +433,11 @@ fn g14_proposal_binding_replay_prevention_stale_turn_egress_and_audit() {
 
 #[test]
 fn wp120_turn_counter_exhaustion_fails_closed_without_clearing_replays() {
-    let bridge = AgentBridgeSession::new(u64::MAX - 1, DataEgressFilter::new(1024, vec![]));
+    let bridge = make_bridge(
+        "tenant-a",
+        u64::MAX - 1,
+        DataEgressFilter::new(1024, vec![]),
+    );
     assert_eq!(bridge.active_turn_id().unwrap(), u64::MAX - 1);
 
     // Advancing from u64::MAX - 1 reaches u64::MAX cleanly
@@ -456,36 +473,70 @@ fn wp120_turn_counter_exhaustion_fails_closed_without_clearing_replays() {
 }
 
 #[test]
-fn wp121_composite_replay_key_isolates_tenants_and_calls() {
-    let bridge = AgentBridgeSession::new(1, DataEgressFilter::new(1024, vec![]));
+fn wp121_wp129_single_tenant_ownership_and_call_isolation() {
+    let tenant_alpha = make_bridge("tenant-a", 1, DataEgressFilter::new(1024, vec![]));
+    let tenant_beta = make_bridge("tenant-b", 1, DataEgressFilter::new(1024, vec![]));
 
     let alpha_call1 = make_proposal_scoped("tenant-a", "call-1", "shared-id", 1, "tool", "{}");
     let alpha_call2 = make_proposal_scoped("tenant-a", "call-2", "shared-id", 1, "tool", "{}");
     let beta_call1 = make_proposal_scoped("tenant-b", "call-1", "shared-id", 1, "tool", "{}");
 
-    // Same proposal_id succeeds independently across different tenants and calls
-    assert!(bridge
+    // 1. Cross-tenant submission fails closed BEFORE touching alpha state or audit
+    assert_eq!(
+        tenant_alpha.validate_tool_dispatch(&beta_call1, Some(&approve_for(&beta_call1, "auth"))),
+        Err(ProviderError::TenantMismatch)
+    );
+    assert_eq!(tenant_alpha.audit_snapshot().unwrap().len(), 0);
+    assert_eq!(tenant_alpha.audit_evicted_count().unwrap(), 0);
+
+    // 2. Same proposal_id works independently across distinct calls inside owning tenant
+    assert!(tenant_alpha
         .validate_tool_dispatch(&alpha_call1, Some(&approve_for(&alpha_call1, "auth")))
         .is_ok());
-    assert!(bridge
+    assert!(tenant_alpha
         .validate_tool_dispatch(&alpha_call2, Some(&approve_for(&alpha_call2, "auth")))
         .is_ok());
-    assert!(bridge
+
+    // 3. Same proposal_id works independently on Tenant B's own session
+    assert!(tenant_beta
         .validate_tool_dispatch(&beta_call1, Some(&approve_for(&beta_call1, "auth")))
         .is_ok());
 
-    // Duplicate inside the SAME (tenant, call, proposal_id) is still rejected
+    // 4. Duplicate inside the SAME (tenant, call, proposal_id) is rejected
     assert!(matches!(
-        bridge.validate_tool_dispatch(&alpha_call1, Some(&approve_for(&alpha_call1, "auth"))),
+        tenant_alpha.validate_tool_dispatch(&alpha_call1, Some(&approve_for(&alpha_call1, "auth"))),
         Err(ProviderError::ToolAuthorizationDenied {
             reason: "proposal_id already consumed in active turn"
         })
     ));
 
-    // After advancing turn, the same composite key may be freshly authorized on the new turn
-    assert_eq!(bridge.advance_turn().unwrap(), 2);
+    // 5. Cross-tenant flood cannot exhaust proposal capacity or evict audit entries
+    let audit_before_flood = tenant_alpha.audit_snapshot().unwrap();
+    for i in 0..1_100 {
+        let evil = make_proposal_scoped("tenant-b", "call-x", &format!("flood-{i}"), 1, "t", "{}");
+        assert_eq!(
+            tenant_alpha.validate_tool_dispatch(&evil, Some(&approve_for(&evil, "auth"))),
+            Err(ProviderError::TenantMismatch)
+        );
+    }
+    assert_eq!(tenant_alpha.audit_snapshot().unwrap(), audit_before_flood);
+    assert_eq!(tenant_alpha.audit_evicted_count().unwrap(), 0);
+
+    // Tenant A's remaining replay capacity is untouched
+    let alpha_ok = make_proposal_scoped("tenant-a", "call-3", "after-flood", 1, "tool", "{}");
+    assert!(tenant_alpha
+        .validate_tool_dispatch(&alpha_ok, Some(&approve_for(&alpha_ok, "auth")))
+        .is_ok());
+
+    // 6. Advancing Tenant B's turn does NOT affect Tenant A's active turn
+    assert_eq!(tenant_beta.advance_turn().unwrap(), 2);
+    assert_eq!(tenant_alpha.active_turn_id().unwrap(), 1);
+    assert_eq!(tenant_beta.active_turn_id().unwrap(), 2);
+
+    // 7. Advancing Tenant A's turn allows fresh authorization of the same key on turn 2
+    assert_eq!(tenant_alpha.advance_turn().unwrap(), 2);
     let alpha_next_turn = make_proposal_scoped("tenant-a", "call-1", "shared-id", 2, "tool", "{}");
-    assert!(bridge
+    assert!(tenant_alpha
         .validate_tool_dispatch(
             &alpha_next_turn,
             Some(&approve_for(&alpha_next_turn, "auth"))
@@ -494,8 +545,80 @@ fn wp121_composite_replay_key_isolates_tenants_and_calls() {
 }
 
 #[test]
+fn wp129_concurrent_cross_tenant_isolation_barrier() {
+    let alpha = Arc::new(make_bridge(
+        "tenant-a",
+        1,
+        DataEgressFilter::new(1024, vec![]),
+    ));
+    let beta = Arc::new(make_bridge(
+        "tenant-b",
+        1,
+        DataEgressFilter::new(1024, vec![]),
+    ));
+    let barrier = Arc::new(Barrier::new(4));
+
+    let mut workers = Vec::new();
+    for tid in 0..4 {
+        let a = Arc::clone(&alpha);
+        let b = Arc::clone(&beta);
+        let bar = Arc::clone(&barrier);
+        workers.push(thread::spawn(move || {
+            bar.wait();
+            match tid {
+                0 => {
+                    for i in 0..32 {
+                        let p =
+                            make_proposal_scoped("tenant-a", "c1", &format!("a-{i}"), 1, "t", "{}");
+                        assert!(a
+                            .validate_tool_dispatch(&p, Some(&approve_for(&p, "auth")))
+                            .is_ok());
+                    }
+                }
+                1 => {
+                    for i in 0..300 {
+                        let p = make_proposal_scoped(
+                            "tenant-b",
+                            "c1",
+                            &format!("b-atk-{i}"),
+                            1,
+                            "t",
+                            "{}",
+                        );
+                        assert_eq!(
+                            a.validate_tool_dispatch(&p, Some(&approve_for(&p, "auth"))),
+                            Err(ProviderError::TenantMismatch)
+                        );
+                    }
+                }
+                2 => {
+                    assert_eq!(b.advance_turn().unwrap(), 2);
+                }
+                _ => {
+                    let snap = a.audit_snapshot().unwrap();
+                    assert!(snap.iter().all(|e| e.tenant_id.as_str() == "tenant-a"));
+                    assert!(snap.len() <= MAX_AUDIT_ENTRIES);
+                }
+            }
+        }));
+    }
+    for w in workers {
+        w.join().unwrap();
+    }
+
+    assert_eq!(alpha.active_turn_id().unwrap(), 1);
+    assert_eq!(beta.active_turn_id().unwrap(), 2);
+    assert_eq!(alpha.audit_evicted_count().unwrap(), 0);
+    let final_snap = alpha.audit_snapshot().unwrap();
+    assert_eq!(final_snap.len(), 32);
+    assert!(final_snap
+        .iter()
+        .all(|e| e.tenant_id.as_str() == "tenant-a"));
+}
+
+#[test]
 fn wp122_audit_saturation_eviction_counter_and_consumed_quota_audit() {
-    let bridge = AgentBridgeSession::new(1, DataEgressFilter::new(1024, vec![]));
+    let bridge = make_bridge("tenant-a", 1, DataEgressFilter::new(1024, vec![]));
 
     // Saturate consumed_proposals (1024 entries) -> also triggers audit eviction (> 256)
     for i in 0..MAX_CONSUMED_PROPOSALS_PER_TURN {
@@ -531,7 +654,8 @@ fn wp122_audit_saturation_eviction_counter_and_consumed_quota_audit() {
 #[test]
 fn wp125_deterministic_concurrent_duplicate_dispatch_turn_advance_and_snapshot() {
     // 1. Exactly one of 8 synchronized threads may consume the same (tenant, call, proposal_id)
-    let bridge = Arc::new(AgentBridgeSession::new(
+    let bridge = Arc::new(make_bridge(
+        "tenant-a",
         1,
         DataEgressFilter::new(1024, vec![]),
     ));
@@ -554,7 +678,8 @@ fn wp125_deterministic_concurrent_duplicate_dispatch_turn_advance_and_snapshot()
     assert_eq!(wins, 1);
 
     // 2. Concurrent advance_turn + dispatch + audit_snapshot never deadlock or panic
-    let b2 = Arc::new(AgentBridgeSession::new(
+    let b2 = Arc::new(make_bridge(
+        "tenant-a",
         1,
         DataEgressFilter::new(1024, vec![]),
     ));
