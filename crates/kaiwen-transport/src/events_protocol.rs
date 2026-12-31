@@ -336,19 +336,41 @@ pub fn parse_events_client_frame(raw: &[u8]) -> Result<EventsClientCommand, Even
 }
 
 /// Shared global byte budget tracker across Events WebSocket sessions.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct GlobalEventsQueueBudget {
+    max_bytes: usize,
     used_bytes: AtomicUsize,
 }
 
+impl Default for GlobalEventsQueueBudget {
+    fn default() -> Self {
+        Self::new(MAX_GLOBAL_QUEUED_BYTES)
+    }
+}
+
 impl GlobalEventsQueueBudget {
+    /// Construct a new global byte budget with an explicit cap (`max_bytes`).
+    #[must_use]
+    pub const fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            used_bytes: AtomicUsize::new(0),
+        }
+    }
+
+    /// Configured global byte budget cap.
+    #[must_use]
+    pub const fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
     /// Current queued bytes across all active Events sessions.
     #[must_use]
     pub fn used_bytes(&self) -> usize {
         self.used_bytes.load(Ordering::Acquire)
     }
 
-    /// Try to reserve `bytes` within [`MAX_GLOBAL_QUEUED_BYTES`].
+    /// Try to reserve `bytes` within [`Self::max_bytes`].
     #[must_use]
     pub fn try_reserve(&self, bytes: usize) -> bool {
         let mut cur = self.used_bytes.load(Ordering::Acquire);
@@ -356,7 +378,7 @@ impl GlobalEventsQueueBudget {
             let Some(next) = cur.checked_add(bytes) else {
                 return false;
             };
-            if next > MAX_GLOBAL_QUEUED_BYTES {
+            if next > self.max_bytes {
                 return false;
             }
             match self.used_bytes.compare_exchange_weak(
@@ -651,13 +673,21 @@ impl EventsSessionStateMachine {
         }
         if self.outbound_queue.len() >= MAX_QUEUED_EVENTS_PER_CONN
             || self.queued_bytes.saturating_add(len) > MAX_QUEUED_BYTES_PER_CONN
-            || !self.global_budget.try_reserve(len)
         {
             return Err(EventsAction::Close {
                 code: 1008,
                 reason: "Slow consumer outbound queue overflow",
                 preceding_error: None,
             });
+        }
+        // Enforce global byte budget independently so one tenant saturating global memory
+        // never disconnects a healthy subscriber in another tenant (matches Python broker.py).
+        if !self.global_budget.try_reserve(len) {
+            return Ok(Some(events_error_frame(
+                "BACKPRESSURE_DROPPED",
+                "Global events queue byte budget exhausted",
+                None,
+            )));
         }
         self.queued_bytes += len;
         self.outbound_queue.push_back(frame);

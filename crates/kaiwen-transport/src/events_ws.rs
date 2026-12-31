@@ -3,7 +3,12 @@
 //! Connects [`EventsSessionStateMachine`] to `LoopbackHttpServer` with:
 //! - Strict RFC 6455 `Upgrade: websocket` + `Connection: Upgrade` + `Sec-WebSocket-Key/Version` checks
 //! - Forbidden query-parameter rejection (`token`, `access_token`, `authorization` -> `403`)
-//! - `Authorization: Bearer <token>` verification + `events.subscribe` scope enforcement
+//! - `Authorization: Bearer <token>` verification + canonical colon-delimited Events/Notifications
+//!   scope enforcement (matching Python `broker.py`: `events:subscribe`, `events:subscribe:wildcard`,
+//!   `events:subscribe:<topic>`, `events:admin`, `notifications:subscribe:tenant`, etc.)
+//! - Mandatory `kaiwen_events::notifications::ChainedNotificationsTopicAuthorizer` +
+//!   `kaiwen_events::broker::is_subscription_authorized` on every live `events.subscribe` command
+//!   (optional host policy can only restrict further, never bypass recipient isolation)
 //! - Authoritative `InstanceDrainCoordinator::admit_principal_connection()` + `PrincipalConnectionSupervisor`
 //! - Per-tenant isolated in-memory broadcast broker ([`InMemoryEventsBroker`]) so one tenant's
 //!   burst cannot lag or disconnect another tenant
@@ -25,11 +30,13 @@ use kaiwen_core::draining::{InstanceDrainCoordinator, InstanceDrainState};
 use kaiwen_core::error::CoreError;
 use kaiwen_core::identity::{
     resolve_verified_principal_context, ConnectionId, PrincipalAuthorizationPort, PrincipalId,
-    ProviderAuthenticatorPort, ProviderPrincipal, TenantPrincipalBinding,
-    UntrustedConnectionClaims,
+    ProviderAuthenticatorPort, ProviderPrincipal, ScopeSet, TenantPrincipalBinding,
+    UntrustedConnectionClaims, VerifiedPrincipalContext,
 };
 use kaiwen_core::lifecycle::TerminalReason;
 use kaiwen_core::supervisor::{CleanupOutcome, WorkerExitStatus};
+use kaiwen_events::broker::{is_subscription_authorized, EventTopicAuthorizerPort};
+use kaiwen_events::notifications::ChainedNotificationsTopicAuthorizer;
 use serde_json::Value;
 use tokio::sync::{broadcast, Notify};
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -230,10 +237,26 @@ impl PrincipalAuthorizationPort for RequestScopedEventsPorts<'_> {
     }
 }
 
+fn has_any_events_subscribe_scope(scopes: &ScopeSet) -> bool {
+    scopes.iter().any(|s| {
+        let raw = s.as_str();
+        matches!(
+            raw,
+            "events:admin"
+                | "events:subscribe"
+                | "events:subscribe:wildcard"
+                | "notifications:subscribe:tenant"
+                | "notifications:subscribe:self"
+                | "notifications:subscribe"
+        ) || raw.starts_with("events:subscribe:")
+    })
+}
+
 /// Opt-in live `/ws/events/v1` WebSocket ingress controller.
 pub struct EventsWebSocketIngress {
     verifier: Arc<SyntheticTokenVerifier>,
     broker: InMemoryEventsBroker,
+    topic_authorizer: Arc<ChainedNotificationsTopicAuthorizer>,
     global_budget: Arc<GlobalEventsQueueBudget>,
     idle_timeout: Duration,
     ws_tasks_in_flight: Arc<AtomicUsize>,
@@ -243,12 +266,28 @@ pub struct EventsWebSocketIngress {
 }
 
 impl EventsWebSocketIngress {
-    /// Create a new live `/ws/events/v1` ingress controller backed by `verifier` and `broker`.
+    /// Create a new live `/ws/events/v1` ingress controller backed by `verifier` and `broker`,
+    /// enforcing mandatory `NotificationsTopicAuthorizer` recipient isolation.
     #[must_use]
     pub fn new(verifier: Arc<SyntheticTokenVerifier>, broker: InMemoryEventsBroker) -> Self {
+        Self::with_topic_authorizer(verifier, broker, None)
+    }
+
+    /// Create a new live `/ws/events/v1` ingress controller with an optional additional host
+    /// topic authorizer wrapped inside [`ChainedNotificationsTopicAuthorizer`] (can only restrict
+    /// further; can never bypass mandatory recipient isolation).
+    #[must_use]
+    pub fn with_topic_authorizer(
+        verifier: Arc<SyntheticTokenVerifier>,
+        broker: InMemoryEventsBroker,
+        additional_authorizer: Option<Arc<dyn EventTopicAuthorizerPort>>,
+    ) -> Self {
         Self {
             verifier,
             broker,
+            topic_authorizer: Arc::new(ChainedNotificationsTopicAuthorizer::new(
+                additional_authorizer,
+            )),
             global_budget: Arc::new(GlobalEventsQueueBudget::default()),
             idle_timeout: Duration::from_secs(60),
             ws_tasks_in_flight: Arc::new(AtomicUsize::new(0)),
@@ -361,14 +400,10 @@ impl EventsWebSocketIngress {
         let Ok(verified_tok) = self.verifier.verify_token(&raw_token, true) else {
             return plain_response(StatusCode::UNAUTHORIZED, "Events authentication failed");
         };
-        if !verified_tok
-            .allowed_scopes()
-            .iter()
-            .any(|s| s.as_str() == "events.subscribe")
-        {
+        if !has_any_events_subscribe_scope(verified_tok.allowed_scopes()) {
             return plain_response(
                 StatusCode::FORBIDDEN,
-                "Missing required events.subscribe scope",
+                "Missing required events:subscribe scope",
             );
         }
 
@@ -395,6 +430,7 @@ impl EventsWebSocketIngress {
             .iter()
             .map(|s| s.as_str().to_owned())
             .collect();
+        let authz_ctx = verified_ctx.clone();
 
         let Ok(supervisor) = coordinator.admit_principal_connection(verified_ctx, None) else {
             return plain_response(
@@ -452,6 +488,7 @@ impl EventsWebSocketIngress {
         let on_upgrade = hyper::upgrade::on(&mut req);
 
         let broker_rx = self.broker.subscribe_tenant(&tid_str);
+        let topic_authorizer = Arc::clone(&self.topic_authorizer);
         let global_budget = Arc::clone(&self.global_budget);
         let shutdown_flag = Arc::clone(&self.shutdown_flag);
         let tasks_count = Arc::clone(&self.ws_tasks_in_flight);
@@ -501,6 +538,8 @@ impl EventsWebSocketIngress {
                         tid_str,
                         pid_str,
                         scopes,
+                        authz_ctx,
+                        topic_authorizer,
                         broker_rx,
                         global_budget,
                         shutdown_flag,
@@ -553,6 +592,8 @@ async fn run_events_session<S>(
     tenant_id: String,
     principal_id: String,
     allowed_scopes: Vec<String>,
+    authz_ctx: VerifiedPrincipalContext,
+    topic_authorizer: Arc<ChainedNotificationsTopicAuthorizer>,
     mut broker_rx: TenantSubscription,
     global_budget: Arc<GlobalEventsQueueBudget>,
     shutdown_flag: Arc<SignalFlag>,
@@ -630,7 +671,14 @@ where
                 idle.as_mut().reset(tokio::time::Instant::now() + idle_timeout);
                 match msg {
                     Message::Text(txt) => {
-                        let act = sm.handle_client_frame(txt.as_bytes(), now_unix_secs(), |_, _, _| true);
+                        let act = sm.handle_client_frame(
+                            txt.as_bytes(),
+                            now_unix_secs(),
+                            |_, _, pat| {
+                                is_subscription_authorized(&authz_ctx, pat)
+                                    && topic_authorizer.authorize_subscribe(&authz_ctx, pat).is_ok()
+                            },
+                        );
                         match act {
                             EventsAction::SendJson(resp) => {
                                 if send_text_bounded(ws, resp).await.is_err() {
@@ -647,7 +695,10 @@ where
                         }
                     }
                     Message::Binary(bin) => {
-                        let act = sm.handle_client_frame(&bin, now_unix_secs(), |_, _, _| true);
+                        let act = sm.handle_client_frame(&bin, now_unix_secs(), |_, _, pat| {
+                            is_subscription_authorized(&authz_ctx, pat)
+                                && topic_authorizer.authorize_subscribe(&authz_ctx, pat).is_ok()
+                        });
                         match act {
                             EventsAction::SendJson(resp) => {
                                 if send_text_bounded(ws, resp).await.is_err() {
