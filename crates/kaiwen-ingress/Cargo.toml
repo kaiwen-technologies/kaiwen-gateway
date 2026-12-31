@@ -1,0 +1,19 @@
+[package]
+name = "kaiwen-ingress"
+version = "0.1.0-alpha.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Frozen GW5 OIDC/JWT/JWKS resource-server auth, API key revocation, declarative routing/circuit-breaker/idempotent-retry policy, and Standard Webhooks HMAC/replay/SSRF/DLQ (G02, G05, G09)"
+
+[lints]
+workspace = true
+
+[dependencies]
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
+hmac = { version = "0.13.0", features = ["zeroize"] }
+kaiwen-core = { path = "../kaiwen-core", version = "=0.1.0-alpha.0" }
+serde_json = "1.0.157"
+sha2 = { version = "0.11.3", default-features = false, features = ["zeroize"] }
+zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }

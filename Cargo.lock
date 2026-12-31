@@ -445,6 +445,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kaiwen-ingress"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "base64",
+ "hmac",
+ "kaiwen-core",
+ "serde_json",
+ "sha2",
+ "zeroize",
+]
+
+[[package]]
 name = "kaiwen-python"
 version = "0.1.0-alpha.0"
 dependencies = [
