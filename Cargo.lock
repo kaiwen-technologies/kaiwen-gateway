@@ -457,6 +457,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "kaiwen-providers"
+version = "0.1.0-alpha.0"
+dependencies = [
+ "kaiwen-core",
+ "serde",
+ "zeroize",
+]
+
+[[package]]
 name = "kaiwen-python"
 version = "0.1.0-alpha.0"
 dependencies = [
