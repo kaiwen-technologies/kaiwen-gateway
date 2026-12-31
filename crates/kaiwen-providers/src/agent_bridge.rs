@@ -9,6 +9,19 @@
 //!   [`ToolAuthorizationDecision::Approved`] bound to the exact `proposal_id`, `tenant_id`,
 //!   `call_id`, `turn_id`, `tool_name`, and `arguments_json` (host-trusted value decision, not a
 //!   cryptographically signed capability token).
+//!
+//! ## Session Ownership & Replay Scope (`WP-121`)
+//! [`AgentBridgeSession::new`] accepts no owning `TenantId` and exposes no tenant-ownership
+//! mutation API, so the session is **multi-tenant-capable at the API level**. Replay prevention
+//! therefore keys consumed proposals by the composite tuple `(tenant_id, call_id, proposal_id)`
+//! scoped to the active `turn_id`. One tenant or call cannot consume or collide with another's
+//! `proposal_id`.
+//!
+//! ## In-Memory Bounded Audit Limitation (`WP-122`)
+//! [`BridgeAuditEntry`] records are stored strictly in a bounded in-memory ring buffer
+//! ([`MAX_AUDIT_ENTRIES`]); **no durable/persistent audit guarantee** is claimed in `GW6`. When
+//! saturated, oldest entries are evicted and [`AgentBridgeSession::audit_evicted_count`] is
+//! incremented so callers can detect drops.
 
 use std::collections::{BTreeSet, VecDeque};
 use std::fmt;
@@ -25,7 +38,7 @@ use crate::gateway::validate_https_authority;
 pub const MAX_EGRESS_PAYLOAD_BYTES: usize = 65_536;
 /// Maximum retained audit records per bridge session.
 pub const MAX_AUDIT_ENTRIES: usize = 256;
-/// Maximum consumed proposal IDs retained for the active turn.
+/// Maximum consumed composite proposal keys retained for the active turn.
 pub const MAX_CONSUMED_PROPOSALS_PER_TURN: usize = 1_024;
 /// Maximum length for `proposal_id`, `tool_name`, and `authorizer_id`.
 pub const MAX_BRIDGE_ID_LEN: usize = 128;
@@ -122,11 +135,14 @@ pub enum AgUiEventFrame {
         /// Logical turn identifier.
         turn_id: u64,
     },
-    /// Agent run terminated with static safe reason.
+    /// Agent run terminated with a bounded, secret-free error label.
+    ///
+    /// Host callers are responsible for supplying static/redacted labels only (never raw
+    /// secrets, tokens, or prompts).
     RunError {
         /// Logical turn identifier.
         turn_id: u64,
-        /// Static safe error label (zero secrets or raw prompts).
+        /// Safe error label (zero secrets or raw prompts).
         reason: String,
     },
 }
@@ -151,7 +167,8 @@ impl fmt::Debug for DataEgressFilter {
 }
 
 impl DataEgressFilter {
-    /// Construct an egress filter with byte ceiling (`1..=65536`) and non-empty literal markers.
+    /// Construct an egress filter with byte ceiling (clamped to `1..=65536`) and non-empty
+    /// literal markers (blank markers are ignored).
     #[must_use]
     pub fn new(max_bytes: usize, forbidden_substrings: Vec<String>) -> Self {
         let forbidden_substrings_lower = forbidden_substrings
@@ -190,30 +207,61 @@ impl DataEgressFilter {
 }
 
 /// Secret-free audit record written on every tool-proposal decision (`G14` / `G17`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// `Debug` redacts `tenant_id` to reduce accidental exposure in unredacted logs, while the typed
+/// field remains accessible for authorized programmatic inspection.
+#[derive(Clone, PartialEq, Eq)]
 pub struct BridgeAuditEntry {
-    /// Tenant identifier.
+    /// Tenant identifier (redacted in `Debug`).
     pub tenant_id: TenantId,
-    /// Proposal identifier.
+    /// Proposal identifier (replaced with `"<redacted>"` if blocked by egress filter).
     pub proposal_id: String,
     /// Proposed turn identifier.
     pub turn_id: u64,
-    /// Outcome label (`"approved"`, `"denied"`, `"replayed"`, `"stale_turn"`, `"egress_blocked"`).
+    /// Outcome label (`"approved"`, `"denied"`, `"replayed"`, `"stale_turn"`, `"egress_blocked"`,
+    /// `"quota_exceeded"`).
     pub outcome: &'static str,
-    /// Non-secret authorizer identifier if available.
+    /// Non-secret authorizer identifier if available (omitted if blocked by egress filter).
     pub authorizer_id: Option<String>,
+}
+
+impl fmt::Debug for BridgeAuditEntry {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("BridgeAuditEntry")
+            .field("tenant_id", &"<redacted>")
+            .field("proposal_id", &self.proposal_id)
+            .field("turn_id", &self.turn_id)
+            .field("outcome", &self.outcome)
+            .field("authorizer_id", &self.authorizer_id)
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct ConsumedProposalKey {
+    tenant: TenantId,
+    call: CallId,
+    proposal: String,
 }
 
 struct BridgeTurnState {
     active_turn_id: u64,
-    consumed_proposals: BTreeSet<String>,
+    consumed_proposals: BTreeSet<ConsumedProposalKey>,
 }
 
-/// Turn-scoped Agent streaming bridge enforcing proposal-vs-authorization separation (`G14`).
+struct AuditLogState {
+    entries: VecDeque<BridgeAuditEntry>,
+    evicted_count: u64,
+}
+
+/// Turn-scoped, multi-tenant-safe Agent streaming bridge enforcing proposal-vs-authorization
+/// separation (`G14`, `WP-120`–`WP-122`).
+///
+/// Lock order is strictly `turn_state -> audit_log`.
 pub struct AgentBridgeSession {
     turn_state: Mutex<BridgeTurnState>,
     egress_filter: DataEgressFilter,
-    audit_log: Mutex<VecDeque<BridgeAuditEntry>>,
+    audit_log: Mutex<AuditLogState>,
 }
 
 impl AgentBridgeSession {
@@ -226,34 +274,74 @@ impl AgentBridgeSession {
                 consumed_proposals: BTreeSet::new(),
             }),
             egress_filter,
-            audit_log: Mutex::new(VecDeque::new()),
+            audit_log: Mutex::new(AuditLogState {
+                entries: VecDeque::new(),
+                evicted_count: 0,
+            }),
         }
     }
 
-    /// Advance the active turn ID and clear consumed proposal IDs for the previous turn.
+    /// Return the current active turn ID without mutating state.
     ///
     /// # Errors
     /// Returns [`ProviderError::InternalStatePoisoned`] if lock is poisoned.
+    pub fn active_turn_id(&self) -> Result<u64, ProviderError> {
+        let guard = self
+            .turn_state
+            .lock()
+            .map_err(|_| ProviderError::InternalStatePoisoned)?;
+        Ok(guard.active_turn_id)
+    }
+
+    /// Advance the active turn ID and clear consumed proposal keys for the previous turn.
+    ///
+    /// Fails closed at `u64::MAX` (`WP-120`): returns [`ProviderError::TurnCounterExhausted`]
+    /// without altering `active_turn_id`, clearing `consumed_proposals`, or mutating audit state.
+    ///
+    /// # Errors
+    /// Returns [`ProviderError::TurnCounterExhausted`] at `u64::MAX` or
+    /// [`ProviderError::InternalStatePoisoned`] if lock is poisoned.
     pub fn advance_turn(&self) -> Result<u64, ProviderError> {
         let mut guard = self
             .turn_state
             .lock()
             .map_err(|_| ProviderError::InternalStatePoisoned)?;
-        guard.active_turn_id = guard.active_turn_id.saturating_add(1);
+        let Some(next_turn) = guard.active_turn_id.checked_add(1) else {
+            return Err(ProviderError::TurnCounterExhausted);
+        };
+        guard.active_turn_id = next_turn;
         guard.consumed_proposals.clear();
-        Ok(guard.active_turn_id)
+        Ok(next_turn)
+    }
+
+    fn safe_audit_proposal_id(&self, proposal_id: &str) -> String {
+        if self.egress_filter.check(proposal_id).is_ok() {
+            proposal_id.to_owned()
+        } else {
+            "<redacted>".to_owned()
+        }
+    }
+
+    fn safe_audit_authorizer_id(&self, authorizer_id: String) -> Option<String> {
+        self.egress_filter
+            .check(&authorizer_id)
+            .is_ok()
+            .then_some(authorizer_id)
     }
 
     /// Validate that `proposal` is authorized by a **separate**, exact-matching `decision`,
-    /// belongs to the active turn, has not already been consumed in this turn, and passes
-    /// [`DataEgressFilter`].
+    /// belongs to the active turn, has not already been consumed for `(tenant_id, call_id,
+    /// proposal_id)` in this turn, and passes [`DataEgressFilter`].
     ///
-    /// Holds `turn_state` across validation and audit recording to prevent `advance_turn` races.
+    /// Holds `turn_state` across validation and audit recording (`turn_state -> audit_log`) so:
+    /// - `advance_turn` cannot race past validation, and
+    /// - an `audit_log` lock failure prevents marking a proposal consumed (`WP-122`).
+    ///
     /// Never executes the tool — returns [`AgUiEventFrame::ToolCallDecision`] for transport only.
     ///
     /// # Errors
     /// Returns [`ProviderError`] on invalid IDs, stale turn, replay, denied/mismatched auth,
-    /// or egress block.
+    /// egress block, consumed-set saturation, or lock poisoning.
     #[allow(clippy::too_many_lines)]
     pub fn validate_tool_dispatch(
         &self,
@@ -266,6 +354,8 @@ impl AgentBridgeSession {
             });
         }
 
+        let safe_prop_id = self.safe_audit_proposal_id(&proposal.proposal_id);
+
         // Strict lock order: turn_state -> audit_log
         let mut turn_guard = self
             .turn_state
@@ -276,7 +366,7 @@ impl AgentBridgeSession {
         if proposal.turn_id != active_turn {
             self.record_audit(BridgeAuditEntry {
                 tenant_id: proposal.tenant_id.clone(),
-                proposal_id: proposal.proposal_id.clone(),
+                proposal_id: safe_prop_id,
                 turn_id: proposal.turn_id,
                 outcome: "stale_turn",
                 authorizer_id: None,
@@ -287,13 +377,16 @@ impl AgentBridgeSession {
             });
         }
 
-        if turn_guard
-            .consumed_proposals
-            .contains(&proposal.proposal_id)
-        {
+        let replay_key = ConsumedProposalKey {
+            tenant: proposal.tenant_id.clone(),
+            call: proposal.call_id.clone(),
+            proposal: proposal.proposal_id.clone(),
+        };
+
+        if turn_guard.consumed_proposals.contains(&replay_key) {
             self.record_audit(BridgeAuditEntry {
                 tenant_id: proposal.tenant_id.clone(),
-                proposal_id: proposal.proposal_id.clone(),
+                proposal_id: safe_prop_id,
                 turn_id: proposal.turn_id,
                 outcome: "replayed",
                 authorizer_id: None,
@@ -306,7 +399,7 @@ impl AgentBridgeSession {
         let Some(decision) = decision else {
             self.record_audit(BridgeAuditEntry {
                 tenant_id: proposal.tenant_id.clone(),
-                proposal_id: proposal.proposal_id.clone(),
+                proposal_id: safe_prop_id,
                 turn_id: proposal.turn_id,
                 outcome: "denied",
                 authorizer_id: None,
@@ -336,7 +429,7 @@ impl AgentBridgeSession {
                 if !bound_ok {
                     self.record_audit(BridgeAuditEntry {
                         tenant_id: proposal.tenant_id.clone(),
-                        proposal_id: proposal.proposal_id.clone(),
+                        proposal_id: safe_prop_id,
                         turn_id: proposal.turn_id,
                         outcome: "denied",
                         authorizer_id: None,
@@ -353,7 +446,7 @@ impl AgentBridgeSession {
             } => {
                 self.record_audit(BridgeAuditEntry {
                     tenant_id: proposal.tenant_id.clone(),
-                    proposal_id: proposal.proposal_id.clone(),
+                    proposal_id: safe_prop_id,
                     turn_id: proposal.turn_id,
                     outcome: "denied",
                     authorizer_id: None,
@@ -362,8 +455,6 @@ impl AgentBridgeSession {
             }
         };
 
-        let prop_id_ok = self.egress_filter.check(&proposal.proposal_id).is_ok();
-        let auth_id_ok = self.egress_filter.check(&authorizer_id).is_ok();
         let egress_res = self
             .egress_filter
             .check(&proposal.proposal_id)
@@ -373,34 +464,38 @@ impl AgentBridgeSession {
         if let Err(err) = egress_res {
             self.record_audit(BridgeAuditEntry {
                 tenant_id: proposal.tenant_id.clone(),
-                proposal_id: if prop_id_ok {
-                    proposal.proposal_id.clone()
-                } else {
-                    "<redacted>".to_owned()
-                },
+                proposal_id: safe_prop_id,
                 turn_id: proposal.turn_id,
                 outcome: "egress_blocked",
-                authorizer_id: auth_id_ok.then_some(authorizer_id),
+                authorizer_id: self.safe_audit_authorizer_id(authorizer_id),
             })?;
             return Err(err);
         }
 
         if turn_guard.consumed_proposals.len() >= MAX_CONSUMED_PROPOSALS_PER_TURN {
+            self.record_audit(BridgeAuditEntry {
+                tenant_id: proposal.tenant_id.clone(),
+                proposal_id: safe_prop_id,
+                turn_id: proposal.turn_id,
+                outcome: "quota_exceeded",
+                authorizer_id: self.safe_audit_authorizer_id(authorizer_id),
+            })?;
             return Err(ProviderError::QuotaExceeded {
                 dimension: "consumed_proposals",
             });
         }
-        turn_guard
-            .consumed_proposals
-            .insert(proposal.proposal_id.clone());
 
+        // Persist in-memory audit record BEFORE marking proposal consumed so an audit lock
+        // failure never leaves consumed_proposals mutated without an audit entry (WP-122).
         self.record_audit(BridgeAuditEntry {
             tenant_id: proposal.tenant_id.clone(),
-            proposal_id: proposal.proposal_id.clone(),
+            proposal_id: safe_prop_id,
             turn_id: proposal.turn_id,
             outcome: "approved",
-            authorizer_id: Some(authorizer_id),
+            authorizer_id: self.safe_audit_authorizer_id(authorizer_id),
         })?;
+        turn_guard.consumed_proposals.insert(replay_key);
+
         Ok(AgUiEventFrame::ToolCallDecision {
             proposal_id: proposal.proposal_id.clone(),
             approved: true,
@@ -412,14 +507,15 @@ impl AgentBridgeSession {
             .audit_log
             .lock()
             .map_err(|_| ProviderError::InternalStatePoisoned)?;
-        guard.push_back(entry);
-        while guard.len() > MAX_AUDIT_ENTRIES {
-            guard.pop_front();
+        guard.entries.push_back(entry);
+        while guard.entries.len() > MAX_AUDIT_ENTRIES {
+            guard.entries.pop_front();
+            guard.evicted_count = guard.evicted_count.saturating_add(1);
         }
         Ok(())
     }
 
-    /// Snapshot current secret-free audit records.
+    /// Snapshot current secret-free in-memory audit records.
     ///
     /// # Errors
     /// Returns [`ProviderError::InternalStatePoisoned`] if lock is poisoned.
@@ -428,7 +524,19 @@ impl AgentBridgeSession {
             .audit_log
             .lock()
             .map_err(|_| ProviderError::InternalStatePoisoned)?;
-        Ok(guard.iter().cloned().collect())
+        Ok(guard.entries.iter().cloned().collect())
+    }
+
+    /// Number of oldest audit entries evicted due to [`MAX_AUDIT_ENTRIES`] saturation.
+    ///
+    /// # Errors
+    /// Returns [`ProviderError::InternalStatePoisoned`] if lock is poisoned.
+    pub fn audit_evicted_count(&self) -> Result<u64, ProviderError> {
+        let guard = self
+            .audit_log
+            .lock()
+            .map_err(|_| ProviderError::InternalStatePoisoned)?;
+        Ok(guard.evicted_count)
     }
 }
 
@@ -470,5 +578,86 @@ impl McpA2aProxyPolicy {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::thread;
+
+    #[test]
+    fn poisoned_audit_lock_does_not_mark_proposal_consumed() {
+        let bridge = Arc::new(AgentBridgeSession::new(
+            1,
+            DataEgressFilter::new(1024, vec![]),
+        ));
+        let b_poison = Arc::clone(&bridge);
+        let res = thread::spawn(move || {
+            let _guard = b_poison.audit_log.lock().unwrap();
+            panic!("intentional audit lock poison");
+        })
+        .join();
+        assert!(res.is_err());
+
+        let prop = ToolProposal {
+            proposal_id: "p-poison".to_owned(),
+            tenant_id: TenantId::new("tenant-a").unwrap(),
+            call_id: CallId::new("call-1").unwrap(),
+            turn_id: 1,
+            tool_name: "tool".to_owned(),
+            arguments_json: "{}".to_owned(),
+        };
+        let dec = ToolAuthorizationDecision::Approved {
+            proposal_id: prop.proposal_id.clone(),
+            tenant_id: prop.tenant_id.clone(),
+            call_id: prop.call_id.clone(),
+            turn_id: prop.turn_id,
+            tool_name: prop.tool_name.clone(),
+            arguments_json: prop.arguments_json.clone(),
+            authorizer_id: "auth".to_owned(),
+        };
+
+        assert_eq!(
+            bridge.validate_tool_dispatch(&prop, Some(&dec)),
+            Err(ProviderError::InternalStatePoisoned)
+        );
+        // Proposal MUST NOT have been inserted into consumed_proposals
+        let turn_guard = bridge.turn_state.lock().unwrap();
+        assert!(turn_guard.consumed_proposals.is_empty());
+        drop(turn_guard);
+        assert_eq!(
+            bridge.audit_snapshot(),
+            Err(ProviderError::InternalStatePoisoned)
+        );
+        assert_eq!(
+            bridge.audit_evicted_count(),
+            Err(ProviderError::InternalStatePoisoned)
+        );
+    }
+
+    #[test]
+    fn poisoned_turn_lock_fails_closed() {
+        let bridge = Arc::new(AgentBridgeSession::new(
+            1,
+            DataEgressFilter::new(1024, vec![]),
+        ));
+        let b_poison = Arc::clone(&bridge);
+        let res = thread::spawn(move || {
+            let _guard = b_poison.turn_state.lock().unwrap();
+            panic!("intentional turn lock poison");
+        })
+        .join();
+        assert!(res.is_err());
+
+        assert_eq!(
+            bridge.active_turn_id(),
+            Err(ProviderError::InternalStatePoisoned)
+        );
+        assert_eq!(
+            bridge.advance_turn(),
+            Err(ProviderError::InternalStatePoisoned)
+        );
     }
 }

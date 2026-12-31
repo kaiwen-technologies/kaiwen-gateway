@@ -49,7 +49,10 @@ pub(crate) fn validate_https_authority(
         ));
     }
     let host = if let Some((h, port_str)) = authority.split_once(':') {
-        if port_str.is_empty() || !port_str.bytes().all(|b| b.is_ascii_digit()) {
+        if port_str.is_empty()
+            || port_str.starts_with('0')
+            || !port_str.bytes().all(|b| b.is_ascii_digit())
+        {
             return Err(err_fn("URL port is invalid"));
         }
         let port: u16 = port_str
@@ -179,9 +182,12 @@ impl ProviderEndpoint {
     /// # Errors
     /// Returns [`ProviderError::InvalidConfig`] if fields or URL syntax are invalid.
     pub fn validate(&self) -> Result<(), ProviderError> {
-        if self.endpoint_id.is_empty() || self.endpoint_id.len() > 128 {
+        if self.endpoint_id.is_empty()
+            || self.endpoint_id.len() > 128
+            || !self.endpoint_id.bytes().all(|b| (0x21..=0x7e).contains(&b))
+        {
             return Err(ProviderError::InvalidConfig {
-                reason: "endpoint_id must be 1..=128 bytes",
+                reason: "endpoint_id must be 1..=128 printable ASCII bytes",
             });
         }
         validate_https_authority(&self.base_url, true, |reason| {
@@ -368,7 +374,18 @@ pub struct StreamCancelStatus {
 ///
 /// State fields are intentionally private so external callers cannot un-commit a stream,
 /// un-cancel a session, fabricate `provider_cancelled`, or swap `pinned_endpoint_id`.
-#[derive(Debug, Clone)]
+///
+/// Intentionally does **not** implement `Clone`: cloning a live mutable session would create
+/// two independent owners capable of duplicating cancellation authority and diverging commit or
+/// failover state (`WP-123`).
+///
+/// ```compile_fail
+/// use kaiwen_core::identity::TenantId;
+/// use kaiwen_providers::gateway::StreamSession;
+/// let session = StreamSession::new(TenantId::new("tenant-a").unwrap(), 1, "ep-1");
+/// let _dup = session.clone();
+/// ```
+#[derive(Debug)]
 pub struct StreamSession {
     tenant_id: TenantId,
     turn_id: u64,

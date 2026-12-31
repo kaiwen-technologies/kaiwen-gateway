@@ -46,6 +46,8 @@ pub enum ProviderError {
         /// Static diagnostic reason.
         reason: &'static str,
     },
+    /// Active turn counter is at `u64::MAX` and cannot advance without replay risk.
+    TurnCounterExhausted,
     /// Internal synchronization lock was poisoned (fail-closed).
     InternalStatePoisoned,
 }
@@ -74,6 +76,9 @@ impl fmt::Display for ProviderError {
             }
             Self::EgressBlocked { reason } => write!(f, "data egress blocked: {reason}"),
             Self::ProxyPolicyDenied { reason } => write!(f, "proxy policy denied: {reason}"),
+            Self::TurnCounterExhausted => {
+                write!(f, "active turn counter exhausted at u64::MAX")
+            }
             Self::InternalStatePoisoned => write!(f, "provider internal state lock poisoned"),
         }
     }
